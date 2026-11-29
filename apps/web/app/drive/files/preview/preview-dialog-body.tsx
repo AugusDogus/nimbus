@@ -1,6 +1,19 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, Download, ExternalLink, Star, X } from "lucide-react";
-import { useRef, useState, type PointerEvent } from "react";
+import {
+  ChevronLeft,
+  Download,
+  ExternalLink,
+  File as FileIcon,
+  Star,
+  X,
+} from "lucide-react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react";
 import { toast } from "@/lib/toast";
 import {
   Dialog,
@@ -57,6 +70,42 @@ function ShortName({ name }: { name: string }) {
   );
 }
 
+/** How far a swipe must go, as a share of the stage's width, to change files. */
+const SWIPE_SHARE = 0.2;
+const SLIDE_MS = 250;
+
+/** What stands in for a neighbouring file while it slides in: its thumbnail, or its icon. */
+function Neighbour({
+  entry,
+  side,
+}: {
+  entry: FileEntry | undefined;
+  side: "previous" | "next";
+}) {
+  if (!entry) return null;
+  return (
+    <div
+      aria-hidden
+      className={cn(
+        "absolute inset-0 grid place-items-center p-4 max-md:p-2",
+        side === "previous" ? "-translate-x-full" : "translate-x-full",
+      )}
+    >
+      {hasThumbnail(entry) ? (
+        <img
+          src={thumbnailSrc(entry)}
+          alt=""
+          draggable={false}
+          decoding="async"
+          className="max-h-full max-w-full rounded-md object-contain blur-[2px]"
+        />
+      ) : (
+        <FileIcon className="size-12 text-muted-foreground" strokeWidth={1.5} />
+      )}
+    </div>
+  );
+}
+
 export type PreviewDialogProps = {
   entry: FileEntry;
   /** Files in on-screen order, used for previous and next. */
@@ -86,6 +135,8 @@ export default function PreviewDialog({
   const kind = FileKind.of(entry.name);
   const queryClient = useQueryClient();
   const panel = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLDivElement>(null);
   const [dirty, setDirty] = useState(false);
   // Closing with unsaved edits asks first: they can be minutes of typing. A press outside is
   // ignored instead, as a stray tap rather than a choice.
@@ -120,6 +171,87 @@ export default function PreviewDialog({
     if (target && !guard()) onNavigate(target);
   };
 
+  // Images either side load ahead, so a step to them shows them at once.
+  useEffect(() => {
+    const ahead = [previous, next].flatMap((neighbour) =>
+      neighbour && FileKind.of(neighbour.name).type === "image"
+        ? [neighbour]
+        : [],
+    );
+    const images = ahead.map((neighbour) => {
+      const image = new Image();
+      image.decoding = "async";
+      image.src = `/api/files/download?path=${encodeURIComponent(neighbour.path)}&preview=1`;
+      return image;
+    });
+    return () => {
+      for (const image of images) image.src = "";
+    };
+  }, [previous, next]);
+
+  // A slide that brought this file in ends with the file in place, without moving it again.
+  useLayoutEffect(() => {
+    const element = track.current;
+    if (!element) return;
+    element.style.transition = "none";
+    element.style.transform = "";
+  }, [entry.path]);
+
+  /** A touch drag of the stage: it follows the finger, then slides on or springs back. */
+  const swipe = useRef<{
+    id: number;
+    x: number;
+    dx: number;
+    at: number;
+  } | null>(null);
+  const moveTrack = (dx: number, animate: boolean) => {
+    const element = track.current;
+    if (!element) return;
+    element.style.transition = animate
+      ? `transform ${SLIDE_MS}ms cubic-bezier(0.2, 0.8, 0.2, 1)`
+      : "none";
+    element.style.transform = dx ? `translateX(${dx}px)` : "";
+  };
+  const onPointerDown = (event: PointerEvent) => {
+    if (event.pointerType === "mouse" || ownsKeys(event.target)) return;
+    swipe.current = {
+      id: event.pointerId,
+      x: event.clientX,
+      dx: 0,
+      at: performance.now(),
+    };
+  };
+  const onPointerMove = (event: PointerEvent) => {
+    const start = swipe.current;
+    if (!start || start.id !== event.pointerId) return;
+    const dx = event.clientX - start.x;
+    // Past either end, the stage gives a little and no more.
+    const toward = dx < 0 ? next : previous;
+    start.dx = toward ? dx : dx / 3;
+    moveTrack(start.dx, false);
+  };
+  const endSwipe = (event: PointerEvent, cancelled: boolean) => {
+    const start = swipe.current;
+    if (!start || start.id !== event.pointerId) return;
+    swipe.current = null;
+    const width = stage.current?.clientWidth ?? 1;
+    const fast =
+      Math.abs(start.dx) / Math.max(1, performance.now() - start.at) > 0.5;
+    const target = start.dx < 0 ? next : previous;
+    if (
+      cancelled ||
+      !target ||
+      (Math.abs(start.dx) < width * SWIPE_SHARE &&
+        !(fast && Math.abs(start.dx) > 30)) ||
+      guard()
+    ) {
+      moveTrack(0, true);
+      return;
+    }
+    moveTrack(start.dx < 0 ? -width : width, true);
+    window.setTimeout(() => onNavigate(target), SLIDE_MS);
+  };
+
   const counter =
     index >= 0 && entries.length > 1 ? (
       <>
@@ -134,21 +266,6 @@ export default function PreviewDialog({
         </span>
       </>
     ) : null;
-  // A touch swipe across the stage steps to the file on that side.
-  const swipe = useRef<{ x: number; y: number; id: number } | null>(null);
-  const onPointerDown = (event: PointerEvent) => {
-    if (event.pointerType === "mouse" || ownsKeys(event.target)) return;
-    swipe.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
-  };
-  const onPointerUp = (event: PointerEvent) => {
-    const start = swipe.current;
-    swipe.current = null;
-    if (!start || start.id !== event.pointerId) return;
-    const dx = event.clientX - start.x;
-    const dy = event.clientY - start.y;
-    if (Math.abs(dx) < 60 || Math.abs(dy) > Math.abs(dx) / 2) return;
-    go(dx < 0 ? next : previous);
-  };
   const iconButton = "pointer-coarse:size-11";
   const download = (
     <Tooltip content="Download">
@@ -310,21 +427,32 @@ export default function PreviewDialog({
             </div>
           </header>
           <div
+            ref={stage}
+            role="group"
+            aria-roledescription="carousel"
             className="relative min-h-0 flex-1 touch-pan-y overflow-hidden bg-muted/60"
             onPointerDown={onPointerDown}
-            onPointerUp={onPointerUp}
-            onPointerCancel={() => (swipe.current = null)}
+            onPointerMove={onPointerMove}
+            onPointerUp={(event) => endSwipe(event, false)}
+            onPointerCancel={(event) => endSwipe(event, true)}
           >
-            <div className="absolute inset-0 flex p-4 max-md:p-2">
-              <FilePreview
-                key={entry.path}
-                name={entry.name}
-                url={previewUrl}
-                editPath={entry.permission === "read" ? undefined : entry.path}
-                onDirtyChange={setDirty}
-                poster={hasThumbnail(entry) ? thumbnailSrc(entry) : undefined}
-                stage="fill"
-              />
+            <div ref={track} className="absolute inset-0">
+              {/* First in the track, so the current file's stage comes before its neighbours'. */}
+              <div className="absolute inset-0 flex p-4 max-md:p-2">
+                <FilePreview
+                  key={entry.path}
+                  name={entry.name}
+                  url={previewUrl}
+                  editPath={
+                    entry.permission === "read" ? undefined : entry.path
+                  }
+                  onDirtyChange={setDirty}
+                  poster={hasThumbnail(entry) ? thumbnailSrc(entry) : undefined}
+                  stage="fill"
+                />
+              </div>
+              <Neighbour entry={previous} side="previous" />
+              <Neighbour entry={next} side="next" />
             </div>
           </div>
         </div>
