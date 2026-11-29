@@ -9,6 +9,7 @@ import { fileNameSchema } from "@nimbus/api/file-name";
 import { requireExisting, safePath } from "@nimbus/api/file-operations";
 import { isApiError, isFsError } from "@nimbus/api/safe-path";
 import { VacantPath } from "@nimbus/api/vacant-path";
+import { ActivityActor } from "@nimbus/api/file-activity";
 import { publishUpload, type PublishResult } from "@/server/upload-publish";
 import type { UploadStore } from "@/server/upload-store";
 
@@ -138,6 +139,7 @@ export async function commitUpload(
             : { kind: "keep-both" },
         credentials: { userId: access.user.id },
         requireWrite: (relative) => access.require(relative, "write"),
+        actor: ActivityActor.of(access.user),
       });
     },
     { within: [destination.relative] },

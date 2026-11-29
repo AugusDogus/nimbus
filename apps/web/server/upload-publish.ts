@@ -14,6 +14,10 @@ import { numberedName } from "@nimbus/api/numbered-name";
 import { requireExisting, safePath } from "@nimbus/api/file-operations";
 import { isApiError, isFsError } from "@nimbus/api/safe-path";
 import { VacantPath } from "@nimbus/api/vacant-path";
+import {
+  FileActivityQueue,
+  type ActivityActor,
+} from "@nimbus/api/file-activity";
 import { UploadStore } from "./upload-store";
 
 /** Staged tus uploads expire, with their reservations, after this long. */
@@ -130,6 +134,7 @@ export async function publishUpload({
   conflict,
   credentials,
   requireWrite,
+  actor,
 }: {
   store: UploadStore;
   /** Keeps a replaced file's content as a version, and claims new paths. */
@@ -141,6 +146,8 @@ export async function publishUpload({
   credentials: MutationCredentials;
   /** Throws when the uploader may not write `relative`. */
   requireWrite: (relative: string) => void;
+  /** Who uploaded it, for the file's history. */
+  actor: ActivityActor;
 }): Promise<PublishResult> {
   requireWrite(folder);
   const parent = await requireExisting(folder);
@@ -171,6 +178,9 @@ export async function publishUpload({
           message: `A folder named “${filename}” already exists here. Uploads cannot replace folders; rename the file or keep both.`,
         });
       await replaceWithUpload(store, drive, uploadId, destination, conflict);
+      FileActivityQueue.record(destination.relative, actor, {
+        action: "replaced",
+      });
       return { kind: "published", path: destination.relative, replaced: true };
     }
     if (existing) {
@@ -192,6 +202,10 @@ export async function publishUpload({
       path: destination.absolute,
       event: "rename",
       ts: Date.now(),
+    });
+    // Queued, not written: a folder of thousands of files costs one commit per batch.
+    FileActivityQueue.record(destination.relative, actor, {
+      action: "uploaded",
     });
     return { kind: "published", path: destination.relative, replaced: false };
   }

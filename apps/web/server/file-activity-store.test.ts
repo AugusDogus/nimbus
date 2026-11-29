@@ -7,6 +7,7 @@ import {
   setActivitySink,
   type RecordedActivity,
 } from "@nimbus/api/file-activity";
+import { commitStagedFile, stageFile } from "@nimbus/api/file-content";
 import { openTestDrive, type TestDrive } from "./drive-testing";
 import { FileActivityStore } from "./file-activity-store";
 
@@ -99,6 +100,37 @@ describe("file activity", () => {
       name: "gone.txt",
     });
     expect(await history("gone.txt")).toEqual([]);
+  });
+
+  test("a file written through the shared commit path is uploaded, then edited, by its writer", async () => {
+    await drive.write("alice/.keep");
+    await drive.grant("alice", "alice", "write");
+    const write = async (content: string) =>
+      commitStagedFile(
+        {
+          userId: "alice",
+          drive: drive.store,
+          authorize: () => drive.access("alice"),
+        },
+        "alice/notes.txt",
+        await stageFile(content, drive.absolute("alice/notes.txt")),
+        () => true,
+      );
+    await write("first");
+    await write("second");
+    await flushActivity();
+    const events = (
+      await FileActivityStore.list(drive.db, "alice/notes.txt", { limit: 10 })
+    ).events;
+    expect(events.map((event) => event.activity)).toEqual([
+      { action: "edited" },
+      { action: "uploaded" },
+    ]);
+    expect(events[0]?.actor).toEqual({
+      type: "user",
+      id: "alice",
+      label: "alice",
+    });
   });
 
   test("an upload of many files is written in a few batches, not one commit per file", async () => {

@@ -9,6 +9,7 @@ import { entryAt, type FileEntry } from "./file-browser";
 import { publishFileEvent } from "./file-events";
 import { mutateFiles } from "./file-mutations";
 import { FileVersions, type ContentDrive } from "./file-versions";
+import { ActivityActor, FileActivityQueue } from "./file-activity";
 import { requireExisting, safePath } from "./file-operations";
 import { isApiError } from "./safe-path";
 import { Staging } from "./staging";
@@ -217,6 +218,10 @@ export async function commitStagedFile(
         path: target.absolute,
         event: current ? "change" : "rename",
         ts: Date.now(),
+      });
+      // The editor, WebDAV PUT and MCP uploads all write here.
+      FileActivityQueue.record(target.relative, ActivityActor.of(access.user), {
+        action: current ? "edited" : "uploaded",
       });
       return {
         kind: current ? "replaced" : "created",

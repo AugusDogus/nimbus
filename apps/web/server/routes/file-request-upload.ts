@@ -9,6 +9,7 @@ import {
   reservationLifetimeMs,
 } from "@nimbus/api/file-request";
 import { mutateFiles } from "@nimbus/api/file-mutations";
+import { ActivityActor } from "@nimbus/api/file-activity";
 import { FilesystemCapacity } from "@nimbus/api/filesystem-capacity";
 import {
   activeFileRequest,
@@ -93,6 +94,7 @@ async function getServer() {
                   message: "This upload link is no longer available.",
                 });
             },
+            actor: ActivityActor.link,
           });
           // Also after a crash between publishing and recording it, so the ledger always
           // counts a published file. Recording a finished upload again changes nothing.
