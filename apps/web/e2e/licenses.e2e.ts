@@ -37,7 +37,7 @@ test("Licenses lists the icon sets and adapted work with their texts, and Appear
   }
   // The bundled set ships its licence; the server sends it.
   const material = await iconSets
-    .getByRole("link", { name: "Material+ licence", exact: true })
+    .getByRole("link", { name: "Material+ license", exact: true })
     .getAttribute("href");
   expect(material).not.toBeNull();
   const materialText = await page.request.get(material ?? "");
@@ -61,7 +61,7 @@ test("Licenses lists the icon sets and adapted work with their texts, and Appear
     ],
   ] as const) {
     await expect(
-      adapted.getByRole("link", { name: `${name} licence`, exact: true }),
+      adapted.getByRole("link", { name: `${name} license`, exact: true }),
     ).toHaveAttribute("href", licence);
     await expect(
       adapted.getByRole("link", { name: `${name} notice`, exact: true }),

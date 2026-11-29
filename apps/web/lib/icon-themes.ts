@@ -26,7 +26,7 @@ const all: readonly BuiltInIconTheme[] = [
   {
     id: "material",
     name: "Material+",
-    credit: "Material Icon Theme by Material Extensions, MIT licence",
+    credit: "Material Icon Theme by Material Extensions, MIT license",
     homepage:
       "https://github.com/material-extensions/vscode-material-icon-theme",
     delivery: "bundled",
@@ -34,28 +34,28 @@ const all: readonly BuiltInIconTheme[] = [
   {
     id: "catppuccin",
     name: "Catppuccin+",
-    credit: "Catppuccin Icons for VSCode by Catppuccin, MIT licence",
+    credit: "Catppuccin Icons for VSCode by Catppuccin, MIT license",
     homepage: "https://github.com/catppuccin/vscode-icons",
     delivery: "on-first-use",
   },
   {
     id: "vscode-icons",
     name: "vscode-icons+",
-    credit: "vscode-icons by the vscode-icons team, MIT licence",
+    credit: "vscode-icons by the vscode-icons team, MIT license",
     homepage: "https://github.com/vscode-icons/vscode-icons",
     delivery: "on-first-use",
   },
   {
     id: "symbols",
     name: "Symbols+",
-    credit: "Symbols by Miguel Solorio, MIT licence",
+    credit: "Symbols by Miguel Solorio, MIT license",
     homepage: "https://github.com/miguelsolorio/vscode-symbols",
     delivery: "on-first-use",
   },
   {
     id: "lucide",
     name: "Lucide",
-    credit: "Lucide, ISC licence",
+    credit: "Lucide, ISC license",
     homepage: "https://lucide.dev",
     delivery: "none",
   },

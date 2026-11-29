@@ -74,7 +74,7 @@ export function LicensesPage() {
             name: set.name,
             credit: set.credit,
             source: set.homepage,
-            texts: set.licence ? [{ label: "Licence", href: set.licence }] : [],
+            texts: set.licence ? [{ label: "License", href: set.licence }] : [],
           },
         ]
       : [],
@@ -99,7 +99,7 @@ export function LicensesPage() {
             credit: notice.credit,
             source: notice.source,
             texts: [
-              { label: "Licence", href: notice.licence },
+              { label: "License", href: notice.licence },
               { label: "Notice", href: notice.notice },
             ],
           }))}

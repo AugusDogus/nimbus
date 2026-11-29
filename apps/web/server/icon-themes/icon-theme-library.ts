@@ -153,7 +153,7 @@ async function importedOptions(userId: string): Promise<IconSetOption[]> {
       return {
         id: row.id,
         name: row.name,
-        credit: `${row.extension} on Open VSX${row.licence ? `, ${row.licence} licence` : ""}`,
+        credit: `${row.extension} on Open VSX${row.licence ? `, ${row.licence} license` : ""}`,
         homepage: null,
         licence: files?.licence ?? null,
         state: files ? "ready" : "unavailable",
