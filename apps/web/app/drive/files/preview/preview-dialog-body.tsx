@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronLeft,
+  ChevronUp,
   Download,
   ExternalLink,
   File as FileIcon,
@@ -34,6 +35,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/alert-dialog";
+import { Device } from "@/lib/device";
 import { FileKind } from "@/lib/file-kind";
 import { trpcClient } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
@@ -136,16 +138,20 @@ export default function PreviewDialog({
   const next =
     index >= 0 && index < entries.length - 1 ? entries[index + 1] : undefined;
   const kind = FileKind.of(entry.name);
+  const wide = !Device.useNarrow();
   const queryClient = useQueryClient();
   const panel = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
+  const sheet = useRef<HTMLElement>(null);
   const [dirty, setDirty] = useState(false);
   // Closing with unsaved edits asks first: they can be minutes of typing. A press outside is
   // ignored instead, as a stray tap rather than a choice.
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [panelOpen, setPanelOpen] = useRemembered("details", false);
-  // Per file: the full name shortens again when the file changes.
+  // Per file: the sheet folds and the full name shortens again when the file changes.
+  const [sheetFor, setSheetFor] = useState<string | null>(null);
+  const sheetOpen = sheetFor === entry.path;
   const [nameFor, setNameFor] = useState<string | null>(null);
   const nameOpen = nameFor === entry.path;
 
@@ -190,7 +196,10 @@ export default function PreviewDialog({
   const go = (target: FileEntry | undefined) => {
     if (target && !guard()) onNavigate(target);
   };
-  const toggleDetails = () => setPanelOpen(!panelOpen);
+  const toggleDetails = () => {
+    if (wide) setPanelOpen(!panelOpen);
+    else setSheetFor(sheetOpen ? null : entry.path);
+  };
 
   // Images either side load ahead, so a step to them shows them at once.
   useEffect(() => {
@@ -273,6 +282,41 @@ export default function PreviewDialog({
     window.setTimeout(() => onNavigate(target), SLIDE_MS);
   };
 
+  /** A drag of the sheet's bar: up opens it, down folds it; a tap toggles. */
+  const sheetDrag = useRef<{ id: number; y: number; moved: boolean } | null>(
+    null,
+  );
+  const onSheetDown = (event: PointerEvent) => {
+    if (wide || event.pointerType === "mouse") return;
+    sheetDrag.current = { id: event.pointerId, y: event.clientY, moved: false };
+  };
+  const onSheetMove = (event: PointerEvent) => {
+    const drag = sheetDrag.current;
+    const element = sheet.current;
+    if (!drag || drag.id !== event.pointerId || !element) return;
+    const dy = event.clientY - drag.y;
+    if (Math.abs(dy) > 6) drag.moved = true;
+    if (!drag.moved) return;
+    const peek = element.offsetHeight - 76;
+    const y = Math.max(0, Math.min(peek, (sheetOpen ? 0 : peek) + dy));
+    element.style.transition = "none";
+    element.style.transform = `translateY(${y}px)`;
+  };
+  const onSheetUp = (event: PointerEvent) => {
+    const drag = sheetDrag.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    sheetDrag.current = null;
+    const element = sheet.current;
+    if (element) {
+      element.style.transition = "";
+      element.style.transform = "";
+    }
+    if (!drag.moved) return;
+    const dy = event.clientY - drag.y;
+    const open = dy < -30 ? true : dy > 30 ? false : sheetOpen;
+    setSheetFor(open ? entry.path : null);
+  };
+
   const meta = FileFacts.metaLine(
     entry.name,
     entry.size ?? info.data?.size ?? null,
@@ -283,7 +327,7 @@ export default function PreviewDialog({
       <>
         <span
           aria-hidden
-          className="min-w-9 text-center text-xs tabular-nums text-muted-foreground"
+          className="min-w-9 text-center text-xs tabular-nums text-muted-foreground max-md:text-sm max-md:font-semibold max-md:text-foreground"
         >
           {index + 1}/{entries.length}
         </span>
@@ -379,8 +423,8 @@ export default function PreviewDialog({
           go(target);
         }}
       >
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex min-h-14 shrink-0 items-center gap-0.5 border-b bg-card px-2 py-1.5 max-md:px-1">
+        <div className="flex min-w-0 flex-1 flex-col max-md:pb-[76px]">
+          <header className="flex min-h-14 shrink-0 items-center gap-0.5 border-b bg-card px-2 py-1.5 max-md:min-h-13 max-md:justify-between max-md:px-1">
             <Tooltip content="Close" shortcut="Esc">
               <DialogClose
                 render={
@@ -395,7 +439,8 @@ export default function PreviewDialog({
                 }
               />
             </Tooltip>
-            <DialogTitle className="min-w-0 flex-1">
+            {/* reach: the sheet's bar shows the name where the top bar has no room */}
+            <DialogTitle className="min-w-0 flex-1 max-md:sr-only">
               <button
                 type="button"
                 aria-expanded={
@@ -454,9 +499,10 @@ export default function PreviewDialog({
             )}
             <span
               aria-hidden
-              className="mx-1.5 h-5 w-px bg-border max-md:mx-0.5"
+              className="mx-1.5 h-5 w-px bg-border max-md:hidden"
             />
-            <div className="flex gap-0.5">
+            {/* reach: the sheet's bar offers Download and Open in a new tab, the sheet Star */}
+            <div className="flex gap-0.5 max-md:hidden">
               {download}
               {openInTab}
               {starButton}
@@ -468,7 +514,8 @@ export default function PreviewDialog({
                 aria-label="Details panel"
                 aria-pressed={panelOpen}
                 aria-keyshortcuts="i"
-                className={cn(panelOpen && "bg-accent")}
+                // reach: the sheet's bar and its chevron open the details
+                className={cn("max-md:hidden", panelOpen && "bg-accent")}
                 onClick={() => setPanelOpen(!panelOpen)}
               >
                 <Info />
@@ -505,18 +552,90 @@ export default function PreviewDialog({
             </div>
           </div>
         </div>
-        <aside
-          aria-label="File details"
-          inert={!panelOpen}
+        {/* On a phone, the media dims while the sheet is up; a tap there folds it. */}
+        <div
+          aria-hidden
+          onClick={() => setSheetFor(null)}
           className={cn(
-            "overflow-hidden bg-card transition-[width,border-color] duration-200",
-            panelOpen ? "w-80 border-l" : "w-0 border-l border-l-transparent",
+            // reach: the panel beside the media dims nothing; the info button closes it
+            "absolute inset-0 z-[5] bg-black/40 transition-opacity duration-300 md:hidden",
+            sheetOpen ? "opacity-100" : "pointer-events-none opacity-0",
+          )}
+        />
+        <aside
+          ref={sheet}
+          aria-label="File details"
+          inert={wide ? !panelOpen : undefined}
+          className={cn(
+            // A phone: a sheet whose top bar shows while folded.
+            "absolute inset-x-0 bottom-0 z-10 flex max-h-[82%] flex-col rounded-t-2xl border-t bg-card shadow-[0_-10px_30px_-12px_rgb(0_0_0/0.3)] transition-transform duration-300 ease-[cubic-bezier(0.2,0.8,0.2,1)]",
+            !sheetOpen && "max-md:translate-y-[calc(100%-76px)]",
+            // Wider: a panel beside the media that slides open.
+            "md:static md:z-auto md:max-h-none md:translate-y-0 md:overflow-hidden md:rounded-none md:border-t-0 md:shadow-none md:transition-[width,border-color] md:duration-200",
+            panelOpen
+              ? "md:w-80 md:border-l"
+              : "md:w-0 md:border-l md:border-l-transparent",
           )}
         >
-          <div className="grid h-full w-80 content-start gap-3.5 overflow-y-auto p-4">
-            <p className="truncate text-xs tabular-nums text-muted-foreground">
-              {meta}
-            </p>
+          <div className="flex min-h-0 flex-1 flex-col md:h-full md:w-80">
+            <div
+              // reach: the top bar has these actions, and the info button the details
+              className="relative flex h-[76px] shrink-0 items-center gap-1 px-3 pt-2 md:hidden"
+              onPointerDown={onSheetDown}
+              onPointerMove={onSheetMove}
+              onPointerUp={onSheetUp}
+              onPointerCancel={onSheetUp}
+            >
+              <span
+                aria-hidden
+                className="absolute left-1/2 top-1.5 h-1 w-9 -translate-x-1/2 rounded-full bg-input"
+              />
+              <button
+                type="button"
+                aria-expanded={sheetOpen}
+                onClick={() => setSheetFor(sheetOpen ? null : entry.path)}
+                className="grid min-h-11 min-w-0 flex-1 touch-none content-center gap-0.5 rounded-lg px-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--focus-ring,#6B97FF)]"
+              >
+                <span className="flex min-w-0 text-sm font-semibold leading-5">
+                  <ShortName name={entry.name} />
+                </span>
+                <span className="truncate text-xs leading-[18px] tabular-nums text-muted-foreground">
+                  {meta}
+                </span>
+              </button>
+              {download}
+              {openInTab}
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={sheetOpen ? "Fewer details" : "More details"}
+                aria-expanded={sheetOpen}
+                className={iconButton}
+                onClick={() => setSheetFor(sheetOpen ? null : entry.path)}
+              >
+                <ChevronUp
+                  className={cn(
+                    "transition-transform",
+                    sheetOpen && "rotate-180",
+                  )}
+                />
+              </Button>
+            </div>
+            <div
+              inert={!wide && !sheetOpen ? true : undefined}
+              className={cn(
+                "grid min-h-0 content-start gap-3.5 px-3 pb-6 md:overflow-y-auto md:px-4 md:py-4",
+                sheetOpen
+                  ? "overflow-y-auto overscroll-contain"
+                  : "overflow-hidden",
+              )}
+            >
+              <p className="truncate text-xs tabular-nums text-muted-foreground max-md:hidden">
+                {meta}
+              </p>
+              {/* reach: the top bar has Star */}
+              <div className="-my-1 flex gap-1 md:hidden">{starButton}</div>
+            </div>
           </div>
         </aside>
         <AlertDialog
