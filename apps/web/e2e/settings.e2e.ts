@@ -167,3 +167,33 @@ test("queued uploads keep their destination while visiting settings", async ({
     resume.resolve();
   }
 });
+
+test("Users & groups holds its place while its lists load", async ({
+  page,
+}) => {
+  await page.goto("/settings/admin");
+  await expect(page.getByRole("list", { name: "Users" })).toBeVisible();
+  await expect(
+    page
+      .getByRole("list", { name: "Groups" })
+      .or(page.getByText("No groups yet", { exact: true })),
+  ).toBeVisible();
+  // Every shift since the page opened, as Cumulative Layout Shift sums them.
+  const shift = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        let total = 0;
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries())
+            if (
+              "value" in entry &&
+              typeof entry.value === "number" &&
+              !("hadRecentInput" in entry && entry.hadRecentInput === true)
+            )
+              total += entry.value;
+        }).observe({ type: "layout-shift", buffered: true });
+        setTimeout(() => resolve(total), 1_000);
+      }),
+  );
+  expect(shift).toBeLessThan(0.02);
+});

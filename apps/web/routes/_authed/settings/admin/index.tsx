@@ -12,13 +12,26 @@ const UpdateSettings = lazyComponent(async () => ({
 }));
 
 export const Route = createFileRoute("/_authed/settings/admin/")({
+  // The lists arrive with the page, so nothing below them moves when they do. Their code, with
+  // the auth client's, loads with the page rather than at startup.
+  loader: async ({ context }) => {
+    const me = await context.queryClient.ensureQueryData(
+      trpc.access.me.queryOptions(),
+    );
+    if (!me.isAdmin) return;
+    const { AdminQueries } = await import("@/app/settings/admin/admin-queries");
+    await Promise.all([
+      context.queryClient.prefetchQuery(AdminQueries.users),
+      context.queryClient.prefetchQuery(AdminQueries.groups),
+    ]);
+  },
   component: function AdminPage() {
     const { data: me } = useSuspenseQuery(trpc.access.me.queryOptions());
     if (!me.isAdmin)
       return <p role="alert">Only server administrators can open this page.</p>;
     return (
       <div className="space-y-8">
-        <AdminSettings />
+        <AdminSettings currentUserId={me.id} />
         <UpdateSettings />
         <BackupSettings />
       </div>

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Users } from "lucide-react";
-import { authClient } from "@/lib/auth-client";
 import { trpcClient } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,34 +16,16 @@ import { GroupDialog, type GroupEditor } from "./group-dialog";
 import { ResetPasswordDialog } from "./reset-password-dialog";
 import { HomeSharingSettings } from "./home-sharing-settings";
 import { DriveRoot } from "@nimbus/api/drive-root";
+import { AdminQueries } from "./admin-queries";
 
 // Opens on demand; keep it out of the page's first load.
 const SharingDialog = lazyComponent(async () => ({
   default: (await import("@/app/drive/files/sharing-dialog")).SharingDialog,
 }));
 
-export function AdminSettings() {
-  const me = useQuery({
-    queryKey: ["me"],
-    queryFn: () => trpcClient.access.me.query(),
-  });
-  const users = useQuery({
-    queryKey: ["admin", "users"],
-    enabled: me.data?.isAdmin === true,
-    queryFn: async () => {
-      const result = await authClient.admin.listUsers({
-        query: { limit: 1000 },
-      });
-      if (result.error)
-        throw new Error(result.error.message ?? "Could not load users.");
-      return result.data.users;
-    },
-  });
-  const groups = useQuery({
-    queryKey: ["groups"],
-    queryFn: () => trpcClient.access.groups.query(),
-    enabled: me.data?.isAdmin === true,
-  });
+export function AdminSettings({ currentUserId }: { currentUserId: string }) {
+  const users = useQuery(AdminQueries.users);
+  const groups = useQuery(AdminQueries.groups);
   const [creating, setCreating] = useState(false);
   const [editor, setEditor] = useState<GroupEditor | null>(null);
   const [sharing, setSharing] = useState(false);
@@ -55,21 +36,6 @@ export function AdminSettings() {
   const [confirmation, setConfirmation] = useState<AdminConfirmation | null>(
     null,
   );
-  if (me.isPending)
-    return (
-      <div role="status" aria-label="Loading account" className="space-y-6">
-        <Skeleton className="h-8 w-48 motion-reduce:animate-none" />
-        <Skeleton className="h-40 w-full rounded-2xl motion-reduce:animate-none" />
-      </div>
-    );
-  if (me.error)
-    return (
-      <p role="alert" className="text-pretty text-sm text-destructive">
-        {me.error.message}
-      </p>
-    );
-  if (!me.data.isAdmin)
-    return <p role="alert">Only server administrators can open this page.</p>;
   return (
     <div className="space-y-8">
       <div className="space-y-2">
@@ -110,7 +76,7 @@ export function AdminSettings() {
         ) : (
           <UserList
             users={users.data}
-            currentUserId={me.data.id}
+            currentUserId={currentUserId}
             onResetPassword={setResetting}
             onConfirm={setConfirmation}
           />
