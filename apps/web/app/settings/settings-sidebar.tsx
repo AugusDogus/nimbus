@@ -9,6 +9,7 @@ import {
   Cable,
   Library,
   Palette,
+  Scale,
   ScrollText,
   UserRound,
   Users,
@@ -67,6 +68,12 @@ export const settingsPages = [
     icon: ScrollText,
     section: "Administration",
   },
+  {
+    href: "/settings/licenses",
+    label: "Licenses",
+    icon: Scale,
+    section: "About",
+  },
 ] as const;
 
 type SettingsHref = (typeof settingsPages)[number]["href"];
@@ -88,7 +95,7 @@ function SettingsNav({
     <>
       <SidebarContent className="gap-4 px-1 pt-2">
         <nav aria-label="Settings">
-          {(["Settings", "Administration"] as const).map((section) => {
+          {(["Settings", "Administration", "About"] as const).map((section) => {
             if (section === "Administration" && !isAdmin) return null;
             return (
               <SidebarGroup key={section}>

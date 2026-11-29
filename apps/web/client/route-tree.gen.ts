@@ -31,6 +31,7 @@ import { Route as AuthedSettingsIndexRouteImport } from './../routes/_authed/set
 import { Route as AuthedSettingsAccountRouteImport } from './../routes/_authed/settings/account'
 import { Route as AuthedSettingsAppearanceRouteImport } from './../routes/_authed/settings/appearance'
 import { Route as AuthedSettingsLibrariesRouteImport } from './../routes/_authed/settings/libraries'
+import { Route as AuthedSettingsLicensesRouteImport } from './../routes/_authed/settings/licenses'
 import { Route as AuthedSettingsMcpRouteImport } from './../routes/_authed/settings/mcp'
 import { Route as AuthedSettingsWebdavRouteImport } from './../routes/_authed/settings/webdav'
 import { Route as AuthedFilesBrowseSplatRouteImport } from './../routes/_authed/_files/browse/$'
@@ -146,6 +147,11 @@ const AuthedSettingsLibrariesRoute = AuthedSettingsLibrariesRouteImport.update({
   path: '/libraries',
   getParentRoute: () => AuthedSettingsRoute,
 } as any)
+const AuthedSettingsLicensesRoute = AuthedSettingsLicensesRouteImport.update({
+  id: '/licenses',
+  path: '/licenses',
+  getParentRoute: () => AuthedSettingsRoute,
+} as any)
 const AuthedSettingsMcpRoute = AuthedSettingsMcpRouteImport.update({
   id: '/mcp',
   path: '/mcp',
@@ -194,6 +200,7 @@ export interface FileRoutesByFullPath {
   '/settings/account': typeof AuthedSettingsAccountRoute
   '/settings/appearance': typeof AuthedSettingsAppearanceRoute
   '/settings/libraries': typeof AuthedSettingsLibrariesRoute
+  '/settings/licenses': typeof AuthedSettingsLicensesRoute
   '/settings/mcp': typeof AuthedSettingsMcpRoute
   '/settings/webdav': typeof AuthedSettingsWebdavRoute
   '/settings/': typeof AuthedSettingsIndexRoute
@@ -220,6 +227,7 @@ export interface FileRoutesByTo {
   '/settings/account': typeof AuthedSettingsAccountRoute
   '/settings/appearance': typeof AuthedSettingsAppearanceRoute
   '/settings/libraries': typeof AuthedSettingsLibrariesRoute
+  '/settings/licenses': typeof AuthedSettingsLicensesRoute
   '/settings/mcp': typeof AuthedSettingsMcpRoute
   '/settings/webdav': typeof AuthedSettingsWebdavRoute
   '/settings': typeof AuthedSettingsIndexRoute
@@ -249,6 +257,7 @@ export interface FileRoutesById {
   '/_authed/settings/account': typeof AuthedSettingsAccountRoute
   '/_authed/settings/appearance': typeof AuthedSettingsAppearanceRoute
   '/_authed/settings/libraries': typeof AuthedSettingsLibrariesRoute
+  '/_authed/settings/licenses': typeof AuthedSettingsLicensesRoute
   '/_authed/settings/mcp': typeof AuthedSettingsMcpRoute
   '/_authed/settings/webdav': typeof AuthedSettingsWebdavRoute
   '/_authed/_files/': typeof AuthedFilesIndexRoute
@@ -279,6 +288,7 @@ export interface FileRouteTypes {
     | '/settings/account'
     | '/settings/appearance'
     | '/settings/libraries'
+    | '/settings/licenses'
     | '/settings/mcp'
     | '/settings/webdav'
     | '/settings/'
@@ -305,6 +315,7 @@ export interface FileRouteTypes {
     | '/settings/account'
     | '/settings/appearance'
     | '/settings/libraries'
+    | '/settings/licenses'
     | '/settings/mcp'
     | '/settings/webdav'
     | '/settings'
@@ -333,6 +344,7 @@ export interface FileRouteTypes {
     | '/_authed/settings/account'
     | '/_authed/settings/appearance'
     | '/_authed/settings/libraries'
+    | '/_authed/settings/licenses'
     | '/_authed/settings/mcp'
     | '/_authed/settings/webdav'
     | '/_authed/_files/'
@@ -506,6 +518,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedSettingsLibrariesRouteImport
       parentRoute: typeof AuthedSettingsRoute
     }
+    '/_authed/settings/licenses': {
+      id: '/_authed/settings/licenses'
+      path: '/licenses'
+      fullPath: '/settings/licenses'
+      preLoaderRoute: typeof AuthedSettingsLicensesRouteImport
+      parentRoute: typeof AuthedSettingsRoute
+    }
     '/_authed/settings/mcp': {
       id: '/_authed/settings/mcp'
       path: '/mcp'
@@ -580,6 +599,7 @@ interface AuthedSettingsRouteChildren {
   AuthedSettingsAccountRoute: typeof AuthedSettingsAccountRoute
   AuthedSettingsAppearanceRoute: typeof AuthedSettingsAppearanceRoute
   AuthedSettingsLibrariesRoute: typeof AuthedSettingsLibrariesRoute
+  AuthedSettingsLicensesRoute: typeof AuthedSettingsLicensesRoute
   AuthedSettingsMcpRoute: typeof AuthedSettingsMcpRoute
   AuthedSettingsWebdavRoute: typeof AuthedSettingsWebdavRoute
   AuthedSettingsIndexRoute: typeof AuthedSettingsIndexRoute
@@ -591,6 +611,7 @@ const AuthedSettingsRouteChildren: AuthedSettingsRouteChildren = {
   AuthedSettingsAccountRoute: AuthedSettingsAccountRoute,
   AuthedSettingsAppearanceRoute: AuthedSettingsAppearanceRoute,
   AuthedSettingsLibrariesRoute: AuthedSettingsLibrariesRoute,
+  AuthedSettingsLicensesRoute: AuthedSettingsLicensesRoute,
   AuthedSettingsMcpRoute: AuthedSettingsMcpRoute,
   AuthedSettingsWebdavRoute: AuthedSettingsWebdavRoute,
   AuthedSettingsIndexRoute: AuthedSettingsIndexRoute,
