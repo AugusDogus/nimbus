@@ -455,7 +455,7 @@
 
   /* Grain belongs to the surfaces, so it never overlays text or intercepts input. */
   body,
-  [data-sidebar="sidebar"],
+  [data-sidebar="sidebar"][data-mobile],
   .surface-grain {
     background-image: url("/grain.svg");
     background-repeat: repeat;

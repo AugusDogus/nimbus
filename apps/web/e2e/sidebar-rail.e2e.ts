@@ -174,3 +174,26 @@ test("phones open the sidebar as a drawer, without a rail", async ({
   await expect(drawer.locator('[data-sidebar="rail"]')).toHaveCount(0);
   await expect(rail(page)).toBeHidden();
 });
+
+test("the sidebar column is the window's tint, the same as around the page's card", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(
+    isMobile,
+    "Phones open the sidebar as a drawer, which paints its own surface.",
+  );
+  await home(page);
+  // A second layer of grain over the window's own would lighten the column, leaving the strip
+  // beside the card and the corners behind its rounding darker than the sidebar.
+  const paint = await page
+    .locator('[data-slot="sidebar"] [data-sidebar="sidebar"]')
+    .evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        image: style.backgroundImage,
+        color: style.backgroundColor,
+      };
+    });
+  expect(paint).toEqual({ image: "none", color: "rgba(0, 0, 0, 0)" });
+});
