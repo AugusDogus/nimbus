@@ -22,6 +22,7 @@ import {
 import { AuditRetention, createAuditSink, purgeAuditEvents } from "./audit-log";
 import { flushActivity, setActivitySink } from "@nimbus/api/file-activity";
 import { FileActivityStore } from "./file-activity-store";
+import { ActivityBackfill } from "./activity-backfill";
 import { ClientIp, clientIpHeader, TrustedProxies } from "./client-ip";
 import { mailConfig } from "./mail";
 import { EventStreams } from "./event-streams";
@@ -63,8 +64,8 @@ const supervision = supervised.value;
 if (process.env.NODE_ENV !== "test") EventLoopStalls.start();
 /**
  * Work only one server may do, which `active` starts: the server taking new connections scans
- * library catalogs and runs the hourly cleanup. A server with no predecessor is active from
- * the start.
+ * library catalogs, runs the hourly cleanup and reads earlier file history. A server with no
+ * predecessor is active from the start.
  */
 const active = Promise.withResolvers<void>();
 const replacing = supervision.kind === "supervised" && supervision.predecessor;
@@ -463,10 +464,37 @@ function cleanup() {
     });
   return pendingCleanup;
 }
+let pendingBackfill: Promise<void> | undefined;
+/** Earlier file history from the audit log, once, in the background; see ActivityBackfill. */
+async function backfillActivity() {
+  try {
+    const outcome = await EventLoopStalls.track("file history backfill", () =>
+      ActivityBackfill.run(client, {
+        dataRoot: getDataRoot(),
+        shouldStop: () => draining,
+      }),
+    );
+    if (outcome.kind !== "finished") return;
+    const skipped = Object.entries(outcome.skipped)
+      .map(([reason, count]) => `${count} ${reason}`)
+      .join(", ");
+    if (outcome.written > 0 || skipped)
+      console.info(
+        `Nimbus read ${outcome.written} earlier file history events from the audit log in ${outcome.ms} ms.${skipped ? ` Left out, as the item each was about could not be told for sure: ${skipped}.` : ""}`,
+      );
+  } catch (error) {
+    console.error(
+      "Nimbus could not read earlier file history from the audit log. History recorded since is unaffected; it is retried at the next start, after the events already read.",
+      error,
+    );
+  }
+}
+
 let cleanupTimer: ReturnType<typeof setInterval> | null = null;
 void active.promise.then(() => {
   if (draining) return;
   void cleanup();
+  pendingBackfill = backfillActivity();
   cleanupTimer = setInterval(() => void cleanup(), 60 * 60 * 1000);
   cleanupTimer.unref();
 });
@@ -527,6 +555,8 @@ function finish(forced: boolean) {
   }
   finishing ??= (async () => {
     await pendingCleanup;
+    // It stops after the batch it is writing, now that the server drains.
+    await pendingBackfill;
     await flushAudit();
     await flushActivity();
     client.close();

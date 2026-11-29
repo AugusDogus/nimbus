@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { Database } from "bun:sqlite";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { openDatabase } from "./db/connection";
+import { migrateDatabase } from "./db/migrate-database";
 import { InstallationLock } from "./installation-lock";
 import { ServerChild } from "./server-child-testing";
 
@@ -101,4 +104,66 @@ test("a second server on one installation stops with a message naming it", async
   } finally {
     held.value.release();
   }
+});
+
+test("a server reads an older file's sharing from the audit log into its history once it is ready", async () => {
+  await mkdir(path.join(workspace, "config"));
+  await writeFile(path.join(workspace, "data", "report.pdf"), "pdf");
+  const databaseFile = path.join(workspace, "config", "db.sqlite");
+  // As a server from before file activity left it: a link and its audit event, no history.
+  const older = openDatabase(databaseFile);
+  migrateDatabase(older.sqlite);
+  older.sqlite.run(
+    "INSERT INTO user (id, name, email, role) VALUES ('owner', 'Owner', 'owner@example.test', 'admin')",
+  );
+  older.sqlite.run(
+    "INSERT INTO nimbus_share (id, token, path, created_by, created_at, mode) VALUES ('s1', 't1', 'report.pdf', 'owner', 1, 'view')",
+  );
+  older.sqlite.run(
+    "INSERT INTO nimbus_audit_event (at, action, actor_type, actor_id, actor_label, target_type, target_id, target_label) VALUES (?, 'share.created', 'user', 'owner', 'owner@example.test', 'share', 's1', 'report.pdf')",
+    // Recent enough that the retention cleanup at startup keeps it.
+    [Date.now() - 60_000],
+  );
+  older.sqlite.close();
+  await ServerChild.run(
+    {
+      cwd: workspace,
+      env: {
+        ...valid(),
+        NODE_ENV: "development",
+        NIMBUS_VITE_ORIGIN: "http://127.0.0.1:9",
+      },
+    },
+    async (server) => {
+      for (
+        let tries = 0;
+        !server.output().includes("earlier file history");
+        tries++
+      ) {
+        if (tries > 200) throw new Error("The backfill never reported.");
+        await Bun.sleep(50);
+      }
+      expect(server.output()).toContain(
+        "Nimbus read 1 earlier file history events",
+      );
+      const database = new Database(databaseFile, { readonly: true });
+      try {
+        expect(
+          database
+            .query(
+              "SELECT i.path, a.action, a.details FROM nimbus_file_activity a JOIN nimbus_file_identity i ON i.id = a.file_id",
+            )
+            .all(),
+        ).toEqual([
+          {
+            path: "report.pdf",
+            action: "link_created",
+            details: '{"mode":"view"}',
+          },
+        ]);
+      } finally {
+        database.close();
+      }
+    },
+  );
 });
