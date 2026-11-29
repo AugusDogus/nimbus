@@ -122,6 +122,9 @@ export default function SearchSuggestions({
       } else if (event.key === "Enter" && active === entries.length) {
         event.preventDefault();
         showAll();
+      } else if (event.key === "Enter") {
+        // The form searches; the list would cover the results.
+        setOpen(false);
       }
     };
     element.addEventListener("input", onInput);

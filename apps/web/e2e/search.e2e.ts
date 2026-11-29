@@ -353,3 +353,22 @@ test("a results page opened from its address shows its search in the box", async
   await expect(page).toHaveURL(`/search?q=${token}`);
   await expect(box).toHaveValue(token);
 });
+
+test("Enter searches and closes the suggestions", async ({ page, context }) => {
+  const token = randomUUID().slice(0, 8);
+  const folder = `enter-${token}`;
+  await (await client(context)).files.createFolder.mutate({ name: folder });
+  await page.goto("/");
+  const box = page.getByRole("combobox", { name: "Search files" });
+  const suggestions = page.getByRole("listbox", { name: "Search suggestions" });
+  await box.fill(token);
+  await expect(suggestions).toBeVisible();
+  await box.press("Enter");
+  await expect(page).toHaveURL(`/search?q=${token}`);
+  await expect(suggestions).toBeHidden();
+  await expect(box).toHaveAttribute("aria-expanded", "false");
+  // Typing again brings them back.
+  await box.press("End");
+  await box.pressSequentially("x");
+  await expect(suggestions).toBeVisible();
+});
