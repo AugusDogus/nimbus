@@ -63,7 +63,8 @@ export const detailsRouter = router({
   activity: protectedProcedure
     .input(
       pathInput.extend({
-        before: z.number().int().positive().optional(),
+        // Ids at or below zero are earlier history read from the audit log.
+        before: z.number().int().optional(),
         limit: z.number().int().min(1).max(50).default(20),
       }),
     )

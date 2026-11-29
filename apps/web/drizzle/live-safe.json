@@ -12,6 +12,7 @@
     "0024_user_appearance",
     "0025_imported_icon_themes",
     "0026_synced_color_themes",
-    "0027_file_activity"
+    "0027_file_activity",
+    "0028_activity_backfill"
   ]
 }
