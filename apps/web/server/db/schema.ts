@@ -49,3 +49,4 @@ export * from "./file-version-schema";
 export * from "./mcp-schema";
 export * from "./library-schema";
 export * from "./appearance-schema";
+export * from "./file-activity-schema";
