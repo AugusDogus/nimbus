@@ -51,6 +51,18 @@ test("shows anamorphic frames at their display width", () => {
   expect(report?.audio).toBeNull();
 });
 
+test("names one or two channels without a layout mono and stereo, and keeps other counts", () => {
+  const audio = (channels: string) =>
+    MediaProbe.parse(`Input #0, wav, from 'file:x':
+  Duration: 00:00:03.00, bitrate: 1411 kb/s
+  Stream #0:0: Audio: pcm_s16le ([1][0][0][0] / 0x0001), 44100 Hz, ${channels}, s16, 1411 kb/s
+`)?.audio?.channels;
+  expect(audio("1 channels")).toBe("mono");
+  expect(audio("2 channels")).toBe("stereo");
+  expect(audio("3 channels")).toBe("3 channels");
+  expect(audio("5.1(side)")).toBe("5.1(side)");
+});
+
 test("is null when FFmpeg could not open the input", () => {
   expect(
     MediaProbe.parse(

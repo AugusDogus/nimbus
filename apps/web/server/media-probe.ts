@@ -32,6 +32,18 @@ export type MediaReport = {
 const kilobits = (value: string | undefined) =>
   value === undefined ? null : Number(value) * 1000;
 
+/**
+ * FFmpeg's name for a layout, except that one or two channels it has no layout for (as older
+ * builds report WAV) read as the mono or stereo they are.
+ */
+function channelLayout(value: string | undefined) {
+  const name = value?.trim();
+  if (name === undefined || name === "") return null;
+  if (/^1 channels?$/.test(name)) return "mono";
+  if (name === "2 channels") return "stereo";
+  return name;
+}
+
 function seconds(value: string) {
   const match = /^(\d+):(\d{2}):(\d{2}(?:\.\d+)?)$/.exec(value);
   if (!match) return null;
@@ -86,7 +98,7 @@ function parse(output: string): MediaReport | null {
         report.audio = {
           codec,
           sampleRate: layout ? Number(layout[1]) : null,
-          channels: layout?.[2]?.trim() ?? null,
+          channels: channelLayout(layout?.[2]),
           bitrate: kilobits(/(\d+) kb\/s/.exec(rest)?.[1]),
         };
       }
