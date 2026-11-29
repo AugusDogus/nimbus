@@ -112,6 +112,11 @@ test("New folder off a folder creates it in Files and goes there to show it", as
   await watchArrivals(page);
   await whenCanCreate(page);
   await newButton(page, isMobile).click();
+  // The phone's sheet says where it creates.
+  if (isMobile)
+    await expect(
+      page.getByRole("heading", { name: "Create in Files", exact: true }),
+    ).toBeVisible();
   await newItem(page, isMobile, "New folder").click();
   const dialog = page.getByRole("dialog", { name: "New folder", exact: true });
   await dialog.getByRole("textbox").fill(name);

@@ -50,6 +50,7 @@ import { fileListQueryOptions } from "./files/use-file-list";
 import { usePathname } from "@/hooks/use-pathname";
 import { trpcErrorCode } from "@/lib/trpc-error";
 import type { SignedIn } from "@/lib/session-query";
+import { DriveRoot } from "@nimbus/api/drive-root";
 
 import { AppSidebar } from "./files/app-sidebar";
 import { SearchBox } from "./search/search-box";
@@ -247,6 +248,11 @@ export function FilesShell({ session, children }: FilesShellProps) {
     if (newTarget.kind === "none") toast(newTarget.reason);
   };
   const fabState = NewButton.state(newTarget);
+  // Off a folder, the sheet says where New's work goes, as the page goes there after.
+  const fabTitle =
+    newTarget.kind !== "home"
+      ? "Create new"
+      : `Create in ${newTarget.path === top ? DriveRoot.label : (newTarget.path.split("/").at(-1) ?? DriveRoot.label)}`;
 
   return (
     <>
@@ -416,7 +422,7 @@ export function FilesShell({ session, children }: FilesShellProps) {
       >
         <DrawerContent>
           <DrawerHeader>
-            <DrawerTitle>Create new</DrawerTitle>
+            <DrawerTitle>{fabTitle}</DrawerTitle>
             <DrawerDescription className="sr-only">
               Create a new file or folder
             </DrawerDescription>
