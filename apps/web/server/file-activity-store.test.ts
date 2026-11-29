@@ -80,7 +80,11 @@ describe("file activity", () => {
     const { trashId } = await owner.files.delete({ path: "notes.txt" });
     expect(await history("notes.txt")).toEqual([]);
     await owner.trash.restore({ id: trashId });
-    expect(await history("notes.txt")).toEqual([{ action: "uploaded" }]);
+    expect(await history("notes.txt")).toEqual([
+      { action: "restored" },
+      { action: "trashed" },
+      { action: "uploaded" },
+    ]);
     const again = await owner.files.delete({ path: "notes.txt" });
     await owner.trash.purge({ id: again.trashId });
     const left = drive.sqlite

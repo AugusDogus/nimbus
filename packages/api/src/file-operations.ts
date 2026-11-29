@@ -602,6 +602,12 @@ async function trashUnlocked(
       event: "delete",
       ts: Date.now(),
     });
+    // At its place in trash, where its history now waits for a restore.
+    FileActivityQueue.record(
+      FileVersions.trashLocation(id),
+      ActivityActor.of(access.user),
+      { action: "trashed" },
+    );
     recordAudit({
       action: "trash.moved",
       actor: auditUser(access.user),
@@ -680,6 +686,9 @@ async function restoreUnlocked(store: DriveStore, access: Access, id: string) {
   }
   await store.removePendingChange(pending);
   publishFileEvent({ path: target.absolute, event: "rename", ts: Date.now() });
+  FileActivityQueue.record(target.relative, ActivityActor.of(access.user), {
+    action: "restored",
+  });
   recordAudit({
     action: "trash.restored",
     actor: auditUser(access.user),
