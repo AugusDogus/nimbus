@@ -1,9 +1,10 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronLeft,
   Download,
   ExternalLink,
   File as FileIcon,
+  Info,
   Star,
   X,
 } from "lucide-react";
@@ -39,9 +40,11 @@ import { cn } from "@/lib/utils";
 import { hasThumbnail, thumbnailSrc } from "../entry-thumbnail";
 import { starControl, useStarredPaths } from "../starred";
 import type { FileEntry } from "../types";
+import { FileFacts } from "./file-facts";
 // In this chunk, not a lazy one of its own: the dialog's first frame then holds the preview's
 // stage and poster, not a placeholder of another shape.
 import FilePreview from "./file-preview";
+import { useRemembered } from "./preview-memory";
 
 /** Keys from editable or media controls stay with those controls. */
 const ownsKeys = (target: EventTarget) =>
@@ -141,10 +144,27 @@ export default function PreviewDialog({
   // Closing with unsaved edits asks first: they can be minutes of typing. A press outside is
   // ignored instead, as a stray tap rather than a choice.
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [panelOpen, setPanelOpen] = useRemembered("details", false);
   // Per file: the full name shortens again when the file changes.
   const [nameFor, setNameFor] = useState<string | null>(null);
   const nameOpen = nameFor === entry.path;
 
+  const media = useQuery({
+    queryKey: ["details", "media", entry.path, entry.mtime, entry.size],
+    queryFn: () => trpcClient.details.media.query({ path: entry.path }),
+    enabled:
+      kind.type === "video" ||
+      kind.type === "audio" ||
+      kind.type === "image" ||
+      kind.type === "pdf",
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+  // Small and quick: the file's dates, star, size and history count, for the meta line too.
+  const info = useQuery({
+    queryKey: ["details", "info", entry.path],
+    queryFn: () => trpcClient.details.info.query({ path: entry.path }),
+  });
   const starred = useStarredPaths(true);
   const star = starControl([entry], starred, async (targets, add) => {
     try {
@@ -170,6 +190,7 @@ export default function PreviewDialog({
   const go = (target: FileEntry | undefined) => {
     if (target && !guard()) onNavigate(target);
   };
+  const toggleDetails = () => setPanelOpen(!panelOpen);
 
   // Images either side load ahead, so a step to them shows them at once.
   useEffect(() => {
@@ -252,6 +273,11 @@ export default function PreviewDialog({
     window.setTimeout(() => onNavigate(target), SLIDE_MS);
   };
 
+  const meta = FileFacts.metaLine(
+    entry.name,
+    entry.size ?? info.data?.size ?? null,
+    media.data,
+  );
   const counter =
     index >= 0 && entries.length > 1 ? (
       <>
@@ -332,6 +358,16 @@ export default function PreviewDialog({
         className="flex h-dvh w-full max-w-none overflow-hidden rounded-none border-0 bg-background p-0 shadow-none md:max-w-none"
         onKeyDown={(event) => {
           if (event.defaultPrevented || ownsKeys(event.target)) return;
+          if (
+            (event.key === "i" || event.key === "I") &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.altKey
+          ) {
+            event.preventDefault();
+            toggleDetails();
+            return;
+          }
           const target =
             event.key === "ArrowLeft"
               ? previous
@@ -425,6 +461,19 @@ export default function PreviewDialog({
               {openInTab}
               {starButton}
             </div>
+            <Tooltip content="Details" shortcut="I">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Details panel"
+                aria-pressed={panelOpen}
+                aria-keyshortcuts="i"
+                className={cn(panelOpen && "bg-accent")}
+                onClick={() => setPanelOpen(!panelOpen)}
+              >
+                <Info />
+              </Button>
+            </Tooltip>
           </header>
           <div
             ref={stage}
@@ -456,6 +505,20 @@ export default function PreviewDialog({
             </div>
           </div>
         </div>
+        <aside
+          aria-label="File details"
+          inert={!panelOpen}
+          className={cn(
+            "overflow-hidden bg-card transition-[width,border-color] duration-200",
+            panelOpen ? "w-80 border-l" : "w-0 border-l border-l-transparent",
+          )}
+        >
+          <div className="grid h-full w-80 content-start gap-3.5 overflow-y-auto p-4">
+            <p className="truncate text-xs tabular-nums text-muted-foreground">
+              {meta}
+            </p>
+          </div>
+        </aside>
         <AlertDialog
           open={confirmDiscard}
           onOpenChange={(open) => {
