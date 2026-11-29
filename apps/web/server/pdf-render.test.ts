@@ -240,3 +240,27 @@ describe.skipIf(!poppler)("PdfRender (requires poppler-utils)", () => {
     ).rejects.toBeInstanceOf(PdfChanged);
   });
 });
+
+test("reads a PDF's title and first page's size, the title as the document gives it", () => {
+  expect(
+    PdfRender.parseSummary(
+      [
+        "Title:           Quarterly report",
+        "Author:          Title: not this",
+        "Pages:           6",
+        "Page    1 size:  612 x 792 pts (letter)",
+        "Page    1 rot:   0",
+      ].join("\n"),
+    ),
+  ).toEqual({
+    count: 6,
+    firstPage: { width: 612, height: 792 },
+    title: "Quarterly report",
+  });
+  expect(
+    PdfRender.parseSummary(
+      "Pages:           1\nPage    1 size:  595 x 842 pts\n",
+    )?.title,
+  ).toBeNull();
+  expect(PdfRender.parseSummary("Syntax Error: no pages")).toBeNull();
+});

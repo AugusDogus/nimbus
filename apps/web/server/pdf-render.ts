@@ -39,6 +39,22 @@ function parseInfo(output: string): Omit<PdfPages, "version"> | null {
   return { count, sizes };
 }
 
+/**
+ * The document title, page count and first page's size in `pdfinfo -f 1 -l 1` output. The title
+ * is the first `Title:` line, which pdfinfo prints before any other metadata; it is the
+ * document's own text, at most 200 characters of it.
+ */
+function parseSummary(output: string) {
+  const pages = parseInfo(output);
+  if (!pages) return null;
+  const title = /^Title:\s+(.*)$/m.exec(output)?.[1]?.trim().slice(0, 200);
+  return {
+    count: pages.count,
+    firstPage: pages.sizes[0] ?? letter,
+    title: title ? title : null,
+  };
+}
+
 /** Thrown when Poppler is not installed, so pages cannot be rendered at all. */
 export class PdfRenderUnavailable extends Error {
   override name = "PdfRenderUnavailable";
@@ -129,14 +145,15 @@ const limit = createLimiter(
   "Nimbus is rendering many PDF pages right now. Scroll back to this page to load it.",
 );
 
-async function info(file: OpenedPdf, signal: AbortSignal) {
+/** What pdfinfo prints about pages `1` to `last` of an opened PDF. */
+async function pdfinfoOf(file: OpenedPdf, last: number, signal: AbortSignal) {
   const { pdfinfo } = tools();
   const output = await limit(
     () =>
       fromOpened(file, signal, (source) =>
         rendering("the page list", signal, () =>
           runBounded(
-            [pdfinfo, "-f", "1", "-l", String(PdfPages.maxPages), source],
+            [pdfinfo, "-f", "1", "-l", String(last), source],
             {
               timeoutMs: 10_000,
               memoryBytes: 512 * 1024 * 1024,
@@ -149,7 +166,17 @@ async function info(file: OpenedPdf, signal: AbortSignal) {
       ),
     signal,
   );
-  const parsed = parseInfo(new TextDecoder().decode(output));
+  return new TextDecoder().decode(output);
+}
+
+async function info(file: OpenedPdf, signal: AbortSignal) {
+  const parsed = parseInfo(await pdfinfoOf(file, PdfPages.maxPages, signal));
+  if (!parsed) throw new PdfRenderFailed("pdfinfo printed no page count.");
+  return parsed;
+}
+
+async function summary(file: OpenedPdf, signal: AbortSignal) {
+  const parsed = parseSummary(await pdfinfoOf(file, 1, signal));
   if (!parsed) throw new PdfRenderFailed("pdfinfo printed no page count.");
   return parsed;
 }
@@ -210,10 +237,13 @@ function page(
  */
 export const PdfRender = {
   parseInfo,
+  parseSummary,
   /** Whether this server can render pages at all, checked before a view is counted. */
   available: () => installed() !== null,
   /** The page count and the sizes of the first pages. */
   info,
+  /** The title, page count and first page's size in points. */
+  summary,
   /** Page `number` (from 1) as a JPEG image `width` pixels wide. */
   page,
 } as const;
