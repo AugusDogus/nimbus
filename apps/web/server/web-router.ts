@@ -14,6 +14,7 @@ import { mcpResource, readMcpConfig } from "./mcp/config";
 import { listConnections } from "./mcp/oauth/connections";
 import { librariesRouter } from "./libraries/libraries-router";
 import { appearanceRouter } from "./appearance/appearance-router";
+import { detailsRouter } from "./details-router";
 
 /** The Better Auth session as the account page needs it, read from the request context. */
 const SignedIn = z.object({
@@ -122,6 +123,7 @@ const webOnlyRouter = router({
   }),
   libraries: librariesRouter,
   appearance: appearanceRouter,
+  details: detailsRouter,
   audit: router({
     list: protectedProcedure
       .input(
