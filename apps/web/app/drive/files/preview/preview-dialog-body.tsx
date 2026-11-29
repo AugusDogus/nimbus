@@ -51,6 +51,14 @@ import FilePreview from "./file-preview";
 import { useRemembered } from "./preview-memory";
 import { TextContent } from "./text-content";
 
+const SharingDialog = lazyComponent<{
+  entry: Pick<FileEntry, "name" | "path" | "type">;
+  onClose: () => void;
+}>(() =>
+  import("../sharing-dialog").then((module) => ({
+    default: module.SharingDialog,
+  })),
+);
 const VersionsDialog = lazyComponent(() => import("../versions-dialog"));
 
 /** Keys from editable or media controls stay with those controls. */
@@ -159,7 +167,7 @@ export default function PreviewDialog({
   const sheetOpen = sheetFor === entry.path;
   const [nameFor, setNameFor] = useState<string | null>(null);
   const nameOpen = nameFor === entry.path;
-  const [nested, setNested] = useState<"versions" | null>(null);
+  const [nested, setNested] = useState<"share" | "versions" | null>(null);
   const detailsVisible = wide ? panelOpen : sheetOpen;
 
   const media = useQuery({
@@ -397,6 +405,9 @@ export default function PreviewDialog({
     </Tooltip>
   );
   const refreshDetails = () => {
+    void queryClient.invalidateQueries({
+      queryKey: DetailsKeys.sharing(entry.path),
+    });
     void queryClient.invalidateQueries({
       queryKey: DetailsKeys.info(entry.path),
     });
@@ -661,12 +672,22 @@ export default function PreviewDialog({
                 media={media.data}
                 text={text.data}
                 visible={detailsVisible}
+                onShare={() => setNested("share")}
                 onVersions={() => setNested("versions")}
                 onLeave={onClose}
               />
             </div>
           </div>
         </aside>
+        {nested === "share" && (
+          <SharingDialog
+            entry={entry}
+            onClose={() => {
+              setNested(null);
+              refreshDetails();
+            }}
+          />
+        )}
         {nested === "versions" && (
           <VersionsDialog
             entry={entry}

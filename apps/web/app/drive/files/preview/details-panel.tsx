@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, Copy } from "lucide-react";
-import { useId, type ReactNode } from "react";
+import { ChevronDown, Copy, Link2, UserPlus, Users } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { FileKind } from "@/lib/file-kind";
@@ -10,13 +10,19 @@ import { cn } from "@/lib/utils";
 import { DriveRoot } from "@nimbus/api/drive-root";
 import { FolderLink } from "../folder-link";
 import type { FileEntry } from "../types";
-import { FileFacts, type FileInfo, type MediaDetails } from "./file-facts";
+import {
+  FileFacts,
+  type FileInfo,
+  type MediaDetails,
+  type Sharing,
+} from "./file-facts";
 import { useRemembered, type PreviewPreference } from "./preview-memory";
 import type { TextContent } from "./text-content";
 
 /** Query keys of what the panel reads, so a change made from the preview can refresh them. */
 export const DetailsKeys = {
   info: (path: string) => ["details", "info", path] as const,
+  sharing: (path: string) => ["details", "sharing", path] as const,
 } as const;
 
 type Row = { label: string; value: ReactNode };
@@ -319,6 +325,207 @@ function DetailsSection({
   );
 }
 
+/** A soft color per name, so people are told apart at a glance. */
+const hueOf = (name: string) =>
+  [...name].reduce(
+    (hash, character) => (hash * 31 + character.charCodeAt(0)) % 360,
+    7,
+  );
+
+function Avatar({ name, icon }: { name: string; icon?: ReactNode }) {
+  return (
+    <span
+      aria-hidden
+      style={icon ? undefined : { "--hue": hueOf(name) }}
+      className={cn(
+        "grid size-7 shrink-0 place-items-center rounded-full text-xs font-semibold",
+        icon
+          ? "bg-muted text-muted-foreground [&_svg]:size-3.5"
+          : "bg-[hsl(var(--hue)_50%_88%)] text-[hsl(var(--hue)_45%_28%)] dark:bg-[hsl(var(--hue)_22%_30%)] dark:text-[hsl(var(--hue)_60%_86%)]",
+      )}
+    >
+      {icon ?? name.trim().charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
+function ListRow({
+  avatar,
+  title,
+  detail,
+  end,
+  faded,
+}: {
+  avatar: ReactNode;
+  title: string;
+  detail?: string;
+  end: ReactNode;
+  faded?: boolean;
+}) {
+  return (
+    <li
+      className={cn(
+        "flex min-h-10 min-w-0 items-center gap-2.5 pointer-coarse:min-h-12",
+        faded && "opacity-55",
+      )}
+    >
+      {avatar}
+      <span className="grid min-w-0 flex-1 text-sm leading-[18px]">
+        <span className="truncate">{title}</span>
+        {detail && (
+          <small className="truncate text-xs leading-4 text-muted-foreground">
+            {detail}
+          </small>
+        )}
+      </span>
+      {end}
+    </li>
+  );
+}
+
+function sharingSummary(sharing: Sharing | undefined, now: number) {
+  if (!sharing) return null;
+  if (sharing.kind === "viewer")
+    return `You: ${FileFacts.access[sharing.permission].toLowerCase()}`;
+  const names = sharing.people
+    .filter((person) => !(person.kind === "user" && person.you))
+    .map((person) => person.name);
+  const live = sharing.links.filter(
+    (link) => link.expiresAt === null || link.expiresAt > now,
+  ).length;
+  const parts = [
+    names.length > 2 ? `${names[0]} +${names.length - 1}` : names.join(", "),
+    live ? `${live} ${live === 1 ? "link" : "links"}` : "",
+  ].filter(Boolean);
+  return parts.join(" · ") || "Not shared";
+}
+
+function SharingSection({
+  sharing,
+  failed,
+  onManage,
+}: {
+  sharing: Sharing | undefined;
+  failed: boolean;
+  onManage: () => void;
+}) {
+  const manages = sharing?.kind === "manager";
+  // When the section opened: links expiring while it shows keep their look until it reopens.
+  const [now] = useState(() => Date.now());
+  return (
+    <Section
+      id="sharing"
+      title="Sharing"
+      summary={sharingSummary(sharing, now)}
+      action={
+        manages && (
+          <Tooltip content="Manage sharing">
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Manage sharing"
+              className="pointer-coarse:size-11"
+              onClick={onManage}
+            >
+              <UserPlus />
+            </Button>
+          </Tooltip>
+        )
+      }
+    >
+      {failed ? (
+        <p className="text-sm text-muted-foreground">
+          Sharing could not be loaded.
+        </p>
+      ) : !sharing ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : sharing.kind === "viewer" ? (
+        <ul className="grid gap-0.5">
+          <ListRow
+            avatar={<Avatar name="You" />}
+            title="You"
+            end={
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {FileFacts.access[sharing.permission]}
+              </span>
+            }
+          />
+        </ul>
+      ) : sharing.people.length === 0 && sharing.links.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Not shared</p>
+      ) : (
+        <ul className="grid gap-0.5">
+          {sharing.people.map((person) => (
+            <ListRow
+              key={`${person.kind}:${person.id}`}
+              avatar={
+                person.kind === "group" ? (
+                  <Avatar name={person.name} icon={<Users />} />
+                ) : (
+                  <Avatar name={person.name} />
+                )
+              }
+              title={
+                person.kind === "user" && person.you
+                  ? `${person.name} (you)`
+                  : person.name
+              }
+              detail={
+                [
+                  person.kind === "group" && person.members !== null
+                    ? `${person.members} ${person.members === 1 ? "person" : "people"}`
+                    : null,
+                  person.via === null ? null : `Via ${person.via}`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || undefined
+              }
+              end={
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {FileFacts.access[person.permission]}
+                </span>
+              }
+            />
+          ))}
+          {sharing.links.map((link) => {
+            const expired = link.expiresAt !== null && link.expiresAt <= now;
+            const name = `${FileFacts.linkMode(link.mode)} link`;
+            return (
+              <ListRow
+                key={link.id}
+                faded={expired}
+                avatar={<Avatar name="link" icon={<Link2 />} />}
+                title={name.charAt(0).toUpperCase() + name.slice(1)}
+                detail={FileFacts.linkFacts(link, now).join(" · ")}
+                end={
+                  !expired && (
+                    <Tooltip content="Copy link">
+                      <Button
+                        variant="ghost"
+                        size="icon-compact"
+                        aria-label={`Copy ${name}`}
+                        className="shrink-0 pointer-coarse:size-9"
+                        onClick={() =>
+                          void copy(
+                            `${window.location.origin}/s/${link.token}`,
+                            "Link copied",
+                          )
+                        }
+                      >
+                        <Copy />
+                      </Button>
+                    </Tooltip>
+                  )
+                }
+              />
+            );
+          })}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
 export type DetailsPanelProps = {
   entry: FileEntry;
   info: FileInfo | undefined;
@@ -327,21 +534,28 @@ export type DetailsPanelProps = {
   text: TextContent | undefined;
   /** Whether the panel can be seen: nothing loads until it can. */
   visible: boolean;
+  onShare: () => void;
   onVersions: () => void;
   /** The preview closes as a link in it leaves for a folder. */
   onLeave: () => void;
 };
 
-/** The file's details, collapsible, its open or closed state remembered. */
+/** Details and Sharing, each collapsible, its open or closed state remembered. */
 export function DetailsSections({
   entry,
   info,
   media,
   text,
   visible,
+  onShare,
   onVersions,
   onLeave,
 }: DetailsPanelProps) {
+  const sharing = useQuery({
+    queryKey: DetailsKeys.sharing(entry.path),
+    queryFn: () => trpcClient.details.sharing.query({ path: entry.path }),
+    enabled: visible,
+  });
   return (
     <div className="grid min-w-0 content-start gap-3.5">
       <DetailsSection
@@ -352,6 +566,11 @@ export function DetailsSections({
         hashEnabled={visible}
         onVersions={onVersions}
         onLeave={onLeave}
+      />
+      <SharingSection
+        sharing={sharing.data}
+        failed={sharing.isError}
+        onManage={onShare}
       />
     </div>
   );
