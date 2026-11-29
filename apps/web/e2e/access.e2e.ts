@@ -250,16 +250,14 @@ test("administrators create groups and members receive only their granted read o
     ).toHaveCount(0);
     await member.goto("/settings/admin");
     await expect(
-      member
-        .getByRole("alert")
-        .filter({ hasText: "Only server administrators" }),
+      member.getByRole("heading", { name: "Administrators only", exact: true }),
     ).toBeVisible();
     await member.goto("/admin");
     await expect(
-      member
-        .getByRole("alert")
-        .filter({ hasText: "Only server administrators" }),
+      member.getByRole("heading", { name: "Administrators only", exact: true }),
     ).toBeVisible();
+    await member.getByRole("link", { name: "Open Files", exact: true }).click();
+    await expect(member).not.toHaveURL(/admin/);
   } finally {
     await memberContext.close();
   }

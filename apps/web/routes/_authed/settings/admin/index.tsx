@@ -11,6 +11,10 @@ const UpdateSettings = lazyComponent(async () => ({
     .UpdateSettings,
 }));
 
+const AdminOnly = lazyComponent(
+  () => import("@/app/settings/admin/admin-only"),
+);
+
 export const Route = createFileRoute("/_authed/settings/admin/")({
   // The lists arrive with the page, so nothing below them moves when they do. Their code, with
   // the auth client's, loads with the page rather than at startup.
@@ -27,8 +31,7 @@ export const Route = createFileRoute("/_authed/settings/admin/")({
   },
   component: function AdminPage() {
     const { data: me } = useSuspenseQuery(trpc.access.me.queryOptions());
-    if (!me.isAdmin)
-      return <p role="alert">Only server administrators can open this page.</p>;
+    if (!me.isAdmin) return <AdminOnly />;
     return (
       <div className="space-y-8">
         <AdminSettings currentUserId={me.id} />

@@ -427,21 +427,32 @@ export const FolderPane = memo(function FolderPane({
       }}
     />
   );
-  // A folder that is missing, refused or cannot be opened replaces the page, until a listing
-  // exists. The server refuses a folder the account may not browse before looking it up, so
-  // a refusal says nothing about whether it exists. A pane says so at once, even over the
-  // listing it showed: its folder went away while the other pane goes on working.
+  // A folder that is missing, refused or cannot be opened replaces the listing, under its path,
+  // until a listing exists. The server refuses a folder the account may not browse before
+  // looking it up, so a refusal says nothing about whether it exists. A pane says so at once,
+  // even over the listing it showed: its folder went away while the other pane goes on working.
   const code = listQuery.isError ? trpcErrorCode(listQuery.error) : null;
   const failed =
     listQuery.isError &&
     (!listQuery.data || (pane !== null && failureCode(code) !== null));
   if (failed && !pane)
-    return code === "NOT_FOUND" ? (
-      <FolderNotFound />
-    ) : code === "FORBIDDEN" ? (
-      <FolderForbidden />
-    ) : (
-      <FolderError reset={() => void listQuery.refetch()} />
+    return (
+      <FolderCard
+        pane={null}
+        attachToolbar={attachToolbar}
+        moves={ownMoves}
+        breadcrumbs={breadcrumbs}
+        tools={null}
+        body={
+          code === "NOT_FOUND" ? (
+            <FolderNotFound />
+          ) : code === "FORBIDDEN" ? (
+            <FolderForbidden />
+          ) : (
+            <FolderError reset={() => void listQuery.refetch()} />
+          )
+        }
+      />
     );
 
   const body = !session ? (

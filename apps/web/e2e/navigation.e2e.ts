@@ -362,11 +362,22 @@ test("keeps sorting controls and the final row reachable while scrolling", async
 test("a missing folder says so at once, without an error toast", async ({
   page,
 }) => {
-  await page.goto(`/browse/missing-${randomUUID()}`);
+  const missing = `missing-${randomUUID()}`;
+  await page.goto(`/browse/${missing}`);
   // Retrying a missing folder only delays the answer by several seconds.
   await expect(
     page.getByRole("heading", { name: "Folder not found", exact: true }),
   ).toBeVisible({ timeout: 4_000 });
+  // Under the folder's path, with a way back.
+  await expect(
+    page
+      .locator('[data-shape="crumbs"]')
+      .filter({ visible: true })
+      .getByText(missing, { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Open Files", exact: true }),
+  ).toBeVisible();
   await expect(
     page
       .getByRole("region", { name: /Notifications/ })

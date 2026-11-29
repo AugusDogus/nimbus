@@ -5,7 +5,12 @@ import {
   type AuditSearch,
 } from "@/app/settings/admin/audit/audit-page";
 import { SearchParams } from "@/client/search-params";
+import { lazyComponent } from "@/components/lazy-component";
 import { trpc } from "@/lib/trpc";
+
+const AdminOnly = lazyComponent(
+  () => import("@/app/settings/admin/admin-only"),
+);
 
 export const Route = createFileRoute("/_authed/settings/admin/audit")({
   validateSearch: (search): AuditSearch => ({
@@ -28,8 +33,7 @@ export const Route = createFileRoute("/_authed/settings/admin/audit")({
   component: function AuditRoute() {
     const search = Route.useSearch();
     const { data: me } = useSuspenseQuery(trpc.access.me.queryOptions());
-    if (!me.isAdmin)
-      return <p role="alert">Only server administrators can open this page.</p>;
+    if (!me.isAdmin) return <AdminOnly />;
     return <AuditPage search={search} />;
   },
 });
