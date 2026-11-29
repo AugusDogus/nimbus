@@ -1,0 +1,358 @@
+import { useQuery } from "@tanstack/react-query";
+import { ChevronDown, Copy } from "lucide-react";
+import { useId, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
+import { FileKind } from "@/lib/file-kind";
+import { toast } from "@/lib/toast";
+import { trpcClient } from "@/lib/trpc";
+import { cn } from "@/lib/utils";
+import { DriveRoot } from "@nimbus/api/drive-root";
+import { FolderLink } from "../folder-link";
+import type { FileEntry } from "../types";
+import { FileFacts, type FileInfo, type MediaDetails } from "./file-facts";
+import { useRemembered, type PreviewPreference } from "./preview-memory";
+import type { TextContent } from "./text-content";
+
+/** Query keys of what the panel reads, so a change made from the preview can refresh them. */
+export const DetailsKeys = {
+  info: (path: string) => ["details", "info", path] as const,
+} as const;
+
+type Row = { label: string; value: ReactNode };
+
+function Rows({ rows }: { rows: readonly Row[] }) {
+  if (!rows.length) return null;
+  return (
+    <dl className="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
+      {rows.map((row) => (
+        <div key={row.label} className="contents">
+          <dt className="truncate text-muted-foreground">{row.label}</dt>
+          <dd className="min-w-0 break-words tabular-nums">{row.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Section({
+  id,
+  title,
+  summary,
+  action,
+  children,
+}: {
+  id: "details" | "sharing" | "activity";
+  title: string;
+  /** One line shown in the header while the section is collapsed. */
+  summary: string | null;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  const preference: PreviewPreference = `section.${id}`;
+  const [open, setOpen] = useRemembered(preference, true);
+  const body = useId();
+  return (
+    <section
+      aria-label={title}
+      className="grid min-w-0 gap-1.5 border-border [&+&]:border-t [&+&]:pt-2"
+    >
+      <div className="flex items-center gap-0.5">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={body}
+          onClick={() => setOpen(!open)}
+          className="-ml-1.5 flex h-9 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-left text-sm font-semibold outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-[color:var(--focus-ring,#6B97FF)] pointer-coarse:h-11"
+        >
+          <ChevronDown
+            aria-hidden
+            className={cn(
+              "size-4 shrink-0 text-muted-foreground transition-transform",
+              !open && "-rotate-90",
+            )}
+          />
+          <span>{title}</span>
+          {!open && summary && (
+            <span className="ml-auto min-w-0 truncate pl-2 text-xs font-normal text-muted-foreground">
+              {summary}
+            </span>
+          )}
+        </button>
+        {action}
+      </div>
+      <div id={body} hidden={!open} className="grid min-w-0 gap-2.5 pb-1">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function Muted({ children }: { children: ReactNode }) {
+  return <span className="text-muted-foreground">{children}</span>;
+}
+
+/** Text that underlines like a link but acts in place. */
+const inlineButton =
+  "cursor-pointer underline decoration-current/35 underline-offset-[3px] outline-none hover:decoration-current focus-visible:ring-1 focus-visible:ring-[color:var(--focus-ring,#6B97FF)] rounded-sm";
+
+const copy = async (text: string, done: string) => {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast.success(done);
+  } catch {
+    toast.error(
+      "Nimbus could not copy to the clipboard. Select the text and copy it instead.",
+    );
+  }
+};
+
+function HashRow({ path, enabled }: { path: string; enabled: boolean }) {
+  const hash = useQuery({
+    queryKey: ["details", "hash", path],
+    queryFn: ({ signal }) =>
+      trpcClient.details.hash.query({ path }, { signal }),
+    enabled,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+  if (hash.isPending) return <Muted>Computing…</Muted>;
+  if (hash.isError) return <Muted>Could not compute</Muted>;
+  const result = hash.data;
+  if (result.kind === "too-large")
+    return <Muted>Too large to compute here</Muted>;
+  if (result.kind === "changed") return <Muted>Changed while reading</Muted>;
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <span
+        className="truncate font-mono text-xs"
+        title={result.sha256}
+      >{`${result.sha256.slice(0, 10)}…${result.sha256.slice(-4)}`}</span>
+      <Tooltip content="Copy SHA-256">
+        <Button
+          variant="ghost"
+          size="icon-compact"
+          aria-label="Copy SHA-256"
+          className="-my-1 shrink-0"
+          onClick={() => void copy(result.sha256, "SHA-256 copied")}
+        >
+          <Copy />
+        </Button>
+      </Tooltip>
+    </span>
+  );
+}
+
+/** Rows that depend on what kind of file it is. */
+function kindRows(
+  entry: FileEntry,
+  media: MediaDetails | undefined,
+  text: TextContent | undefined,
+  hashEnabled: boolean,
+): Row[] {
+  const kind = FileKind.of(entry.name);
+  const rows: (Row | null)[] = [];
+  const row = (label: string, value: ReactNode | null | undefined) =>
+    value === null || value === undefined || value === ""
+      ? null
+      : { label, value };
+  if (media?.kind === "video")
+    rows.push(
+      row(
+        "Length",
+        media.duration === null ? null : FileFacts.duration(media.duration),
+      ),
+      row(
+        "Resolution",
+        media.width && media.height ? `${media.width} × ${media.height}` : null,
+      ),
+      row(
+        "Frame rate",
+        media.frameRate === null
+          ? null
+          : `${Math.round(media.frameRate * 100) / 100} fps`,
+      ),
+      row(
+        "Codec",
+        [media.videoCodec, media.audioCodec]
+          .flatMap((name) => (name ? [FileFacts.codec(name)] : []))
+          .join(" · "),
+      ),
+      row(
+        "Bitrate",
+        media.bitrate === null ? null : FileFacts.bitrate(media.bitrate),
+      ),
+      row(
+        "Rotation",
+        media.rotation === null
+          ? null
+          : `${Math.abs(media.rotation)}°, shown upright`,
+      ),
+    );
+  else if (media?.kind === "audio")
+    rows.push(
+      row(
+        "Length",
+        media.duration === null ? null : FileFacts.duration(media.duration),
+      ),
+      row(
+        "Quality",
+        [
+          media.bitrate === null ? null : FileFacts.bitrate(media.bitrate),
+          media.codec ? FileFacts.codec(media.codec) : null,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      ),
+      row("Channels", FileFacts.channels(media.channels, media.sampleRate)),
+    );
+  else if (media?.kind === "image")
+    rows.push(
+      row("Taken", media.taken ? FileFacts.taken(media.taken) : null),
+      row("Camera", media.camera),
+      row(
+        "Lens",
+        [
+          media.lens,
+          media.exposure.focalLength === null
+            ? null
+            : `${Math.round(media.exposure.focalLength)} mm`,
+        ]
+          .filter(Boolean)
+          .join(" at "),
+      ),
+      row("Exposure", FileFacts.exposure(media.exposure)),
+    );
+  else if (media?.kind === "pdf")
+    rows.push(
+      row("Pages", String(media.pages)),
+      row("Page size", FileFacts.pageSize(media.pageSize)),
+      row("Title", media.title),
+    );
+  else if (FileKind.isText(kind) && text?.type === "text")
+    rows.push(
+      row("Encoding", text.encoding === "utf-8" ? "UTF-8" : "Not UTF-8"),
+      row("Line endings", FileFacts.lineEndings(text.text)),
+    );
+  else if (kind.type === "other")
+    rows.push({
+      label: "SHA-256",
+      value: <HashRow path={entry.path} enabled={hashEnabled} />,
+    });
+  return rows.filter((entry) => entry !== null);
+}
+
+function folderOf(path: string) {
+  const slash = path.lastIndexOf("/");
+  return slash < 0 ? "" : path.slice(0, slash);
+}
+
+/** The folder trail as the breadcrumb spells it: "Files › Projects › Autumn". */
+function trail(folder: string) {
+  return [DriveRoot.label, ...(folder ? folder.split("/") : [])].join(" › ");
+}
+
+function DetailsSection({
+  entry,
+  info,
+  media,
+  text,
+  hashEnabled,
+  onVersions,
+  onLeave,
+}: {
+  entry: FileEntry;
+  info: FileInfo | undefined;
+  media: MediaDetails | undefined;
+  text: TextContent | undefined;
+  hashEnabled: boolean;
+  onVersions: () => void;
+  onLeave: () => void;
+}) {
+  const modified = info?.modified ?? entry.mtime;
+  const folder = folderOf(entry.path);
+  const rows: Row[] = [
+    ...(modified === null
+      ? []
+      : [{ label: "Modified", value: FileFacts.day(modified) }]),
+    ...(info?.created
+      ? [{ label: "Created", value: FileFacts.day(info.created) }]
+      : []),
+    {
+      label: "In",
+      value: (
+        <FolderLink
+          path={folder}
+          onClick={onLeave}
+          className="underline decoration-current/35 underline-offset-[3px] hover:decoration-current"
+        >
+          {trail(folder)}
+        </FolderLink>
+      ),
+    },
+    ...(info?.versions
+      ? [
+          {
+            label: "Versions",
+            value: (
+              <button
+                type="button"
+                className={inlineButton}
+                onClick={onVersions}
+              >
+                {info.versions} earlier
+              </button>
+            ),
+          },
+        ]
+      : []),
+  ];
+  return (
+    <Section
+      id="details"
+      title="Details"
+      summary={modified === null ? null : `Modified ${FileFacts.day(modified)}`}
+    >
+      <Rows rows={kindRows(entry, media, text, hashEnabled)} />
+      <Rows rows={rows} />
+    </Section>
+  );
+}
+
+export type DetailsPanelProps = {
+  entry: FileEntry;
+  info: FileInfo | undefined;
+  media: MediaDetails | undefined;
+  /** The text a text preview loaded, for its encoding and line endings. */
+  text: TextContent | undefined;
+  /** Whether the panel can be seen: nothing loads until it can. */
+  visible: boolean;
+  onVersions: () => void;
+  /** The preview closes as a link in it leaves for a folder. */
+  onLeave: () => void;
+};
+
+/** The file's details, collapsible, its open or closed state remembered. */
+export function DetailsSections({
+  entry,
+  info,
+  media,
+  text,
+  visible,
+  onVersions,
+  onLeave,
+}: DetailsPanelProps) {
+  return (
+    <div className="grid min-w-0 content-start gap-3.5">
+      <DetailsSection
+        entry={entry}
+        info={info}
+        media={media}
+        text={text}
+        hashEnabled={visible}
+        onVersions={onVersions}
+        onLeave={onLeave}
+      />
+    </div>
+  );
+}

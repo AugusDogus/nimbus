@@ -16,6 +16,7 @@ import {
   useState,
   type PointerEvent,
 } from "react";
+import { lazyComponent } from "@/components/lazy-component";
 import { toast } from "@/lib/toast";
 import {
   Dialog,
@@ -42,11 +43,15 @@ import { cn } from "@/lib/utils";
 import { hasThumbnail, thumbnailSrc } from "../entry-thumbnail";
 import { starControl, useStarredPaths } from "../starred";
 import type { FileEntry } from "../types";
+import { DetailsKeys, DetailsSections } from "./details-panel";
 import { FileFacts } from "./file-facts";
 // In this chunk, not a lazy one of its own: the dialog's first frame then holds the preview's
 // stage and poster, not a placeholder of another shape.
 import FilePreview from "./file-preview";
 import { useRemembered } from "./preview-memory";
+import { TextContent } from "./text-content";
+
+const VersionsDialog = lazyComponent(() => import("../versions-dialog"));
 
 /** Keys from editable or media controls stay with those controls. */
 const ownsKeys = (target: EventTarget) =>
@@ -154,6 +159,8 @@ export default function PreviewDialog({
   const sheetOpen = sheetFor === entry.path;
   const [nameFor, setNameFor] = useState<string | null>(null);
   const nameOpen = nameFor === entry.path;
+  const [nested, setNested] = useState<"versions" | null>(null);
+  const detailsVisible = wide ? panelOpen : sheetOpen;
 
   const media = useQuery({
     queryKey: ["details", "media", entry.path, entry.mtime, entry.size],
@@ -166,9 +173,15 @@ export default function PreviewDialog({
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   });
+  // What the text preview loaded, read from its query without loading it again.
+  const text = useQuery({
+    queryKey: ["preview", previewUrl],
+    queryFn: ({ signal }) => TextContent.load(previewUrl, signal),
+    enabled: false,
+  });
   // Small and quick: the file's dates, star, size and history count, for the meta line too.
   const info = useQuery({
-    queryKey: ["details", "info", entry.path],
+    queryKey: DetailsKeys.info(entry.path),
     queryFn: () => trpcClient.details.info.query({ path: entry.path }),
   });
   const starred = useStarredPaths(true);
@@ -383,6 +396,12 @@ export default function PreviewDialog({
       </Button>
     </Tooltip>
   );
+  const refreshDetails = () => {
+    void queryClient.invalidateQueries({
+      queryKey: DetailsKeys.info(entry.path),
+    });
+  };
+
   return (
     <Dialog
       open
@@ -635,9 +654,28 @@ export default function PreviewDialog({
               </p>
               {/* reach: the top bar has Star */}
               <div className="-my-1 flex gap-1 md:hidden">{starButton}</div>
+              <DetailsSections
+                key={entry.path}
+                entry={entry}
+                info={info.data}
+                media={media.data}
+                text={text.data}
+                visible={detailsVisible}
+                onVersions={() => setNested("versions")}
+                onLeave={onClose}
+              />
             </div>
           </div>
         </aside>
+        {nested === "versions" && (
+          <VersionsDialog
+            entry={entry}
+            onClose={() => {
+              setNested(null);
+              refreshDetails();
+            }}
+          />
+        )}
         <AlertDialog
           open={confirmDiscard}
           onOpenChange={(open) => {
