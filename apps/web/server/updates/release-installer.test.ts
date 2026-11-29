@@ -141,14 +141,17 @@ async function publish(
   };
 }
 
-/** Staged as the installer stages it, then published as root publishes it, as in production. */
+/**
+ * Staged as the installer stages it, then published as root publishes it, as in production. Each
+ * install has a staging folder to itself, as the supervisor's one install at a time has the
+ * store's: installs run together here share only the releases folder.
+ */
 async function install(
   published: Awaited<ReturnType<typeof publish>>,
   releases = path.join(scratch, "releases"),
   between: (staging: string) => Promise<unknown> = async () => undefined,
 ) {
-  const staging = path.join(scratch, "staging");
-  await mkdir(staging, { recursive: true });
+  const staging = await mkdtemp(path.join(scratch, "staging-"));
   await mkdir(releases, { recursive: true });
   const request = {
     manifest: published.bytes,
