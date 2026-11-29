@@ -125,7 +125,11 @@ export type ActivityView =
       subject: string;
       permission: Permission;
     }
-  | { kind: "link_created" | "link_updated" | "link_removed"; mode: string };
+  /** `mode` is null where the history does not know it; see FileActivity. */
+  | {
+      kind: "link_created" | "link_updated" | "link_removed";
+      mode: string | null;
+    };
 
 function viewOf(
   activity: FileActivity,

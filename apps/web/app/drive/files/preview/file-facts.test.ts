@@ -84,6 +84,9 @@ test("describes events without naming what the reader may not see", () => {
   expect(FileFacts.activityText({ kind: "link_created", mode: "view" })).toBe(
     "created a view-only link",
   );
+  expect(FileFacts.activityText({ kind: "link_removed", mode: null })).toBe(
+    "turned off a link",
+  );
 });
 
 test("states a link's expiry, password and use", () => {

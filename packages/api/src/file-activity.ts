@@ -35,9 +35,19 @@ export const fileActivitySchema = z.discriminatedUnion("action", [
     subject: subjectSchema,
     permission: permissionSchema,
   }),
-  z.object({ action: z.literal("link_created"), mode: shareModeSchema }),
+  /**
+   * `mode` is null where it is not known: the older audit log, which earlier history is read
+   * from, recorded a link's mode only when it was changed.
+   */
+  z.object({
+    action: z.literal("link_created"),
+    mode: shareModeSchema.nullable(),
+  }),
   z.object({ action: z.literal("link_updated"), mode: shareModeSchema }),
-  z.object({ action: z.literal("link_removed"), mode: shareModeSchema }),
+  z.object({
+    action: z.literal("link_removed"),
+    mode: shareModeSchema.nullable(),
+  }),
 ]);
 export type FileActivity = z.infer<typeof fileActivitySchema>;
 

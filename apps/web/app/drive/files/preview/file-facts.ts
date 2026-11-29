@@ -210,6 +210,9 @@ const accessWords = { read: "view", write: "edit", admin: "manage" } as const;
 const linkKind = { view: "view-only", download: "download" } as const;
 const linkMode = (mode: string) =>
   mode === "view" ? linkKind.view : linkKind.download;
+/** "a view-only link", or just "a link" where the history does not know its mode. */
+const aLink = (mode: string | null) =>
+  mode === null ? "a link" : `a ${linkMode(mode)} link`;
 
 /** What an event did, after its actor: "renamed it from photo.jpg". */
 function activityText(event: ActivityEntry["event"]) {
@@ -245,11 +248,11 @@ function activityText(event: ActivityEntry["event"]) {
     case "access_removed":
       return `removed ${event.subject}’s access`;
     case "link_created":
-      return `created a ${linkMode(event.mode)} link`;
+      return `created ${aLink(event.mode)}`;
     case "link_updated":
-      return `changed a ${linkMode(event.mode)} link`;
+      return `changed ${aLink(event.mode)}`;
     case "link_removed":
-      return `turned off a ${linkMode(event.mode)} link`;
+      return `turned off ${aLink(event.mode)}`;
   }
 }
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
+  ActivityActor,
   resetActivityForTest,
   setActivitySink,
 } from "@nimbus/api/file-activity";
@@ -77,6 +78,21 @@ describe("file panel access", () => {
       { kind: "link_created", mode: "view" },
       { kind: "access_added", subject: "bob", permission: "write" },
     ]);
+  });
+
+  test("a link whose mode the history does not know reads without one", async () => {
+    await drive.write("team/plan.txt");
+    FileActivityStore.write(drive.sqlite, [
+      {
+        path: "team/plan.txt",
+        actor: ActivityActor.of({ id: "owner", name: "", email: "o@x.test" }),
+        activity: { action: "link_removed", mode: null },
+        at: Date.now(),
+      },
+    ]);
+    expect(
+      (await activity("owner", "team/plan.txt")).map((entry) => entry.event),
+    ).toEqual([{ kind: "link_removed", mode: null }]);
   });
 
   test("a reader sees their own access, not who else has it or the links", async () => {
