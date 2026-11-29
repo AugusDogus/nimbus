@@ -409,6 +409,9 @@ export default function PreviewDialog({
       queryKey: DetailsKeys.sharing(entry.path),
     });
     void queryClient.invalidateQueries({
+      queryKey: DetailsKeys.activity(entry.path),
+    });
+    void queryClient.invalidateQueries({
       queryKey: DetailsKeys.info(entry.path),
     });
   };

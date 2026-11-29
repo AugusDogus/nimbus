@@ -36,9 +36,39 @@ async function openDetails(page: Page, name: string, mobile: boolean) {
       .getAttribute("aria-pressed")) !== "true"
   )
     await page.keyboard.press("i");
-  await expect(details.getByRole("button", { name: "Sharing" })).toBeVisible();
+  await expect(details.getByRole("button", { name: "Activity" })).toBeVisible();
   return { preview, details };
 }
+
+test("a file's activity follows it through a rename and a move", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const rpc = await client(context);
+  const from = `inbox-${randomUUID()}`;
+  const to = `album-${randomUUID()}`;
+  await rpc.files.createFolder.mutate({ name: from });
+  await rpc.files.createFolder.mutate({ name: to });
+  await writeFile(path.join(await dataRoot(), from, "draft.txt"), "words");
+  await rpc.files.rename.mutate({
+    path: `${from}/draft.txt`,
+    newName: "final.txt",
+  });
+  await rpc.files.move.mutate({
+    sourcePath: `${from}/final.txt`,
+    destinationPath: to,
+  });
+  await page.goto(`/browse/${to}`);
+  const { details } = await openDetails(page, "final.txt", isMobile);
+  const activity = details.getByRole("region", { name: "Activity" });
+  await expect(
+    activity.getByText(`You moved it from ${from} to ${to}`),
+  ).toBeVisible();
+  await expect(
+    activity.getByText("You renamed it from draft.txt"),
+  ).toBeVisible();
+});
 
 test("someone who cannot manage sharing sees their own access, not who else has it or the links", async ({
   page,
@@ -71,6 +101,12 @@ test("someone who cannot manage sharing sees their own access, not who else has 
     await expect(
       details.getByRole("button", { name: "Manage sharing" }),
     ).toHaveCount(0);
+    // Their history says sharing changed, not how.
+    await expect(
+      details
+        .getByRole("region", { name: "Activity" })
+        .getByText("changed its sharing"),
+    ).toBeVisible();
   } finally {
     await memberContext.close();
   }
@@ -82,5 +118,10 @@ test("someone who cannot manage sharing sees their own access, not who else has 
   await expect(sharing.getByText("View-only link")).toBeVisible();
   await expect(
     sharing.getByRole("button", { name: "Copy view-only link" }),
+  ).toBeVisible();
+  await expect(
+    details
+      .getByRole("region", { name: "Activity" })
+      .getByText("You created a view-only link"),
   ).toBeVisible();
 });

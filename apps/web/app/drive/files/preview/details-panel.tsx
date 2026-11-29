@@ -1,5 +1,22 @@
-import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, Copy, Link2, UserPlus, Users } from "lucide-react";
+import {
+  useInfiniteQuery,
+  useQuery,
+  type QueryKey,
+} from "@tanstack/react-query";
+import {
+  ChevronDown,
+  Copy,
+  FolderInput,
+  History,
+  Link2,
+  Pencil,
+  Share2,
+  Trash2,
+  Type,
+  Upload,
+  UserPlus,
+  Users,
+} from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -12,6 +29,7 @@ import { FolderLink } from "../folder-link";
 import type { FileEntry } from "../types";
 import {
   FileFacts,
+  type ActivityEntry,
   type FileInfo,
   type MediaDetails,
   type Sharing,
@@ -23,6 +41,7 @@ import type { TextContent } from "./text-content";
 export const DetailsKeys = {
   info: (path: string) => ["details", "info", path] as const,
   sharing: (path: string) => ["details", "sharing", path] as const,
+  activity: (path: string) => ["details", "activity", path] as const,
 } as const;
 
 type Row = { label: string; value: ReactNode };
@@ -526,6 +545,147 @@ function SharingSection({
   );
 }
 
+const eventIcon = (event: ActivityEntry["event"]) => {
+  switch (event.kind) {
+    case "uploaded":
+    case "replaced":
+      return Upload;
+    case "edited":
+      return Pencil;
+    case "renamed":
+      return Type;
+    case "moved":
+    case "copied":
+      return FolderInput;
+    case "trashed":
+      return Trash2;
+    case "restored":
+    case "version_restored":
+      return History;
+    case "access_added":
+    case "access_removed":
+      return UserPlus;
+    case "link_created":
+    case "link_updated":
+    case "link_removed":
+      return Link2;
+    case "sharing_changed":
+      return Share2;
+  }
+};
+
+/** The newest page of activity has no event to start before. */
+const newest: number | null = null;
+
+/** Events shown before All activity. */
+const FIRST_EVENTS = 4;
+
+function ActivitySection({
+  path,
+  enabled,
+}: {
+  path: string;
+  enabled: boolean;
+}) {
+  const [all, setAll] = useState(false);
+  const pages = useInfiniteQuery({
+    queryKey: DetailsKeys.activity(path) satisfies QueryKey,
+    queryFn: ({ pageParam }) =>
+      trpcClient.details.activity.query({
+        path,
+        ...(pageParam === null ? {} : { before: pageParam }),
+      }),
+    initialPageParam: newest,
+    getNextPageParam: (page) => page.next,
+    enabled,
+  });
+  const events = pages.data?.pages.flatMap((page) => page.events) ?? [];
+  const shown = all ? events : events.slice(0, FIRST_EVENTS);
+  const latest = events[0];
+  return (
+    <Section
+      id="activity"
+      title="Activity"
+      summary={
+        latest
+          ? `${FileFacts.when(latest.at)} · ${FileFacts.activityText(latest.event)}`
+          : pages.isSuccess
+            ? "None"
+            : null
+      }
+    >
+      {pages.isError ? (
+        <p className="text-sm text-muted-foreground">
+          Activity could not be loaded.
+        </p>
+      ) : pages.isPending ? (
+        <p className="text-sm text-muted-foreground">Loading…</p>
+      ) : events.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No activity recorded</p>
+      ) : (
+        <>
+          <ul className="grid gap-0.5">
+            {shown.map((entry) => {
+              const Icon = eventIcon(entry.event);
+              return (
+                <li
+                  key={entry.id}
+                  className="grid grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-2.5 py-1 text-sm leading-[18px]"
+                >
+                  <Icon
+                    aria-hidden
+                    className="mt-px size-4 text-muted-foreground"
+                  />
+                  <span className="min-w-0 break-words">
+                    <b className="font-semibold">
+                      {FileFacts.actorName(entry.actor)}
+                    </b>{" "}
+                    {FileFacts.activityText(entry.event)}
+                  </span>
+                  <time
+                    dateTime={new Date(entry.at).toISOString()}
+                    title={new Date(entry.at).toLocaleString()}
+                    className="whitespace-nowrap text-xs tabular-nums text-muted-foreground"
+                  >
+                    {FileFacts.when(entry.at)}
+                  </time>
+                </li>
+              );
+            })}
+          </ul>
+          {!all && (events.length > FIRST_EVENTS || pages.hasNextPage) ? (
+            <button
+              type="button"
+              className={cn(
+                inlineButton,
+                "justify-self-start text-sm text-muted-foreground",
+              )}
+              onClick={() => setAll(true)}
+            >
+              All activity
+            </button>
+          ) : (
+            all &&
+            pages.hasNextPage && (
+              <button
+                type="button"
+                disabled={pages.isFetchingNextPage}
+                className={cn(
+                  inlineButton,
+                  "justify-self-start text-sm text-muted-foreground",
+                )}
+                onClick={() => void pages.fetchNextPage()}
+              >
+                {pages.isFetchingNextPage ? "Loading…" : "Earlier activity"}
+              </button>
+            )
+          )}
+        </>
+      )}
+    </Section>
+  );
+}
+
 export type DetailsPanelProps = {
   entry: FileEntry;
   info: FileInfo | undefined;
@@ -540,7 +700,7 @@ export type DetailsPanelProps = {
   onLeave: () => void;
 };
 
-/** Details and Sharing, each collapsible, its open or closed state remembered. */
+/** Details, Sharing and Activity, each collapsible, its open or closed state remembered. */
 export function DetailsSections({
   entry,
   info,
@@ -572,6 +732,7 @@ export function DetailsSections({
         failed={sharing.isError}
         onManage={onShare}
       />
+      <ActivitySection path={entry.path} enabled={visible} />
     </div>
   );
 }
