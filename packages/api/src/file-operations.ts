@@ -15,6 +15,7 @@ import { getDataRoot } from "./data-root";
 import type { DriveStore, TrashItem } from "./drive-store";
 import { publishFileEvent } from "./file-events";
 import { auditUser, recordAudit } from "./audit";
+import { ActivityActor, FileActivityQueue } from "./file-activity";
 import { FileVersions } from "./file-versions";
 import { DriveFile } from "./drive-file";
 import {
@@ -224,6 +225,28 @@ async function undoReplacement(
     await restoreUnlocked(store, access, replacement.trashId);
 }
 
+/** The folder holding `relative`: "" for an item at the top. */
+const parentPath = (relative: string) => {
+  const parent = path.posix.dirname(relative);
+  return parent === "." ? "" : parent;
+};
+
+/** Record a move's events at the item's new path: renamed, moved, or both. */
+function recordMove(access: Access, from: string, to: string) {
+  const actor = ActivityActor.of(access.user);
+  if (parentPath(from) !== parentPath(to))
+    FileActivityQueue.record(to, actor, {
+      action: "moved",
+      from: parentPath(from),
+      to: parentPath(to),
+    });
+  if (path.posix.basename(from) !== path.posix.basename(to))
+    FileActivityQueue.record(to, actor, {
+      action: "renamed",
+      from: path.posix.basename(from),
+    });
+}
+
 async function moveUnlocked(
   store: DriveStore,
   access: Access,
@@ -321,6 +344,12 @@ async function moveUnlocked(
   }
   return afterCommit(async () => {
     forgetFileLocks(source.relative);
+    // A file moved over another replaces that file's content, under its history.
+    if (replacement.kind === "content")
+      FileActivityQueue.record(target.relative, ActivityActor.of(access.user), {
+        action: "edited",
+      });
+    else recordMove(access, source.relative, target.relative);
     publishFileEvent({
       path: source.absolute,
       event: "delete",
@@ -496,6 +525,14 @@ export async function copyItem(
         return afterCommit(async () => {
           // Dead properties describe the content, so the copy keeps them (RFC 4918, 9.8.2).
           await store.copyDavProperties(source.relative, target.relative);
+          // A copy starts its own history; one over a file is that file's new content.
+          FileActivityQueue.record(
+            target.relative,
+            ActivityActor.of(current.user),
+            replacement.kind === "content"
+              ? { action: "edited" }
+              : { action: "copied", from: parentPath(source.relative) },
+          );
           publishFileEvent({
             path: target.absolute,
             event: replacement.kind === "content" ? "change" : "rename",

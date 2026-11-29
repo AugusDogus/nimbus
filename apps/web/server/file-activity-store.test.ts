@@ -50,7 +50,11 @@ describe("file activity", () => {
       sourcePath: "inbox/beach.jpg",
       destinationPath: "album",
     });
-    expect(await history("album/beach.jpg")).toEqual([{ action: "uploaded" }]);
+    expect(await history("album/beach.jpg")).toEqual([
+      { action: "moved", from: "inbox", to: "album" },
+      { action: "renamed", from: "photo.jpg" },
+      { action: "uploaded" },
+    ]);
     expect(await history("inbox/photo.jpg")).toEqual([]);
     expect(await history("inbox/beach.jpg")).toEqual([]);
   });
@@ -99,7 +103,9 @@ describe("file activity", () => {
       destinationPath: "",
       name: "gone.txt",
     });
-    expect(await history("gone.txt")).toEqual([]);
+    expect(await history("gone.txt")).toEqual([
+      { action: "renamed", from: "staged.tmp" },
+    ]);
   });
 
   test("a file written through the shared commit path is uploaded, then edited, by its writer", async () => {
