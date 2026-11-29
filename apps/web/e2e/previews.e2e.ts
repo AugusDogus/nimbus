@@ -215,6 +215,27 @@ test("shows text that is not UTF-8 as read-only", async ({ page, context }) => {
   ).toHaveCount(0);
 });
 
+test("an empty text file says so and can still be edited", async ({
+  page,
+  context,
+}) => {
+  const folder = `editing-empty-${randomUUID()}`;
+  await (await client(context)).files.createFolder.mutate({ name: folder });
+  await writeFile(path.join(await dataRoot(), folder, "blank.txt"), "");
+  await page.goto(`/browse/${folder}`);
+  await page
+    .locator('[data-entry-name="blank.txt"]')
+    .filter({ visible: true })
+    .click();
+  const preview = page.getByRole("dialog", { name: "blank.txt", exact: true });
+  await expect(preview.getByText("This file is empty")).toBeVisible();
+  await preview.getByRole("button", { name: "Edit", exact: true }).click();
+  await preview.getByRole("textbox", { name: "File contents" }).fill("hello");
+  await preview.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(preview.locator("pre")).toHaveText("hello");
+  await expect(preview.getByText("This file is empty")).toHaveCount(0);
+});
+
 test("keeps text typed while a save is in flight", async ({
   page,
   context,

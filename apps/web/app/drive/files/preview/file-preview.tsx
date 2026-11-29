@@ -353,19 +353,24 @@ function TextPreview({
     data.etag !== null
       ? { text: data.text, etag: data.etag }
       : null;
-  const view =
-    kind.type === "markdown" && mode.type === "view" ? (
-      <MarkdownView text={data.text} />
-    ) : kind.type === "table" && mode.type === "view" ? (
-      <TableView text={data.text} delimiter={kind.delimiter} />
-    ) : kind.type === "code" ? (
-      <CodeView text={data.text} language={kind.language} />
-    ) : (
-      <pre className="whitespace-pre-wrap break-words p-4 font-mono text-sm">
-        {data.text}
-      </pre>
-    );
-  const hasRendered = kind.type === "markdown" || kind.type === "table";
+  const empty = data.text === "";
+  const view = empty ? (
+    <p className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">
+      This file is empty
+    </p>
+  ) : kind.type === "markdown" && mode.type === "view" ? (
+    <MarkdownView text={data.text} />
+  ) : kind.type === "table" && mode.type === "view" ? (
+    <TableView text={data.text} delimiter={kind.delimiter} />
+  ) : kind.type === "code" ? (
+    <CodeView text={data.text} language={kind.language} />
+  ) : (
+    <pre className="whitespace-pre-wrap break-words p-4 font-mono text-sm">
+      {data.text}
+    </pre>
+  );
+  const hasRendered =
+    !empty && (kind.type === "markdown" || kind.type === "table");
   return (
     <>
       <div className={PreviewShape.frame} data-preview-scroll>
