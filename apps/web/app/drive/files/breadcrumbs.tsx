@@ -204,7 +204,16 @@ export function FileBreadcrumbs({
                       setMenuOpen(true);
                     }, springMs);
                   }}
-                  onDragLeave={cancelSpring}
+                  // Moving between the parts of the button, such as onto its icon's dots,
+                  // leaves one part for another without leaving the button.
+                  onDragLeave={(event) => {
+                    if (
+                      event.relatedTarget instanceof Node &&
+                      event.currentTarget.contains(event.relatedTarget)
+                    )
+                      return;
+                    cancelSpring();
+                  }}
                   onDrop={cancelSpring}
                   render={
                     <Button
