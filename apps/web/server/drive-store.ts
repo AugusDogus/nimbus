@@ -28,11 +28,13 @@ import {
   FileRequestRecords,
 } from "./file-request-store";
 import { createFileVersionStore } from "./file-version-store";
+import { FileActivityStore } from "./file-activity-store";
 import { atOrUnder, relocated } from "./db/path-prefix";
 import {
   appPasswords,
   bookmarks,
   davProperties,
+  fileIdentities,
   fileRequests,
   fileVersions,
   grants,
@@ -214,6 +216,7 @@ const recordsNear = [
     atOrUnderPath("1 AS found", table, " COLLATE NOCASE"),
   ),
   ...atOrUnderPath("1 AS found", "nimbus_file_version", ""),
+  ...atOrUnderPath("1 AS found", "nimbus_file_identity", ""),
 ]
   .join(" UNION ALL ")
   .concat(" LIMIT 1");
@@ -484,13 +487,18 @@ export function createDriveStore(database: Database): DriveStore {
         .where(and(eq(shares.id, id), gt(shares.downloadCount, 0)));
     },
     async addTrash(item) {
-      database.transaction((tx) => {
+      FileActivityStore.withQueued(database, (tx) => {
         const detached = detach(tx, item.path);
         tx.insert(trash)
           .values({ ...item, detachedAccess: JSON.stringify(detached) })
           .run();
         // History waits at the item's trash location, where it never matches a live path.
         relocateVersions(tx, item.path, FileVersions.trashLocation(item.id));
+        FileActivityStore.relocate(
+          tx,
+          item.path,
+          FileVersions.trashLocation(item.id),
+        );
       });
     },
     async getTrash(id) {
@@ -539,7 +547,7 @@ export function createDriveStore(database: Database): DriveStore {
         .where(userId === null ? undefined : eq(trash.deletedBy, userId));
     },
     async restoreTrash(id) {
-      database.transaction((tx) => {
+      FileActivityStore.withQueued(database, (tx) => {
         const item = tx.select().from(trash).where(eq(trash.id, id)).get();
         if (!item) return;
         const parsed = detachedAccessSchema.safeParse(
@@ -552,6 +560,11 @@ export function createDriveStore(database: Database): DriveStore {
         // Records now at the vacant path were left by content removed outside Nimbus.
         detach(tx, item.path);
         relocateVersions(tx, FileVersions.trashLocation(item.id), item.path);
+        FileActivityStore.relocate(
+          tx,
+          FileVersions.trashLocation(item.id),
+          item.path,
+        );
         const userIds = new Set(
           tx
             .select({ id: user.id })
@@ -585,7 +598,11 @@ export function createDriveStore(database: Database): DriveStore {
       });
     },
     async removeTrash(id) {
-      await database.delete(trash).where(eq(trash.id, id));
+      database.transaction((tx) => {
+        tx.delete(trash).where(eq(trash.id, id)).run();
+        // The item is gone for good, and its history with it.
+        FileActivityStore.drop(tx, FileVersions.trashLocation(id));
+      });
     },
     async listBookmarks(userId) {
       return database
@@ -669,6 +686,7 @@ export function createDriveStore(database: Database): DriveStore {
           davProperties,
           fileRequests,
           fileVersions,
+          fileIdentities,
         ])
           tx.delete(table).where(atOrUnder(table.path, path)).run();
       });
@@ -722,11 +740,12 @@ export function createDriveStore(database: Database): DriveStore {
       return row ? toPendingChange(row) : null;
     },
     async movePath(from, to, settles) {
-      database.transaction((tx) => {
+      FileActivityStore.withQueued(database, (tx) => {
         if (settles !== undefined)
           tx.delete(pendingChanges).where(eq(pendingChanges.id, settles)).run();
         detach(tx, to);
         relocateVersions(tx, from, to);
+        FileActivityStore.relocate(tx, from, to);
         for (const table of [grants, shares, bookmarks, davProperties])
           tx.update(table)
             .set({ path: relocated(table.path, from, to) })

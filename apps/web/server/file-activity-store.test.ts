@@ -29,6 +29,78 @@ describe("file activity", () => {
     await drive.close();
   });
 
+  const history = async (path: string) => {
+    await flushActivity();
+    return (
+      await FileActivityStore.list(drive.db, path, { limit: 50 })
+    ).events.map((event) => event.activity);
+  };
+
+  test("a renamed and moved file keeps its history under its new path", async () => {
+    await drive.write("inbox/photo.jpg");
+    await drive.write("album/.keep");
+    const owner = drive.caller("owner");
+    FileActivityQueue.record("inbox/photo.jpg", ActivityActor.link, {
+      action: "uploaded",
+    });
+    // The upload is still queued when the rename runs: the rename's transaction writes it first.
+    await owner.files.rename({ path: "inbox/photo.jpg", newName: "beach.jpg" });
+    await owner.files.move({
+      sourcePath: "inbox/beach.jpg",
+      destinationPath: "album",
+    });
+    expect(await history("album/beach.jpg")).toEqual([{ action: "uploaded" }]);
+    expect(await history("inbox/photo.jpg")).toEqual([]);
+    expect(await history("inbox/beach.jpg")).toEqual([]);
+  });
+
+  test("a folder's move takes the histories of the files inside it along", async () => {
+    await drive.write("trip/day 1/a.jpg");
+    FileActivityQueue.record(
+      "trip/day 1/a.jpg",
+      ActivityActor.of({ id: "owner", name: "Owner", email: "o@x.test" }),
+      { action: "edited" },
+    );
+    await flushActivity();
+    await drive.caller("owner").files.rename({ path: "trip", newName: "2026" });
+    expect(await history("2026/day 1/a.jpg")).toEqual([{ action: "edited" }]);
+  });
+
+  test("history waits in trash and comes back with a restore; purging ends it", async () => {
+    await drive.write("notes.txt");
+    const owner = drive.caller("owner");
+    FileActivityQueue.record("notes.txt", ActivityActor.link, {
+      action: "uploaded",
+    });
+    const { trashId } = await owner.files.delete({ path: "notes.txt" });
+    expect(await history("notes.txt")).toEqual([]);
+    await owner.trash.restore({ id: trashId });
+    expect(await history("notes.txt")).toEqual([{ action: "uploaded" }]);
+    const again = await owner.files.delete({ path: "notes.txt" });
+    await owner.trash.purge({ id: again.trashId });
+    const left = drive.sqlite
+      .query<{ count: number }, []>(
+        "SELECT count(*) AS count FROM nimbus_file_activity",
+      )
+      .get();
+    expect(left?.count).toBe(0);
+  });
+
+  test("new content at a path never inherits the history of content removed outside Nimbus", async () => {
+    FileActivityQueue.record("gone.txt", ActivityActor.link, {
+      action: "uploaded",
+    });
+    await flushActivity();
+    // gone.txt was deleted on disk without Nimbus; an editor now writes a new file there.
+    await drive.write("staged.tmp", "new");
+    await drive.caller("owner").files.move({
+      sourcePath: "staged.tmp",
+      destinationPath: "",
+      name: "gone.txt",
+    });
+    expect(await history("gone.txt")).toEqual([]);
+  });
+
   test("an upload of many files is written in a few batches, not one commit per file", async () => {
     const owner = ActivityActor.of({
       id: "owner",

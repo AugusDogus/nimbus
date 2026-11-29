@@ -1,12 +1,17 @@
 import type { Database as SQLite } from "bun:sqlite";
 import { and, desc, eq, lt } from "drizzle-orm";
 import {
+  FileActivityQueue,
   fileActivitySchema,
   type FileActivity,
   type RecordedActivity,
 } from "@nimbus/api/file-activity";
 import type { Database } from "./db";
+import { atOrUnder, relocated } from "./db/path-prefix";
 import { fileActivity, fileIdentities } from "./db/schema";
+
+/** A drizzle transaction, or the database itself, on the connection `write` uses. */
+type Writer = Pick<Database, "delete" | "update">;
 
 const claimIdentity =
   "INSERT INTO nimbus_file_identity (path) VALUES (?1) ON CONFLICT (path) DO NOTHING";
@@ -16,7 +21,7 @@ const insertEvent =
 /**
  * Write events, each under the identity of the item at its path, creating identities as needed.
  * Prepared statements on the raw connection, so it runs inside whatever transaction is open on
- * it: a batch costs one commit.
+ * it: a batch costs one commit, and a move writes the queue before it relocates identities.
  */
 function write(client: SQLite, events: readonly RecordedActivity[]) {
   if (!events.length) return;
@@ -37,6 +42,41 @@ function write(client: SQLite, events: readonly RecordedActivity[]) {
       Object.keys(details).length ? JSON.stringify(details) : null,
     );
   }
+}
+
+/**
+ * Run `body` in one transaction that first writes the queued events, so events about an item
+ * land under its identity before `body` moves identities by path. If the transaction fails, the
+ * events go back to the queue.
+ */
+function withQueued<T>(
+  database: Database,
+  body: (tx: Parameters<Parameters<Database["transaction"]>[0]>[0]) => T,
+): T {
+  const queued = FileActivityQueue.take();
+  try {
+    return database.transaction((tx) => {
+      write(database.$client, queued);
+      return body(tx);
+    });
+  } catch (error) {
+    FileActivityQueue.giveBack(queued);
+    throw error;
+  }
+}
+
+/** Move identities at or under `from` to `to`, dropping any left at or under the vacant `to`. */
+function relocate(tx: Writer, from: string, to: string) {
+  tx.delete(fileIdentities).where(atOrUnder(fileIdentities.path, to)).run();
+  tx.update(fileIdentities)
+    .set({ path: relocated(fileIdentities.path, from, to) })
+    .where(atOrUnder(fileIdentities.path, from))
+    .run();
+}
+
+/** End the identities, and so the histories, of items at or under `path`. */
+function drop(tx: Writer, path: string) {
+  tx.delete(fileIdentities).where(atOrUnder(fileIdentities.path, path)).run();
 }
 
 /** One event as stored, its actor as recorded then. */
@@ -118,6 +158,9 @@ const sink = (database: Database) => async (events: RecordedActivity[]) => {
 
 export const FileActivityStore = {
   write,
+  withQueued,
+  relocate,
+  drop,
   list,
   purge,
   sink,
