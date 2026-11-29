@@ -132,6 +132,63 @@ const copy = async (text: string, done: string) => {
   }
 };
 
+/**
+ * Where a photo was taken: hidden until asked for, and asked for again each time the panel
+ * shows it. The answer is never cached by the browser's query cache or remembered.
+ */
+function PlaceRow({ path }: { path: string }) {
+  const [shown, setShown] = useState(false);
+  const place = useQuery({
+    queryKey: ["details", "place", path],
+    queryFn: () => trpcClient.details.place.query({ path }),
+    enabled: shown,
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+  });
+  const toggle = (
+    <button
+      type="button"
+      className={cn(inlineButton, shown && "text-muted-foreground")}
+      onClick={() => setShown(!shown)}
+      aria-label={
+        shown
+          ? "Hide where this photo was taken"
+          : "Show where this photo was taken"
+      }
+    >
+      {shown ? "Hide" : "Show"}
+    </button>
+  );
+  if (!shown)
+    return (
+      <span className="flex items-center gap-1.5">
+        <Muted>Hidden</Muted>
+        {toggle}
+      </span>
+    );
+  const value = place.data;
+  return (
+    <span className="flex flex-wrap items-center gap-x-1.5">
+      {place.isPending ? (
+        <Muted>Loading…</Muted>
+      ) : place.isError ? (
+        <Muted>Could not load</Muted>
+      ) : value ? (
+        <span>
+          {Math.abs(value.latitude).toFixed(4)}°{" "}
+          {value.latitude < 0 ? "S" : "N"},{" "}
+          {Math.abs(value.longitude).toFixed(4)}°{" "}
+          {value.longitude < 0 ? "W" : "E"}
+        </span>
+      ) : (
+        <Muted>Not recorded</Muted>
+      )}
+      {toggle}
+    </span>
+  );
+}
+
 function HashRow({ path, enabled }: { path: string; enabled: boolean }) {
   const hash = useQuery({
     queryKey: ["details", "hash", path],
@@ -247,6 +304,9 @@ function kindRows(
           .join(" at "),
       ),
       row("Exposure", FileFacts.exposure(media.exposure)),
+      media.hasPlace
+        ? { label: "Place", value: <PlaceRow path={entry.path} /> }
+        : null,
     );
   else if (media?.kind === "pdf")
     rows.push(

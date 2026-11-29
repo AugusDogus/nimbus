@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
+import sharp from "sharp";
 import { z } from "zod";
 import { asMember, client, port, test } from "./helpers";
 
@@ -39,6 +40,110 @@ async function openDetails(page: Page, name: string, mobile: boolean) {
   await expect(details.getByRole("button", { name: "Activity" })).toBeVisible();
   return { preview, details };
 }
+
+const section = (details: ReturnType<Page["locator"]>, title: string) =>
+  details.getByRole("button", { name: title, exact: false }).first();
+
+test("shows a photo's details in sections that remember being collapsed, and its place only when asked", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const folder = `details-${randomUUID()}`;
+  await (await client(context)).files.createFolder.mutate({ name: folder });
+  const directory = path.join(await dataRoot(), folder);
+  await sharp({
+    create: { width: 640, height: 480, channels: 3, background: "#4477aa" },
+  })
+    .withExif({
+      IFD0: { Make: "Canon", Model: "Canon EOS R5" },
+      IFD2: {
+        DateTimeOriginal: "2026:07:30 19:42:05",
+        ExposureTime: "1/250",
+        FNumber: "8/1",
+        ISOSpeedRatings: "100",
+      },
+      IFD3: {
+        GPSLatitudeRef: "N",
+        GPSLatitude: "46/1 30/1 0/1",
+        GPSLongitudeRef: "E",
+        GPSLongitude: "7/1 57/1 3600/100",
+      },
+    })
+    .jpeg()
+    .toFile(path.join(directory, "a-lake.jpg"));
+  await writeFile(path.join(directory, "b-notes.txt"), "one\r\ntwo\r\n");
+  const placeRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("details.place"))
+      placeRequests.push(request.url());
+  });
+  await page.goto(`/browse/${folder}`);
+  let { preview, details } = await openDetails(page, "a-lake.jpg", isMobile);
+  await expect(details.getByText("Canon EOS R5")).toBeVisible();
+  await expect(details.getByText("1/250 s · f/8 · ISO 100")).toBeVisible();
+  await expect(details.getByText("Hidden", { exact: true })).toBeVisible();
+  // Nothing about where it was taken has left the server.
+  expect(placeRequests).toEqual([]);
+  await details
+    .getByRole("button", { name: "Show where this photo was taken" })
+    .click();
+  await expect(details.getByText("46.5000° N, 7.9600° E")).toBeVisible();
+  expect(placeRequests).toHaveLength(1);
+
+  // The next file and back: the place is hidden again, and asked for again only on a press.
+  // On a phone the open sheet covers the media and its bar; it folds first.
+  if (isMobile)
+    await preview.getByRole("button", { name: "Fewer details" }).click();
+  await preview.getByRole("button", { name: "Next file" }).click();
+  preview = page.getByRole("dialog", { name: "b-notes.txt", exact: true });
+  details = preview.getByRole("complementary", { name: "File details" });
+  if (isMobile)
+    await preview.getByRole("button", { name: "More details" }).click();
+  // A text file's encoding and line endings, read from what the preview loaded.
+  await expect(details.getByText("CRLF", { exact: true })).toBeVisible();
+  if (isMobile)
+    await preview.getByRole("button", { name: "Fewer details" }).click();
+  await preview.getByRole("button", { name: "Previous file" }).click();
+  preview = page.getByRole("dialog", { name: "a-lake.jpg", exact: true });
+  details = preview.getByRole("complementary", { name: "File details" });
+  if (isMobile)
+    await preview.getByRole("button", { name: "More details" }).click();
+  await expect(details.getByText("Hidden", { exact: true })).toBeVisible();
+  expect(placeRequests).toHaveLength(1);
+
+  // Collapsed sections stay collapsed, with a one-line summary, the next time.
+  const sharing = section(details, "Sharing");
+  await sharing.click();
+  await expect(sharing).toHaveAttribute("aria-expanded", "false");
+  await expect(sharing).toContainText("Not shared");
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+  await page.reload();
+  ({ details } = await openDetails(page, "a-lake.jpg", isMobile));
+  await expect(section(details, "Sharing")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await expect(section(details, "Details")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await section(details, "Sharing").click();
+  if (!isMobile) {
+    // The panel's open state is remembered too.
+    await page.keyboard.press("Escape");
+    await page
+      .locator('[data-entry-name="a-lake.jpg"]')
+      .filter({ visible: true })
+      .click();
+    await expect(
+      page
+        .getByRole("dialog", { name: "a-lake.jpg", exact: true })
+        .getByRole("button", { name: "Details panel" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  }
+});
 
 test("a file's activity follows it through a rename and a move", async ({
   page,
