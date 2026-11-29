@@ -136,7 +136,12 @@ export const StaticFiles = {
           variants[encoding] = { body: encoded, etag: etag(encoded, encoding) };
         }
       loaded.set(`/${name}`, {
-        type: types[extension] ?? file.type,
+        // The licence and notice texts have no extension; they are read in the browser.
+        type:
+          types[extension] ??
+          (name.startsWith("licenses/")
+            ? "text/plain; charset=utf-8"
+            : file.type),
         immutable: name.startsWith("assets/"),
         variants,
       });

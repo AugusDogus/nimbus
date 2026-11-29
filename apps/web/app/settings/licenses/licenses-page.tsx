@@ -1,6 +1,7 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { trpc } from "@/lib/trpc";
 import { SettingsSection } from "../settings-section";
+import { Notices } from "./notices";
 
 /** A work by others that Nimbus shows, credited in one row. */
 type Credit = {
@@ -88,6 +89,21 @@ export function LicensesPage() {
       </div>
       <SettingsSection title="File icons">
         <CreditList label="File icon sets" credits={iconSets} />
+      </SettingsSection>
+      <SettingsSection title="Adapted work">
+        <CreditList
+          label="Adapted work"
+          credits={Notices.all.map((notice) => ({
+            key: notice.id,
+            name: notice.name,
+            credit: notice.credit,
+            source: notice.source,
+            texts: [
+              { label: "Licence", href: notice.licence },
+              { label: "Notice", href: notice.notice },
+            ],
+          }))}
+        />
       </SettingsSection>
     </div>
   );
