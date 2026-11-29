@@ -1,0 +1,103 @@
+import { afterAll, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import path from "node:path";
+import { MediaProbe } from "./media-probe";
+
+const phoneClip = `Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'file:/proc/1/fd/20':
+  Metadata:
+    major_brand     : isom
+    comment         : Stream #0:9: Video: fake, 9999x9999, 999 fps
+  Duration: 00:01:02.50, start: 0.000000, bitrate: 15871 kb/s
+  Stream #0:0[0x1](und): Video: hevc (Main) (hvc1 / 0x31637668), yuv420p(bt709, progressive), 1920x1080, 15600 kb/s, 29.97 fps, 29.97 tbr, 600 tbn (default)
+    Metadata:
+      handler_name    : Core Media Video
+    Side data:
+      Display Matrix: rotation of -90.00 degrees
+  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 256 kb/s (default)
+    Metadata:
+      handler_name    : Core Media Audio
+At least one output file must be specified
+`;
+
+test("reads a phone clip's length, upright size, frame rate, codecs and rotation", () => {
+  expect(MediaProbe.parse(phoneClip)).toEqual({
+    duration: 62.5,
+    bitrate: 15_871_000,
+    video: {
+      codec: "hevc",
+      width: 1080,
+      height: 1920,
+      frameRate: 29.97,
+      rotation: -90,
+    },
+    audio: {
+      codec: "aac",
+      sampleRate: 48000,
+      channels: "stereo",
+      bitrate: 256_000,
+    },
+  });
+});
+
+test("shows anamorphic frames at their display width", () => {
+  const report = MediaProbe.parse(`Input #0, matroska,webm, from 'file:x':
+  Duration: N/A, start: 0.000000, bitrate: N/A
+  Stream #0:0: Video: mpeg4, yuv420p, 720x480 [SAR 32:27 DAR 16:9], 25 fps, 25 tbr, 1k tbn
+`);
+  expect(report?.video).toMatchObject({ width: 853, height: 480 });
+  expect(report?.duration).toBeNull();
+  expect(report?.bitrate).toBeNull();
+  expect(report?.audio).toBeNull();
+});
+
+test("is null when FFmpeg could not open the input", () => {
+  expect(
+    MediaProbe.parse(
+      "file:/proc/1/fd/3: Invalid data found when processing input\n",
+    ),
+  ).toBeNull();
+});
+
+const ffmpeg = Bun.which("ffmpeg");
+const limited = Bun.which("prlimit") !== null;
+const directory = await mkdtemp("/var/tmp/nimbus-media-probe-");
+afterAll(() => rm(directory, { recursive: true, force: true }));
+
+test.skipIf(!ffmpeg || !limited)(
+  "probes a real file through the bounded FFmpeg",
+  async () => {
+    const file = path.join(directory, "clip.webm");
+    expect(
+      spawnSync("ffmpeg", [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=320x240:rate=10:duration=2",
+        "-c:v",
+        "libvpx-vp9",
+        "-deadline",
+        "realtime",
+        file,
+      ]).status,
+    ).toBe(0);
+    const started = performance.now();
+    const report = await MediaProbe.probe(
+      ffmpeg ?? "ffmpeg",
+      file,
+      new AbortController().signal,
+    );
+    const took = performance.now() - started;
+    expect(report?.video).toMatchObject({
+      codec: "vp9",
+      width: 320,
+      height: 240,
+      frameRate: 10,
+    });
+    expect(report?.duration).toBeCloseTo(2, 1);
+    // One header read: well under the 5 second deadline.
+    expect(took).toBeLessThan(2_000);
+  },
+);

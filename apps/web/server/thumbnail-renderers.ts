@@ -19,13 +19,22 @@ type Limits = {
 };
 
 /**
- * Run a decoder under prlimit with no stdin, discarded stderr and a capped
- * stdout. Resolves with stdout only on a clean exit.
+ * What a bounded run reads: a decoder's stdout, which counts only on a clean exit, or the
+ * report a tool prints to stderr, such as FFmpeg's description of its input, whatever it exits
+ * with (FFmpeg exits 1 when given an input and no output).
+ */
+type Capture = "stdout" | "stderr";
+
+/**
+ * Run a decoder under prlimit with no stdin and one captured, capped stream; the other is
+ * discarded. Resolves with stdout only on a clean exit, and with stderr on any exit that was
+ * not a kill.
  */
 export async function runBounded(
   command: readonly string[],
   limits: Limits,
   signal: AbortSignal,
+  capture: Capture = "stdout",
 ) {
   const child = Bun.spawn(
     [
@@ -40,8 +49,8 @@ export async function runBounded(
     ],
     {
       stdin: "ignore",
-      stdout: "pipe",
-      stderr: "ignore",
+      stdout: capture === "stdout" ? "pipe" : "ignore",
+      stderr: capture === "stderr" ? "pipe" : "ignore",
       timeout: limits.timeoutMs,
       killSignal: "SIGKILL",
       signal,
@@ -50,7 +59,10 @@ export async function runBounded(
   );
   const chunks: Uint8Array[] = [];
   let size = 0;
-  const reader = child.stdout.getReader();
+  const output = capture === "stdout" ? child.stdout : child.stderr;
+  if (!output)
+    throw new Error(`${command[0]} started without its ${capture} piped.`);
+  const reader = output.getReader();
   for (let read = await reader.read(); !read.done; read = await reader.read()) {
     size += read.value.byteLength;
     if (size > limits.maxOutputBytes) {
@@ -67,7 +79,10 @@ export async function runBounded(
     throw new ThumbnailTimeout(
       `${command[0]} did not finish within ${limits.timeoutMs} ms.`,
     );
-  if (code !== 0 || size > limits.maxOutputBytes)
+  if (
+    (capture === "stdout" ? code !== 0 : child.signalCode !== null) ||
+    size > limits.maxOutputBytes
+  )
     throw new Error(
       `${command[0]} exited with ${child.signalCode ?? `code ${code}`} after producing ${size} bytes.`,
     );
