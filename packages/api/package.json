@@ -17,6 +17,7 @@
     "./fs-utils": "./src/fs-utils.ts",
     "./access": "./src/access.ts",
     "./audit": "./src/audit.ts",
+    "./file-activity": "./src/file-activity.ts",
     "./drive-store": "./src/drive-store.ts",
     "./file-name": "./src/file-name.ts",
     "./numbered-name": "./src/numbered-name.ts",

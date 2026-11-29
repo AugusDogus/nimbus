@@ -20,6 +20,8 @@ import {
   setAuditSink,
 } from "@nimbus/api/audit";
 import { AuditRetention, createAuditSink, purgeAuditEvents } from "./audit-log";
+import { flushActivity, setActivitySink } from "@nimbus/api/file-activity";
+import { FileActivityStore } from "./file-activity-store";
 import { ClientIp, clientIpHeader, TrustedProxies } from "./client-ip";
 import { mailConfig } from "./mail";
 import { EventStreams } from "./event-streams";
@@ -178,6 +180,7 @@ await upgradeDatabase(client, async () =>
 DatabaseFiles.restrictDirectory(getConfigRoot());
 DatabaseFiles.restrict(databasePath);
 setAuditSink(createAuditSink(db));
+setActivitySink(FileActivityStore.sink(db));
 // WebDAV locks outlive this process, so the next one an update starts honours them.
 setFileLockStore(DavLockStore.create(db));
 // Password guess budgets and spent codes outlive this process too, so a restart never resets them.
@@ -422,6 +425,13 @@ function cleanup() {
     EventLoopStalls.track("audit log purge", () =>
       purgeAuditEvents(db, auditRetentionDays),
     ),
+    // File histories are kept as long as the audit log.
+    EventLoopStalls.track("file activity purge", () =>
+      FileActivityStore.purge(
+        db,
+        Date.now() - auditRetentionDays * 24 * 60 * 60 * 1000,
+      ),
+    ),
   ])
     .then(() => undefined)
     .catch((error: unknown) =>
@@ -518,6 +528,7 @@ function finish(forced: boolean) {
   finishing ??= (async () => {
     await pendingCleanup;
     await flushAudit();
+    await flushActivity();
     client.close();
     if (supervision.kind === "supervised")
       supervision.send({ kind: "drained", forced: false });
