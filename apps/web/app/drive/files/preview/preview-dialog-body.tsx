@@ -458,20 +458,20 @@ export default function PreviewDialog({
       >
         <div className="flex min-w-0 flex-1 flex-col max-md:pb-[76px]">
           <header className="flex min-h-14 shrink-0 items-center gap-0.5 border-b bg-card px-2 py-1.5 max-md:min-h-13 max-md:justify-between max-md:px-1">
-            <Tooltip content="Close" shortcut="Esc">
-              <DialogClose
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Close"
-                    className={iconButton}
-                  >
-                    <X />
-                  </Button>
-                }
-              />
-            </Tooltip>
+            {/* No tooltip: one opening as focus returns here would take the next Escape, which
+                must reach the preview. */}
+            <DialogClose
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Close"
+                  className={iconButton}
+                >
+                  <X />
+                </Button>
+              }
+            />
             {/* reach: the sheet's bar shows the name where the top bar has no room */}
             <DialogTitle className="min-w-0 flex-1 max-md:sr-only">
               <button
