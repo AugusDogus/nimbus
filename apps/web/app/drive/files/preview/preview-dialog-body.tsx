@@ -534,7 +534,7 @@ export default function PreviewDialog({
               aria-hidden
               className="mx-1.5 h-5 w-px bg-border max-md:hidden"
             />
-            {/* reach: the sheet's bar offers Download and Open in a new tab, the sheet Star */}
+            {/* reach: the sheet's bar offers Download, Open in a new tab and Star */}
             <div className="flex gap-0.5 max-md:hidden">
               {download}
               {openInTab}
@@ -638,6 +638,7 @@ export default function PreviewDialog({
               </button>
               {download}
               {openInTab}
+              {starButton}
               <Button
                 variant="ghost"
                 size="icon"
@@ -666,8 +667,6 @@ export default function PreviewDialog({
               <p className="truncate text-xs tabular-nums text-muted-foreground max-md:hidden">
                 {meta}
               </p>
-              {/* reach: the top bar has Star */}
-              <div className="-my-1 flex gap-1 md:hidden">{starButton}</div>
               <DetailsSections
                 key={entry.path}
                 entry={entry}
