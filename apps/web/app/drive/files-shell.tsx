@@ -1,5 +1,5 @@
 import { FolderPlus, FolderUp, Plus, Shield, Upload } from "lucide-react";
-import { Link, useNavigate, useRouteContext } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useCallback, useState } from "react";
 
@@ -49,6 +49,7 @@ import { SplitLayout, useSplitLayout } from "./files/split-layout";
 import { fileListQueryOptions } from "./files/use-file-list";
 import { usePathname } from "@/hooks/use-pathname";
 import { trpcErrorCode } from "@/lib/trpc-error";
+import type { SignedIn } from "@/lib/session-query";
 
 import { AppSidebar } from "./files/app-sidebar";
 import { SearchBox } from "./search/search-box";
@@ -70,20 +71,19 @@ import { useUploads } from "@/components/upload-provider";
 import { collectDrop, type CollectedUpload } from "@/lib/upload-sources";
 
 type FilesShellProps = {
+  /**
+   * The account signed in. A page passes the session alone from its route's context, which is
+   * rebuilt on every navigation and would render this again each time, even for a change of the
+   * active pane.
+   */
+  session: SignedIn;
   children: ReactNode;
 };
 
-export function FilesShell({ children }: FilesShellProps) {
+export function FilesShell({ session, children }: FilesShellProps) {
   // New, Upload and dropped files go to the folder shown, or the active pane's in a split view.
   const split = useSplitLayout();
   const currentPath = SplitLayout.activePath(useFolderPath(), split);
-  // The session alone: the route's context is rebuilt on every navigation, which would render
-  // this again each time, even for a change of the active pane.
-  const session = useRouteContext({
-    from: "/_authed",
-    select: (context) => context.session,
-  });
-
   const isAuthed = Boolean(session);
 
   const { prefs } = useFilePreferences(isAuthed);

@@ -1,4 +1,8 @@
-import { createFileRoute, Outlet } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Outlet,
+  useRouteContext,
+} from "@tanstack/react-router";
 import { FilesShell } from "@/app/drive/files-shell";
 import { prefsQueryOptions } from "@/app/drive/files/use-file-preferences";
 import { trpc } from "@/lib/trpc";
@@ -10,9 +14,15 @@ export const Route = createFileRoute("/_authed/_files")({
       context.queryClient.ensureQueryData(prefsQueryOptions),
       context.queryClient.ensureQueryData(trpc.access.me.queryOptions()),
     ]),
-  component: () => (
-    <FilesShell>
-      <Outlet />
-    </FilesShell>
-  ),
+  component: function FilesLayout() {
+    const session = useRouteContext({
+      from: "/_authed",
+      select: (context) => context.session,
+    });
+    return (
+      <FilesShell session={session}>
+        <Outlet />
+      </FilesShell>
+    );
+  },
 });

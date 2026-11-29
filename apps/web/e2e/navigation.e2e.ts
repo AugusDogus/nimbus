@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
 import { FileListing } from "@nimbus/api/file-listing";
-import { client, test, chooseView, whenCanCreate } from "./helpers";
+import { client, origin, test, chooseView, whenCanCreate } from "./helpers";
 
 test("keeps primary navigation and utility actions usable in both themes", async ({
   page,
@@ -372,6 +372,32 @@ test("a missing folder says so at once, without an error toast", async ({
       .getByRole("region", { name: /Notifications/ })
       .getByText("no longer exists"),
   ).toHaveCount(0);
+});
+
+test("an address with no page opens in the app, with a way back to Files", async ({
+  page,
+  browser,
+}) => {
+  await page.goto(`/no-such-page-${randomUUID()}`);
+  await expect(
+    page.getByRole("heading", { name: "Page not found", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Account menu", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Open Files", exact: true }).click();
+  await expect(page).toHaveURL("/");
+
+  // Signed out, it stays the plain page.
+  const visitor = await browser.newPage({
+    baseURL: origin,
+    storageState: { cookies: [], origins: [] },
+  });
+  await visitor.goto("/no-such-page");
+  await expect(
+    visitor.getByText("This page could not be found."),
+  ).toBeVisible();
+  await visitor.close();
 });
 
 test("header and toolbar controls have 44 px touch areas on touch screens of every width", async ({
