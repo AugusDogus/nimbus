@@ -5,7 +5,8 @@ const detailsSchema = z.object({
   folder: z.string(),
   note: z.nullable(z.string()),
   expiresAt: z.nullable(z.number()),
-  maxFileBytes: z.number(),
+  /** Null when the owner set no size limit. */
+  maxFileBytes: z.nullable(z.number()),
   remainingFiles: z.nullable(z.number()),
 });
 const errorSchema = z.object({ error: z.string() });

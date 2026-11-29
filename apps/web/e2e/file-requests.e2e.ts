@@ -67,6 +67,11 @@ test("file requests accept anonymous uploads into one folder without exposing it
       visitor.getByText("Send your signed forms here."),
     ).toBeVisible();
     await expect(visitor.getByText("private")).toHaveCount(0);
+    // Only the limits the owner set: a number of files, no size.
+    await expect(
+      visitor.getByText("2 more files accepted", { exact: true }),
+    ).toBeVisible();
+    await expect(visitor.getByText(/per file/)).toHaveCount(0);
     const files = visitor.getByLabel("Files to upload");
     await files.setInputFiles({
       name: "form.txt",

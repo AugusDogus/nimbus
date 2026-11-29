@@ -168,6 +168,20 @@ export function FileRequestUpload({ token }: { token: string }) {
   );
   useFileDropGuard();
   useLeaveWarning(uploading);
+  // Only the limits the owner set.
+  const limits =
+    open === null
+      ? []
+      : [
+          ...(open.maxFileBytes === null
+            ? []
+            : [`Up to ${ByteSize.format(open.maxFileBytes)} per file`]),
+          ...(open.remainingFiles === null
+            ? []
+            : [
+                `${open.remainingFiles} more ${open.remainingFiles === 1 ? "file" : "files"} accepted`,
+              ]),
+        ];
 
   return (
     <div className="mx-auto min-h-dvh max-w-3xl px-4 pb-12">
@@ -315,12 +329,11 @@ export function FileRequestUpload({ token }: { token: string }) {
                 event.target.value = "";
               }}
             />
-            <p className="text-pretty text-xs tabular-nums text-muted-foreground">
-              Up to {ByteSize.format(open.maxFileBytes)} per file
-              {open.remainingFiles === null
-                ? ""
-                : ` · ${open.remainingFiles} more ${open.remainingFiles === 1 ? "file" : "files"} accepted`}
-            </p>
+            {limits.length > 0 && (
+              <p className="text-pretty text-xs tabular-nums text-muted-foreground">
+                {limits.join(" · ")}
+              </p>
+            )}
           </div>
           {items.length > 0 && (
             <ul aria-label="Uploads" className="divide-y rounded-lg border">

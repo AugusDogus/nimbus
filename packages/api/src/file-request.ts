@@ -111,11 +111,16 @@ function availability(request: Pick<FileRequest, "expiresAt">, now: number) {
     : ({ kind: "available" } as const);
 }
 
-/** The per-file ceiling an uploader may declare, after every configured limit. */
+/**
+ * The largest file an uploader may still send under the owner's size limits, or null when the
+ * owner set none (`fileRequestMaxBytes` still applies then).
+ */
 function maxUploadBytes(
   request: Pick<FileRequest, "maxFileBytes" | "maxTotalBytes">,
   received: FileRequestUsage,
-) {
+): number | null {
+  if (request.maxFileBytes === null && request.maxTotalBytes === null)
+    return null;
   return Math.max(
     0,
     Math.min(
