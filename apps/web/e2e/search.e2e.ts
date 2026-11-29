@@ -338,3 +338,18 @@ test("arrow keys reach Show all results, which Enter opens", async ({
   await box.press("Enter");
   await expect(page).toHaveURL(`/search?q=${token}`);
 });
+
+test("a results page opened from its address shows its search in the box", async ({
+  page,
+}) => {
+  const token = randomUUID().slice(0, 8);
+  await page.goto(`/search?q=${token}`);
+  const box = page.getByRole("combobox", { name: "Search files" });
+  await expect(box).toHaveValue(token);
+  await box.fill(`${token}-other`);
+  await box.press("Enter");
+  await expect(page).toHaveURL(`/search?q=${token}-other`);
+  await page.goBack();
+  await expect(page).toHaveURL(`/search?q=${token}`);
+  await expect(box).toHaveValue(token);
+});

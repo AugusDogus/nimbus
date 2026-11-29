@@ -1,6 +1,6 @@
 import { Search } from "lucide-react";
-import { useNavigate } from "@tanstack/react-router";
-import { useId, useRef, useState } from "react";
+import { useMatch, useNavigate } from "@tanstack/react-router";
+import { useEffect, useId, useRef, useState } from "react";
 import { lazyComponent } from "@/components/lazy-component";
 import { Input } from "@/components/ui/input";
 import { CodeLoad } from "@/lib/code-load";
@@ -20,6 +20,17 @@ export function SearchBox() {
   const input = useRef<HTMLInputElement>(null);
   const listbox = useId();
   const [focused, setFocused] = useState(false);
+  // A results page opened from its address (a reload, Back, a shared link) shows what it searched.
+  const searched = useMatch({
+    from: "/_authed/_files/search",
+    shouldThrow: false,
+    select: (match) => match.search.q,
+  });
+  useEffect(() => {
+    const element = input.current;
+    if (element && searched !== undefined && element.value !== searched)
+      element.value = searched;
+  }, [searched]);
   return (
     <form
       role="search"
