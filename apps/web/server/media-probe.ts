@@ -3,8 +3,8 @@ import { runBounded } from "./thumbnail-renderers";
 /**
  * What FFmpeg says about a video or audio file's container and first streams, read from the
  * description it prints of its input. The same bounded, single-threaded FFmpeg the poster
- * renderer runs, limited to the same container formats, reads only headers here: no frame is
- * decoded. Lines are matched at FFmpeg's own indentation, so a tag value cannot pose as one.
+ * renderer runs, limited to its container formats plus standalone audio, reads only headers here:
+ * no frame is decoded. Lines are matched at FFmpeg's own indentation, so a tag value cannot pose as one.
  */
 export type MediaReport = {
   /** Seconds, or null when the container does not say. */
@@ -131,7 +131,8 @@ async function probe(ffmpeg: string, source: string, signal: AbortSignal) {
       "-protocol_whitelist",
       "file,pipe",
       "-format_whitelist",
-      "mov,matroska,ogg",
+      // The poster renderer's containers, plus the standalone audio files it never draws.
+      "mov,matroska,ogg,mp3,flac,wav,aac",
       "-probesize",
       "1048576",
       "-analyzeduration",

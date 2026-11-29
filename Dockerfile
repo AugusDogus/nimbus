@@ -24,10 +24,10 @@ RUN curl -fsSLo ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSI
         --disable-autodetect --disable-everything --disable-network --disable-doc --disable-debug \
         --disable-ffplay --disable-ffprobe --enable-ffmpeg --enable-swscale --enable-static --disable-shared \
         --enable-protocol=file,pipe \
-        --enable-demuxer=mov,matroska,ogg \
+        --enable-demuxer=mov,matroska,ogg,mp3,flac,wav,aac \
         --enable-libdav1d \
         --enable-decoder=h264,hevc,vp8,vp9,mpeg4,mjpeg,prores,theora,libdav1d \
-        --enable-parser=h264,hevc,vp8,vp9,mpeg4video,av1 \
+        --enable-parser=h264,hevc,vp8,vp9,mpeg4video,av1,mpegaudio,flac,aac \
         --enable-filter=scale,format,transpose,hflip,vflip,pad,setsar \
         --enable-muxer=rawvideo --enable-encoder=rawvideo \
         --extra-ldflags=-static \

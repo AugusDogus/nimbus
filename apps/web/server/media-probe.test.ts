@@ -101,3 +101,45 @@ test.skipIf(!ffmpeg || !limited)(
     expect(took).toBeLessThan(2_000);
   },
 );
+
+for (const format of [
+  {
+    extension: "mp3",
+    codec: "mp3",
+    args: ["-c:a", "libmp3lame", "-b:a", "128k"],
+  },
+  { extension: "flac", codec: "flac", args: ["-c:a", "flac"] },
+  { extension: "wav", codec: "pcm_s16le", args: ["-c:a", "pcm_s16le"] },
+])
+  test.skipIf(!ffmpeg || !limited)(
+    `probes a standalone ${format.extension} file's length, codec and channels`,
+    async () => {
+      const file = path.join(directory, `tone.${format.extension}`);
+      expect(
+        spawnSync("ffmpeg", [
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:sample_rate=44100:duration=3",
+          "-ac",
+          "2",
+          ...format.args,
+          file,
+        ]).status,
+      ).toBe(0);
+      const report = await MediaProbe.probe(
+        ffmpeg ?? "ffmpeg",
+        file,
+        new AbortController().signal,
+      );
+      expect(report?.video).toBeNull();
+      expect(report?.audio).toMatchObject({
+        codec: format.codec,
+        sampleRate: 44100,
+        channels: "stereo",
+      });
+      expect(report?.duration).toBeCloseTo(3, 0);
+    },
+  );
