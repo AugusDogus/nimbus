@@ -14,13 +14,19 @@ afterEach(async () => {
   await drive.close();
 });
 
-test("a photo's facts are read, and a new version is read again", async () => {
+test("a photo's place is kept apart from its details, and a new version is read again", async () => {
   const absolute = drive.absolute("photo.jpg");
   await sharp({
     create: { width: 300, height: 200, channels: 3, background: "#558855" },
   })
     .withExif({
       IFD0: { Make: "Nikon", Model: "Z 6" },
+      IFD3: {
+        GPSLatitudeRef: "N",
+        GPSLatitude: "10/1 0/1 0/1",
+        GPSLongitudeRef: "W",
+        GPSLongitude: "20/1 30/1 0/1",
+      },
     })
     .jpeg()
     .toFile(absolute);
@@ -30,7 +36,10 @@ test("a photo's facts are read, and a new version is read again", async () => {
     width: 300,
     height: 200,
     camera: "Nikon Z 6",
+    hasPlace: true,
   });
+  expect(JSON.stringify(read.details)).not.toContain("latitude");
+  expect(read.place).toEqual({ latitude: 10, longitude: -20.5 });
 
   await sharp({
     create: { width: 40, height: 30, channels: 3, background: "#000000" },
@@ -42,7 +51,9 @@ test("a photo's facts are read, and a new version is read again", async () => {
   expect(again.details).toMatchObject({
     width: 40,
     height: 30,
+    hasPlace: false,
   });
+  expect(again.place).toBeNull();
 });
 
 test.skipIf(!Bun.which("ffmpeg") || !Bun.which("prlimit"))(

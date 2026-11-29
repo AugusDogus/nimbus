@@ -3,7 +3,7 @@ import { TRPCError } from "@trpc/server";
 import sharp from "sharp";
 import { DriveFile, type OpenedDriveFile } from "@nimbus/api/drive-file";
 import { FileKind } from "@/lib/file-kind";
-import { Exif, type Exposure, type TakenAt } from "./exif";
+import { Exif, type Exposure, type Place, type TakenAt } from "./exif";
 import { FileVersion } from "./file-version";
 import { MediaProbe } from "./media-probe";
 import { PdfRender } from "./pdf-render";
@@ -45,6 +45,8 @@ export type MediaDetails =
       camera: string | null;
       lens: string | null;
       exposure: Exposure;
+      /** Whether the photo records where it was taken; the place itself is asked for apart. */
+      hasPlace: boolean;
     }
   | {
       kind: "pdf";
@@ -56,9 +58,9 @@ export type MediaDetails =
   /** Nothing to read for this kind, or this server or file could not say. */
   | { kind: "none" };
 
-type Read = { details: MediaDetails };
+type Read = { details: MediaDetails; place: Place | null };
 
-const none: Read = { details: { kind: "none" } };
+const none: Read = { details: { kind: "none" }, place: null };
 
 /** Linux names each open descriptor under /proc, where a child process can open it too. */
 const descriptorPaths = existsSync("/proc/self/fd");
@@ -107,7 +109,9 @@ async function imageDetails(source: string): Promise<Read> {
       camera: facts.camera,
       lens: facts.lens,
       exposure: facts.exposure,
+      hasPlace: facts.place !== null,
     },
+    place: facts.place,
   };
 }
 
@@ -130,6 +134,7 @@ async function mediaDetails(
         channels: report.audio?.channels ?? null,
         sampleRate: report.audio?.sampleRate ?? null,
       },
+      place: null,
     };
   return {
     details: {
@@ -143,6 +148,7 @@ async function mediaDetails(
       bitrate: report.bitrate,
       rotation: report.video.rotation,
     },
+    place: null,
   };
 }
 
@@ -159,6 +165,7 @@ async function pdfDetails(
       pageSize: summary.firstPage,
       title: summary.title,
     },
+    place: null,
   };
 }
 

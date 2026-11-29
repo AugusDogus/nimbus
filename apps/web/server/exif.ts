@@ -22,17 +22,22 @@ export type Exposure = {
   focalLength: number | null;
 };
 
+/** Degrees, positive north and east. */
+export type Place = { latitude: number; longitude: number };
+
 export type ExifFacts = {
   taken: TakenAt | null;
   camera: string | null;
   lens: string | null;
   exposure: Exposure;
+  place: Place | null;
 };
 
 const TAG = {
   make: 0x010f,
   model: 0x0110,
   exifIfd: 0x8769,
+  gpsIfd: 0x8825,
   exposureTime: 0x829a,
   fNumber: 0x829d,
   iso: 0x8827,
@@ -41,6 +46,10 @@ const TAG = {
   focalLength: 0x920a,
   lensMake: 0xa433,
   lensModel: 0xa434,
+  latitudeRef: 1,
+  latitude: 2,
+  longitudeRef: 3,
+  longitude: 4,
 } as const;
 
 /** Bytes per value of each TIFF field type Nimbus reads. */
@@ -171,6 +180,20 @@ function takenAt(value: string | null, offset: string | null): TakenAt | null {
   };
 }
 
+/** Degrees from EXIF's degrees, minutes and seconds, signed by its reference letter. */
+function coordinate(
+  parts: number[],
+  reference: string | null,
+  negative: string,
+  limit: number,
+) {
+  const [degrees, minutes = 0, seconds = 0] = parts;
+  if (degrees === undefined) return null;
+  const value = degrees + minutes / 60 + seconds / 3600;
+  if (!Number.isFinite(value) || value > limit) return null;
+  return reference?.toUpperCase() === negative ? -value : value;
+}
+
 /** "Canon" and "Canon EOS R5" as "Canon EOS R5"; "SONY" and "ILCE-7M4" as "SONY ILCE-7M4". */
 function cameraName(make: string | null, model: string | null) {
   if (make && model)
@@ -187,6 +210,7 @@ const empty: ExifFacts = {
   camera: null,
   lens: null,
   exposure: { seconds: null, fNumber: null, iso: null, focalLength: null },
+  place: null,
 };
 
 function parse(block: Uint8Array | undefined): ExifFacts {
@@ -201,11 +225,25 @@ function parse(block: Uint8Array | undefined): ExifFacts {
       : null;
   };
   const exifAt = pointer(TAG.exifIfd);
+  const gpsAt = pointer(TAG.gpsIfd);
   const exif =
     exifAt === null ? new Map<number, Entry>() : readIfd(tiff, exifAt);
+  const gps = gpsAt === null ? new Map<number, Entry>() : readIfd(tiff, gpsAt);
 
   const lensMake = text(tiff, exif.get(TAG.lensMake));
   const lensModel = text(tiff, exif.get(TAG.lensModel));
+  const latitude = coordinate(
+    numbers(tiff, gps.get(TAG.latitude)),
+    text(tiff, gps.get(TAG.latitudeRef)),
+    "S",
+    90,
+  );
+  const longitude = coordinate(
+    numbers(tiff, gps.get(TAG.longitude)),
+    text(tiff, gps.get(TAG.longitudeRef)),
+    "W",
+    180,
+  );
   return {
     taken: takenAt(
       text(tiff, exif.get(TAG.taken)),
@@ -222,6 +260,13 @@ function parse(block: Uint8Array | undefined): ExifFacts {
       iso: positive(numbers(tiff, exif.get(TAG.iso))[0]),
       focalLength: positive(numbers(tiff, exif.get(TAG.focalLength))[0]),
     },
+    // Null Island (0, 0) is what cameras without a fix often write.
+    place:
+      latitude !== null &&
+      longitude !== null &&
+      (latitude !== 0 || longitude !== 0)
+        ? { latitude, longitude }
+        : null,
   };
 }
 

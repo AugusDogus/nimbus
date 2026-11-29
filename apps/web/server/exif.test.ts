@@ -11,7 +11,7 @@ const photo = (exif: ExifTags) =>
     .toBuffer()
     .then(async (jpeg) => (await sharp(jpeg).metadata()).exif);
 
-test("reads when and with what a photo was taken", async () => {
+test("reads when, with what and where a photo was taken", async () => {
   const exif = await photo({
     IFD0: { Make: "Canon", Model: "Canon EOS R5" },
     IFD2: {
@@ -23,6 +23,12 @@ test("reads when and with what a photo was taken", async () => {
       FocalLength: "35/1",
       LensModel: "RF24-70mm F2.8",
     },
+    IFD3: {
+      GPSLatitudeRef: "S",
+      GPSLatitude: "46/1 30/1 0/1",
+      GPSLongitudeRef: "E",
+      GPSLongitude: "7/1 57/1 3600/100",
+    },
   });
   const facts = Exif.parse(exif);
   expect(facts).toEqual({
@@ -30,6 +36,7 @@ test("reads when and with what a photo was taken", async () => {
     camera: "Canon EOS R5",
     lens: "RF24-70mm F2.8",
     exposure: { seconds: 0.004, fNumber: 8, iso: 100, focalLength: 35 },
+    place: { latitude: -46.5, longitude: 7.96 },
   });
 });
 
@@ -39,6 +46,7 @@ test("joins a make the model does not repeat, and leaves out what is missing", a
   );
   expect(facts.camera).toBe("SONY ILCE-7M4");
   expect(facts.taken).toBeNull();
+  expect(facts.place).toBeNull();
   expect(facts.exposure).toEqual({
     seconds: null,
     fNumber: null,

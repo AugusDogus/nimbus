@@ -38,6 +38,14 @@ export const detailsRouter = router({
     const target = await readableFile(ctx.access, input.path);
     return (await FileDetails.of(target.relative, target.absolute)).details;
   }),
+  /**
+   * Where a photo was taken. Never part of `media`: the client asks for it on a press, each
+   * time, and keeps no copy.
+   */
+  place: protectedProcedure.input(pathInput).query(async ({ ctx, input }) => {
+    const target = await readableFile(ctx.access, input.path);
+    return (await FileDetails.of(target.relative, target.absolute)).place;
+  }),
   hash: protectedProcedure
     .input(pathInput)
     .query(async ({ ctx, input, signal }) => {
