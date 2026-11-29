@@ -143,6 +143,29 @@ describe("file activity", () => {
     });
   });
 
+  test("sharing changes are recorded with the item", async () => {
+    await drive.write("plan.pdf");
+    const owner = drive.caller("owner");
+    await owner.access.grant({
+      path: "plan.pdf",
+      subject: { type: "user", id: "alice" },
+      permission: "write",
+    });
+    await owner.shares.create({
+      path: "plan.pdf",
+      expiresAt: null,
+      mode: "view",
+    });
+    expect(await history("plan.pdf")).toEqual([
+      { action: "link_created", mode: "view" },
+      {
+        action: "access_added",
+        subject: { type: "user", id: "alice" },
+        permission: "write",
+      },
+    ]);
+  });
+
   test("an upload of many files is written in a few batches, not one commit per file", async () => {
     const owner = ActivityActor.of({
       id: "owner",

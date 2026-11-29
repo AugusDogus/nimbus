@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { auditUser, recordAudit } from "./audit";
+import { ActivityActor, FileActivityQueue } from "./file-activity";
 import { safePath } from "./file-operations";
 import {
   HomeContainerSharing,
@@ -114,6 +115,15 @@ export const homeContainerSharingProcedures = {
         const grant = records.grants.find((entry) => entry.id === input.id);
         if (!grant) throw gone();
         await ctx.drive.removeGrant(grant.id);
+        FileActivityQueue.record(
+          grant.path,
+          ActivityActor.of(ctx.access.user),
+          {
+            action: "access_removed",
+            subject: grant.subject,
+            permission: grant.permission,
+          },
+        );
         recordAudit({
           action: "grant.removed",
           actor,
@@ -128,6 +138,10 @@ export const homeContainerSharingProcedures = {
         const link = records.links.find((entry) => entry.id === input.id);
         if (!link) throw gone();
         await ctx.drive.revokeShare(link.id, link.createdBy);
+        FileActivityQueue.record(link.path, ActivityActor.of(ctx.access.user), {
+          action: "link_removed",
+          mode: link.mode,
+        });
         recordAudit({
           action: "share.revoked",
           actor,

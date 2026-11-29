@@ -7,6 +7,7 @@ import { shareModeSchema, type Share } from "./drive-store";
 import { requireExisting, safePath } from "./file-operations";
 import { protectedProcedure, router } from "./index";
 import { auditUser, recordAudit } from "./audit";
+import { ActivityActor, FileActivityQueue } from "./file-activity";
 import {
   acknowledgementSchema,
   HomeContainerSharing,
@@ -84,6 +85,11 @@ export const sharesRouter = router({
                 mode: input.mode,
               }),
           );
+          FileActivityQueue.record(
+            target.relative,
+            ActivityActor.of(access.user),
+            { action: "link_created", mode: input.mode },
+          );
           recordAudit({
             action: "share.created",
             actor: auditUser(access.user),
@@ -145,6 +151,11 @@ export const sharesRouter = router({
           message:
             "This link was revoked while you edited it. Its settings were not saved.",
         });
+      FileActivityQueue.record(
+        updated.path,
+        ActivityActor.of(ctx.access.user),
+        { action: "link_updated", mode: updated.mode },
+      );
       recordAudit({
         action: "share.updated",
         actor: auditUser(ctx.access.user),
@@ -166,6 +177,10 @@ export const sharesRouter = router({
       );
       if (!share) return;
       await ctx.drive.revokeShare(input.id, ctx.access.user.id);
+      FileActivityQueue.record(share.path, ActivityActor.of(ctx.access.user), {
+        action: "link_removed",
+        mode: share.mode,
+      });
       recordAudit({
         action: "share.revoked",
         actor: auditUser(ctx.access.user),

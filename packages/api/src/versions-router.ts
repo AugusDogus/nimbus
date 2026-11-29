@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { getAccess, type Access } from "./access";
 import { auditUser, recordAudit } from "./audit";
+import { ActivityActor, FileActivityQueue } from "./file-activity";
 import { getDataRoot } from "./data-root";
 import { publishFileEvent } from "./file-events";
 import { mutateFiles } from "./file-mutations";
@@ -82,6 +83,11 @@ export const versionsRouter = router({
             event: "change",
             ts: Date.now(),
           });
+          FileActivityQueue.record(
+            target.relative,
+            ActivityActor.of(access.user),
+            { action: "version_restored" },
+          );
           recordAudit({
             action: "version.restored",
             actor: auditUser(access.user),

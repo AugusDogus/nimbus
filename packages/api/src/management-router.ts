@@ -13,6 +13,7 @@ import {
 } from "./file-operations";
 import { protectedProcedure, router } from "./index";
 import { auditUser, recordAudit } from "./audit";
+import { ActivityActor, FileActivityQueue } from "./file-activity";
 import { homeContainerSharingProcedures } from "./home-container-sharing-router";
 import {
   acknowledgementSchema,
@@ -121,6 +122,15 @@ export const managementRouter = router({
                 permission: input.permission,
               }),
           );
+          FileActivityQueue.record(
+            target.relative,
+            ActivityActor.of(access.user),
+            {
+              action: "access_added",
+              subject: input.subject,
+              permission: input.permission,
+            },
+          );
           recordAudit({
             action: "grant.added",
             actor: auditUser(access.user),
@@ -145,6 +155,15 @@ export const managementRouter = router({
       const grant = grants.find((entry) => entry.id === input.id);
       if (!grant) throw new TRPCError({ code: "NOT_FOUND" });
       await ctx.drive.removeGrant(input.id);
+      FileActivityQueue.record(
+        target.relative,
+        ActivityActor.of(ctx.access.user),
+        {
+          action: "access_removed",
+          subject: grant.subject,
+          permission: grant.permission,
+        },
+      );
       recordAudit({
         action: "grant.removed",
         actor: auditUser(ctx.access.user),
