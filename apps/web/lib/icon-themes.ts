@@ -12,7 +12,7 @@ export type BuiltInIconThemeId =
 export type BuiltInIconTheme = {
   id: BuiltInIconThemeId;
   name: string;
-  /** Who made the icons, for the credits beside the picker. */
+  /** Who made the icons, for the Licenses page. */
   credit: string | null;
   homepage: string | null;
   /** Bundled sets work offline; the others are fetched from Open VSX the first time they are

@@ -267,44 +267,6 @@ export function IconThemeSettings() {
         Icons show wherever a file has no thumbnail. Your choice follows your
         account to every device.
       </p>
-      {sets.data && (
-        <ul className="space-y-1 text-pretty text-xs text-muted-foreground">
-          {sets.data.sets
-            .filter((set) => set.credit)
-            .map((set) => (
-              <li key={set.id}>
-                {set.name}:{" "}
-                {set.homepage ? (
-                  <a
-                    className="underline underline-offset-4"
-                    href={set.homepage}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {set.credit}
-                  </a>
-                ) : (
-                  set.credit
-                )}
-                {set.licence && (
-                  <>
-                    {" "}
-                    (
-                    <a
-                      className="underline underline-offset-4"
-                      href={set.licence}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      licence text
-                    </a>
-                    )
-                  </>
-                )}
-              </li>
-            ))}
-        </ul>
-      )}
       <Dialog open={adding} onOpenChange={setAdding}>
         <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">
           <DialogHeader>
