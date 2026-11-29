@@ -34,6 +34,7 @@ test("settings replaces the drive shell and keeps its sections independently nav
     ["Account", "/settings/account"],
     ["WebDAV", "/settings/webdav"],
     ["Users & groups", "/settings/admin"],
+    ["Licenses", "/settings/licenses"],
     ["Appearance", "/settings/appearance"],
   ]) {
     if (isMobile)

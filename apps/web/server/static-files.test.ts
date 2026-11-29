@@ -24,6 +24,35 @@ describe("StaticFiles.load", () => {
     expect([...files.keys()].sort()).toEqual(["/assets/app.js", "/icon.svg"]);
   });
 
+  test("sends the licence and notice texts as plain text", async () => {
+    const at = await mkdtemp(path.join(os.tmpdir(), "nimbus-static-"));
+    try {
+      await mkdir(path.join(at, ".vite"), { recursive: true });
+      await mkdir(path.join(at, "licenses/example"), { recursive: true });
+      await writeFile(path.join(at, "licenses/example/LICENSE"), "MIT");
+      await writeFile(path.join(at, "licenses/example/NOTICE"), "Adapted");
+      await writeFile(path.join(at, "data"), "bytes");
+      await writeFile(
+        path.join(at, ".vite/files.json"),
+        JSON.stringify([
+          "licenses/example/LICENSE",
+          "licenses/example/NOTICE",
+          "data",
+        ]),
+      );
+      const files = await StaticFiles.load(at, []);
+      expect(files.get("/licenses/example/LICENSE")?.type).toBe(
+        "text/plain; charset=utf-8",
+      );
+      expect(files.get("/licenses/example/NOTICE")?.type).toBe(
+        "text/plain; charset=utf-8",
+      );
+      expect(files.get("/data")?.type).toBe("application/octet-stream");
+    } finally {
+      await rm(at, { recursive: true, force: true });
+    }
+  });
+
   test("refuses a build without its file list", async () => {
     const empty = await mkdtemp(path.join(os.tmpdir(), "nimbus-static-"));
     try {
