@@ -443,13 +443,16 @@
   }
 
   /* Toasts stack above the floating New button (phones only) and selection bar, which sit
-     1.5rem up and are at most 3.5rem tall, instead of covering them. */
+     1.5rem up and are at most 3.5rem tall, instead of covering them. They slide in and out by
+     less than the 1rem between, so they never pass over them either. */
   :root:has([data-toast-clearance="always"]) {
     --toast-clearance: 4.5rem;
+    --toast-slide: 0.5rem;
   }
   @media (width < 48rem) {
     :root:has([data-toast-clearance="narrow"]) {
       --toast-clearance: 4.5rem;
+      --toast-slide: 0.5rem;
     }
   }
 

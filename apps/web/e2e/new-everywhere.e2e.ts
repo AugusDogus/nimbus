@@ -337,3 +337,53 @@ test("with nowhere to create, New stays, disabled, and says why", async ({
     await viewerContext.close();
   }
 });
+
+test("on a phone, the upload toast never passes over New as it comes and goes", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "New floats over the page only on phones");
+  const folder = `toast-path-${randomUUID().slice(0, 8)}`;
+  await (await client(context)).files.createFolder.mutate({ name: folder });
+  await page.goto(`/browse/${folder}`);
+  await whenCanCreate(page);
+  // The lowest any toast reaches, in every frame.
+  await page.evaluate(() => {
+    document.body.dataset.lowestToast = "0";
+    const sample = () => {
+      for (const toast of document.querySelectorAll('[data-slot="toast"]'))
+        document.body.dataset.lowestToast = String(
+          Math.max(
+            Number(document.body.dataset.lowestToast),
+            toast.getBoundingClientRect().bottom,
+          ),
+        );
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  const chooser = page.waitForEvent("filechooser");
+  await newButton(page, isMobile).click();
+  await newItem(page, isMobile, "Upload file").click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "toast.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("x"),
+  });
+  // The tap on Upload file leaves the pointer where the toast shows, which would hold it open.
+  await page.mouse.move(0, 0);
+  const done = page
+    .getByRole("region", { name: /Notifications/ })
+    .getByText("Uploaded 1 file", { exact: true });
+  await expect(done).toBeVisible();
+  await expect(done).toBeHidden({ timeout: 20_000 });
+  const lowest = Number(
+    await page.evaluate(() => document.body.dataset.lowestToast),
+  );
+  const create = await newButton(page, isMobile).boundingBox();
+  expect(lowest).toBeGreaterThan(0);
+  expect(lowest).toBeLessThanOrEqual(create?.y ?? 0);
+});

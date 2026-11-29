@@ -35,8 +35,8 @@ function ToastPortal({ ...props }: ToastPrimitive.Portal.Props) {
 // the bottom right, full width on narrow screens, 14px apart, and older toasts tucked behind the
 // newest at 5% smaller per step until the stack is hovered or focused. The stack sits above the
 // impersonation banner and, through --toast-clearance (see globals.css), above the floating New
-// button and selection bar, so an error that stays until closed never covers them, and above the
-// code load notice while it shows.
+// button and selection bar, so an error that stays until closed never covers them, and slides by
+// --toast-slide there so it never passes over them, and above the code load notice while it shows.
 function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
   return (
     <ToastPrimitive.Viewport
@@ -61,8 +61,8 @@ function Toast({ className, ...props }: ToastPrimitive.Root.Props) {
         // Keeps the stack hovered while the pointer crosses the gap between expanded toasts.
         "after:absolute after:bottom-full after:left-0 after:h-[calc(var(--gap)+1px)] after:w-full after:content-['']",
         "data-expanded:h-(--toast-height) data-expanded:[transform:translateX(var(--toast-swipe-movement-x))_translateY(var(--expanded-y))]",
-        "data-limited:pointer-events-none data-limited:opacity-0 data-starting-style:opacity-0 data-starting-style:[transform:translateY(100%)] data-ending-style:opacity-0",
-        "[&[data-ending-style]:not([data-limited]):not([data-swipe-direction])]:[transform:translateY(100%)]",
+        "data-limited:pointer-events-none data-limited:opacity-0 data-starting-style:opacity-0 data-starting-style:[transform:translateY(var(--toast-slide,100%))] data-ending-style:opacity-0",
+        "[&[data-ending-style]:not([data-limited]):not([data-swipe-direction])]:[transform:translateY(var(--toast-slide,100%))]",
         "data-ending-style:data-[swipe-direction=down]:[transform:translateY(calc(var(--toast-swipe-movement-y)+100%+24px))] data-ending-style:data-[swipe-direction=down]:duration-200",
         "data-ending-style:data-[swipe-direction=right]:[transform:translateX(calc(var(--toast-swipe-movement-x)+100%+24px))_translateY(var(--expanded-y))] data-ending-style:data-[swipe-direction=right]:duration-200",
         "data-ending-style:data-[swipe-direction=left]:[transform:translateX(calc(var(--toast-swipe-movement-x)-100%-24px))_translateY(var(--expanded-y))] data-ending-style:data-[swipe-direction=left]:duration-200",
