@@ -1,0 +1,84 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { utimes } from "node:fs/promises";
+import sharp from "sharp";
+import { openTestDrive, type TestDrive } from "./drive-testing";
+import { FileDetails } from "./file-details";
+
+let drive: TestDrive;
+beforeEach(async () => {
+  FileDetails.forgetForTest();
+  drive = await openTestDrive();
+});
+afterEach(async () => {
+  await drive.close();
+});
+
+test("a photo's facts are read, and a new version is read again", async () => {
+  const absolute = drive.absolute("photo.jpg");
+  await sharp({
+    create: { width: 300, height: 200, channels: 3, background: "#558855" },
+  })
+    .withExif({
+      IFD0: { Make: "Nikon", Model: "Z 6" },
+    })
+    .jpeg()
+    .toFile(absolute);
+  const read = await FileDetails.of("photo.jpg", absolute);
+  expect(read.details).toMatchObject({
+    kind: "image",
+    width: 300,
+    height: 200,
+    camera: "Nikon Z 6",
+  });
+
+  await sharp({
+    create: { width: 40, height: 30, channels: 3, background: "#000000" },
+  })
+    .jpeg()
+    .toFile(absolute);
+  await utimes(absolute, new Date(), new Date(Date.now() + 5_000));
+  const again = await FileDetails.of("photo.jpg", absolute);
+  expect(again.details).toMatchObject({
+    width: 40,
+    height: 30,
+  });
+});
+
+test.skipIf(!Bun.which("ffmpeg") || !Bun.which("prlimit"))(
+  "a video's details come from its headers",
+  async () => {
+    const absolute = drive.absolute("clip.webm");
+    expect(
+      spawnSync("ffmpeg", [
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=160x120:rate=12:duration=1",
+        "-c:v",
+        "libvpx-vp9",
+        "-deadline",
+        "realtime",
+        absolute,
+      ]).status,
+    ).toBe(0);
+    const { details } = await FileDetails.of("clip.webm", absolute);
+    expect(details).toMatchObject({
+      kind: "video",
+      width: 160,
+      height: 120,
+      frameRate: 12,
+      videoCodec: "vp9",
+    });
+  },
+);
+
+test("other kinds have nothing to read", async () => {
+  await drive.write("archive.img", "bytes");
+  expect(
+    (await FileDetails.of("archive.img", drive.absolute("archive.img")))
+      .details,
+  ).toEqual({ kind: "none" });
+});
