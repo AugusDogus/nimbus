@@ -34,6 +34,8 @@ describe("file panel access", () => {
         { limit: 20 },
       )
     ).events;
+  const sharing = async (who: TestAccount, path: string) =>
+    FilePanel.sharingOf(drive.store, await drive.access(who), path);
 
   test("a move never names a folder the reader cannot open", async () => {
     await drive.write("private/report.pdf");
@@ -74,6 +76,52 @@ describe("file panel access", () => {
     ).toEqual([
       { kind: "link_created", mode: "view" },
       { kind: "access_added", subject: "bob", permission: "write" },
+    ]);
+  });
+
+  test("a reader sees their own access, not who else has it or the links", async () => {
+    await drive.write("team/plan.txt");
+    await drive.grant("team", "alice", "read");
+    await drive.share("team/plan.txt");
+    expect(await sharing("alice", "team/plan.txt")).toEqual({
+      kind: "viewer",
+      permission: "read",
+    });
+  });
+
+  test("a manager sees people with access, where it comes from, and their own links", async () => {
+    await drive.write("team/plan.txt");
+    await drive.grant("team", "alice", "read");
+    await drive.grant("team/plan.txt", "bob", "write");
+    // Alice's direct grant is weaker than the folder's, so the folder's is shown.
+    await drive.grant("team/plan.txt", "alice", "read");
+    const link = await drive.share("team/plan.txt");
+    const seen = await sharing("owner", "team/plan.txt");
+    if (seen.kind !== "manager") throw new Error("expected a manager view");
+    expect(
+      seen.people.map((person) => [person.name, person.permission, person.via]),
+    ).toEqual([
+      ["bob", "write", null],
+      ["alice", "read", null],
+    ]);
+    expect(seen.links.map((entry) => entry.id)).toEqual([link]);
+  });
+
+  test("a folder manager sees grants from the folders they manage, not from those above", async () => {
+    await drive.write("team/sub/x.txt");
+    await drive.grant("team", "alice", "read");
+    await drive.grant("team/sub", "carol", "admin");
+    const seen = await sharing("carol", "team/sub/x.txt");
+    if (seen.kind !== "manager") throw new Error("expected a manager view");
+    expect(seen.people.map((person) => [person.name, person.via])).toEqual([
+      ["carol", "sub"],
+    ]);
+    // The owner, a server administrator, sees the grant on team as well.
+    const all = await sharing("owner", "team/sub/x.txt");
+    if (all.kind !== "manager") throw new Error("expected a manager view");
+    expect(all.people.map((person) => [person.name, person.via])).toEqual([
+      ["carol", "sub"],
+      ["alice", "team"],
     ]);
   });
 
