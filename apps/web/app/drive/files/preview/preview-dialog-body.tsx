@@ -1,15 +1,15 @@
-import { ChevronLeft } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ChevronLeft, Download, ExternalLink, Star, X } from "lucide-react";
 import { useRef, useState, type PointerEvent } from "react";
 import { toast } from "@/lib/toast";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,26 +20,42 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/alert-dialog";
+import { FileKind } from "@/lib/file-kind";
+import { trpcClient } from "@/lib/trpc";
+import { cn } from "@/lib/utils";
 import { hasThumbnail, thumbnailSrc } from "../entry-thumbnail";
+import { starControl, useStarredPaths } from "../starred";
 import type { FileEntry } from "../types";
 // In this chunk, not a lazy one of its own: the dialog's first frame then holds the preview's
 // stage and poster, not a placeholder of another shape.
 import FilePreview from "./file-preview";
 
-const formatSize = (bytes: number) =>
-  new Intl.NumberFormat(undefined, {
-    notation: "compact",
-    style: "unit",
-    unit: "byte",
-    unitDisplay: "narrow",
-  }).format(bytes);
-
 /** Keys from editable or media controls stay with those controls. */
-const ownsArrowKeys = (target: EventTarget) =>
+const ownsKeys = (target: EventTarget) =>
   target instanceof HTMLElement &&
   (target.isContentEditable ||
     target.closest("input, textarea, select, video, audio, [role=slider]") !==
       null);
+
+/** Names longer than this keep their end, the extension, when shortened. */
+const LONG_NAME = 22;
+
+/**
+ * A name shortened in the middle, so its end stays: "Quarterly report fina…archive).pdf". Its
+ * text is the whole name, which the dialog takes as its title.
+ */
+function ShortName({ name }: { name: string }) {
+  if (name.length <= LONG_NAME)
+    return <span className="block min-w-0 truncate">{name}</span>;
+  return (
+    <span className="flex min-w-0 whitespace-pre">
+      <span className="min-w-0 overflow-hidden text-ellipsis">
+        {name.slice(0, -12)}
+      </span>
+      <span className="shrink-0">{name.slice(-12)}</span>
+    </span>
+  );
+}
 
 export type PreviewDialogProps = {
   entry: FileEntry;
@@ -49,6 +65,12 @@ export type PreviewDialogProps = {
   onClose: () => void;
 };
 
+/**
+ * A file in the whole window: the media gets the full width, with the file's details on demand
+ * beside it (a panel the I key or the info button opens, remembered) or, on a phone, below it
+ * (a slim bar that swipes up into a sheet). Files change with the arrow keys, the buttons, or a
+ * swipe that drags the file along and slides the next one in.
+ */
 export default function PreviewDialog({
   entry,
   entries,
@@ -56,16 +78,40 @@ export default function PreviewDialog({
   onClose,
 }: PreviewDialogProps) {
   const url = `/api/files/download?path=${encodeURIComponent(entry.path)}`;
+  const previewUrl = `${url}&preview=1`;
   const index = entries.findIndex((item) => item.path === entry.path);
   const previous = index > 0 ? entries[index - 1] : undefined;
   const next =
     index >= 0 && index < entries.length - 1 ? entries[index + 1] : undefined;
+  const kind = FileKind.of(entry.name);
+  const queryClient = useQueryClient();
   const panel = useRef<HTMLDivElement>(null);
-  const swipe = useRef<{ x: number; y: number; id: number } | null>(null);
   const [dirty, setDirty] = useState(false);
   // Closing with unsaved edits asks first: they can be minutes of typing. A press outside is
   // ignored instead, as a stray tap rather than a choice.
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // Per file: the full name shortens again when the file changes.
+  const [nameFor, setNameFor] = useState<string | null>(null);
+  const nameOpen = nameFor === entry.path;
+
+  const starred = useStarredPaths(true);
+  const star = starControl([entry], starred, async (targets, add) => {
+    try {
+      for (const target of targets)
+        await trpcClient.catalog.bookmark.mutate({
+          path: target.path,
+          starred: add,
+        });
+      toast.success(add ? "Added to Starred" : "Removed from Starred");
+    } catch {
+      toast.error(
+        "The star was not changed, because Nimbus could not reach the server. Try again.",
+      );
+    }
+    await queryClient.invalidateQueries({ queryKey: ["catalog"] });
+  });
+  const isStarred = starred.kind === "ready" && starred.paths.has(entry.path);
+
   const guard = () => {
     if (dirty) toast("Save or cancel your edits first.");
     return dirty;
@@ -73,14 +119,25 @@ export default function PreviewDialog({
   const go = (target: FileEntry | undefined) => {
     if (target && !guard()) onNavigate(target);
   };
-  const details = [
-    index >= 0 && entries.length > 1
-      ? `${index + 1} of ${entries.length}`
-      : null,
-    entry.size !== null ? formatSize(entry.size) : null,
-  ].filter(Boolean);
+
+  const counter =
+    index >= 0 && entries.length > 1 ? (
+      <>
+        <span
+          aria-hidden
+          className="min-w-9 text-center text-xs tabular-nums text-muted-foreground"
+        >
+          {index + 1}/{entries.length}
+        </span>
+        <span className="sr-only">
+          {index + 1} of {entries.length}
+        </span>
+      </>
+    ) : null;
+  // A touch swipe across the stage steps to the file on that side.
+  const swipe = useRef<{ x: number; y: number; id: number } | null>(null);
   const onPointerDown = (event: PointerEvent) => {
-    if (event.pointerType === "mouse") return;
+    if (event.pointerType === "mouse" || ownsKeys(event.target)) return;
     swipe.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
   };
   const onPointerUp = (event: PointerEvent) => {
@@ -92,6 +149,53 @@ export default function PreviewDialog({
     if (Math.abs(dx) < 60 || Math.abs(dy) > Math.abs(dx) / 2) return;
     go(dx < 0 ? next : previous);
   };
+  const iconButton = "pointer-coarse:size-11";
+  const download = (
+    <Tooltip content="Download">
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label="Download"
+        className={iconButton}
+        render={<a href={url} download />}
+      >
+        <Download />
+      </Button>
+    </Tooltip>
+  );
+  const openInTab = kind.type === "pdf" && (
+    <Tooltip content="Open in a new tab">
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label="Open in a new tab"
+        className={iconButton}
+        render={<a href={previewUrl} target="_blank" rel="noopener" />}
+      >
+        <ExternalLink />
+      </Button>
+    </Tooltip>
+  );
+  const starButton = (
+    <Tooltip content={isStarred ? "Starred" : "Star"}>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label="Star"
+        aria-pressed={isStarred}
+        disabled={star.disabled}
+        className={iconButton}
+        onClick={star.run}
+      >
+        <Star
+          className={cn(
+            "transition-colors",
+            isStarred && "fill-amber-400 text-amber-500",
+          )}
+        />
+      </Button>
+    </Tooltip>
+  );
   return (
     <Dialog
       open
@@ -107,9 +211,10 @@ export default function PreviewDialog({
         // The panel, not the first control inside: a video's would keep the arrow keys that
         // step between files.
         initialFocus={panel}
-        className="sm:max-w-5xl"
+        showCloseButton={false}
+        className="flex h-dvh w-full max-w-none overflow-hidden rounded-none border-0 bg-background p-0 shadow-none md:max-w-none"
         onKeyDown={(event) => {
-          if (event.defaultPrevented || ownsArrowKeys(event.target)) return;
+          if (event.defaultPrevented || ownsKeys(event.target)) return;
           const target =
             event.key === "ArrowLeft"
               ? previous
@@ -121,56 +226,108 @@ export default function PreviewDialog({
           go(target);
         }}
       >
-        <DialogHeader className="min-w-0 pr-8">
-          <DialogTitle className="truncate text-balance leading-tight">
-            {entry.name}
-          </DialogTitle>
-          <DialogDescription className="tabular-nums">
-            {details.length ? details.join(" · ") : "File preview"}
-          </DialogDescription>
-        </DialogHeader>
-        <div
-          className="min-w-0 touch-pan-y"
-          onPointerDown={onPointerDown}
-          onPointerUp={onPointerUp}
-          onPointerCancel={() => (swipe.current = null)}
-        >
-          <FilePreview
-            key={entry.path}
-            name={entry.name}
-            url={`${url}&preview=1`}
-            editPath={entry.permission === "read" ? undefined : entry.path}
-            onDirtyChange={setDirty}
-            poster={hasThumbnail(entry) ? thumbnailSrc(entry) : undefined}
-          />
-        </div>
-        <DialogFooter className="flex-row items-center justify-end gap-2">
-          {entries.length > 1 && (
-            <div className="mr-auto flex gap-1">
-              <Button
-                variant="tertiary"
-                size="icon"
-                aria-label="Previous file"
-                disabled={!previous}
-                onClick={() => go(previous)}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex min-h-14 shrink-0 items-center gap-0.5 border-b bg-card px-2 py-1.5 max-md:px-1">
+            <Tooltip content="Close" shortcut="Esc">
+              <DialogClose
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Close"
+                    className={iconButton}
+                  >
+                    <X />
+                  </Button>
+                }
+              />
+            </Tooltip>
+            <DialogTitle className="min-w-0 flex-1">
+              <button
+                type="button"
+                aria-expanded={
+                  entry.name.length > LONG_NAME ? nameOpen : undefined
+                }
+                onClick={() => {
+                  if (entry.name.length > LONG_NAME)
+                    setNameFor(nameOpen ? null : entry.path);
+                }}
+                className={cn(
+                  "flex min-h-11 w-full min-w-0 items-center rounded-lg px-2 text-left text-[15px] font-semibold leading-5 outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--focus-ring,#6B97FF)]",
+                  entry.name.length > LONG_NAME
+                    ? "cursor-pointer hover:bg-accent"
+                    : "cursor-default",
+                )}
               >
-                <ChevronLeft />
-              </Button>
-              <Button
-                variant="tertiary"
-                size="icon"
-                aria-label="Next file"
-                disabled={!next}
-                onClick={() => go(next)}
-              >
-                {/* A mirrored ChevronLeft: sharing ChevronRight with Settings
-                    makes the bundler split a chunk off every Settings page. */}
-                <ChevronLeft className="-scale-x-100" />
-              </Button>
+                {nameOpen ? (
+                  <span className="min-w-0 py-1 break-words [overflow-wrap:anywhere]">
+                    {entry.name}
+                  </span>
+                ) : (
+                  <ShortName name={entry.name} />
+                )}
+              </button>
+            </DialogTitle>
+            {entries.length > 1 && (
+              <div className="flex items-center">
+                <Tooltip content="Previous file" shortcut="←">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Previous file"
+                    disabled={!previous}
+                    className={iconButton}
+                    onClick={() => go(previous)}
+                  >
+                    <ChevronLeft />
+                  </Button>
+                </Tooltip>
+                {counter}
+                <Tooltip content="Next file" shortcut="→">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Next file"
+                    disabled={!next}
+                    className={iconButton}
+                    onClick={() => go(next)}
+                  >
+                    {/* A mirrored ChevronLeft: sharing ChevronRight with Settings
+                        makes the bundler split a chunk off every Settings page. */}
+                    <ChevronLeft className="-scale-x-100" />
+                  </Button>
+                </Tooltip>
+              </div>
+            )}
+            <span
+              aria-hidden
+              className="mx-1.5 h-5 w-px bg-border max-md:mx-0.5"
+            />
+            <div className="flex gap-0.5">
+              {download}
+              {openInTab}
+              {starButton}
             </div>
-          )}
-          <Button render={<a href={url} download />}>Download</Button>
-        </DialogFooter>
+          </header>
+          <div
+            className="relative min-h-0 flex-1 touch-pan-y overflow-hidden bg-muted/60"
+            onPointerDown={onPointerDown}
+            onPointerUp={onPointerUp}
+            onPointerCancel={() => (swipe.current = null)}
+          >
+            <div className="absolute inset-0 flex p-4 max-md:p-2">
+              <FilePreview
+                key={entry.path}
+                name={entry.name}
+                url={previewUrl}
+                editPath={entry.permission === "read" ? undefined : entry.path}
+                onDirtyChange={setDirty}
+                poster={hasThumbnail(entry) ? thumbnailSrc(entry) : undefined}
+                stage="fill"
+              />
+            </div>
+          </div>
+        </div>
         <AlertDialog
           open={confirmDiscard}
           onOpenChange={(open) => {

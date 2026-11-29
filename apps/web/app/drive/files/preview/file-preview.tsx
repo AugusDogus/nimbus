@@ -23,6 +23,11 @@ export type FilePreviewProps = {
    * the size the media will have, until the media can show itself.
    */
   poster?: string;
+  /**
+   * `fixed`: the stage has its own height, as on a public link's page. `fill`: it fills its
+   * container, whose size the full-window viewer fixes.
+   */
+  stage?: "fixed" | "fill";
 };
 
 function Unavailable({ children }: { children: ReactNode }) {
@@ -57,10 +62,19 @@ const PdfPagesView = lazyComponent(
   pdfLoading,
 );
 
+/**
+ * The stage filling a box whose size its container fixes, as the full-window viewer does. Here,
+ * not in PreviewShape, which the file browser loads at startup.
+ */
+const fillStage = "flex size-full min-w-0 flex-col gap-2";
+
 /** The preview in its stage, which has the same size whatever the file and however it loads. */
 export default function FilePreview(props: FilePreviewProps) {
   return (
-    <div data-preview-stage className={PreviewShape.stage}>
+    <div
+      data-preview-stage
+      className={props.stage === "fill" ? fillStage : PreviewShape.stage}
+    >
       <StageContent {...props} />
     </div>
   );
@@ -72,6 +86,7 @@ function StageContent({
   editPath,
   onDirtyChange,
   poster,
+  stage,
 }: FilePreviewProps) {
   const kind = FileKind.of(name);
   const [failed, setFailed] = useState(false);
@@ -131,7 +146,8 @@ function StageContent({
         </div>
       );
     case "pdf":
-      return <PdfPreview name={name} url={url} />;
+      // The full-window viewer offers Open in new tab among its own actions.
+      return <PdfPreview name={name} url={url} tabLink={stage !== "fill"} />;
     case "other":
     default:
       return (
@@ -215,7 +231,16 @@ const usePdfViewer = () =>
     () => "unknown",
   );
 
-function PdfPreview({ name, url }: { name: string; url: string }) {
+function PdfPreview({
+  name,
+  url,
+  tabLink,
+}: {
+  name: string;
+  url: string;
+  /** Whether to offer the PDF in a new tab below it. */
+  tabLink: boolean;
+}) {
   const viewer = usePdfViewer();
   return (
     <>
@@ -230,14 +255,16 @@ function PdfPreview({ name, url }: { name: string; url: string }) {
       ) : (
         pdfLoading
       )}
-      <a
-        href={url}
-        target="_blank"
-        rel="noopener"
-        className="shrink-0 self-start font-medium text-primary underline-offset-4 hover:underline"
-      >
-        Open in a new tab
-      </a>
+      {tabLink && (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener"
+          className="shrink-0 self-start font-medium text-primary underline-offset-4 hover:underline"
+        >
+          Open in a new tab
+        </a>
+      )}
     </>
   );
 }
