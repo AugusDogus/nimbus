@@ -8,6 +8,7 @@ import {
 } from "bun:test";
 import {
   lstat,
+  mkdir,
   mkdtemp,
   readFile,
   rename,
@@ -73,7 +74,14 @@ describe("changes interrupted by a crash", () => {
   }
 
   async function crashDuring(
-    at: "trash" | "trashed" | "restore" | "move" | "version",
+    at:
+      | "trash"
+      | "trashed"
+      | "restore"
+      | "move"
+      | "version"
+      | "batch-trash"
+      | "batch-move",
   ) {
     const child = Bun.spawn(
       ["bun", path.join(import.meta.dir, "crash-recovery.fixture.ts")],
@@ -378,6 +386,86 @@ describe("changes interrupted by a crash", () => {
       expect(carol.can("doc.txt", "read")).toBe(false);
       // Recovery ran once; running it again changes nothing.
       expect(await PendingChanges.recover(store, root)).toEqual([]);
+    });
+  });
+
+  /** Twenty files, each shared with carol, for the batch crashes. */
+  const batch = Array.from({ length: 20 }, (_, index) => `batch/${index}.txt`);
+  async function prepareBatch() {
+    for (const item of batch) await Bun.write(path.join(root, item), item);
+    await mkdir(path.join(root, "moved/batch"), { recursive: true });
+    await withStore(async (store) => {
+      for (const item of batch)
+        await store.saveGrant({
+          id: `carol-${item}`,
+          path: item,
+          subject: { type: "user", id: "carol" },
+          permission: "read",
+        });
+    });
+  }
+  const exists = (absolute: string) =>
+    lstat(absolute).then(
+      () => true,
+      () => false,
+    );
+
+  test("moving many items to trash at once, killed partway: each item ends whole, in place or in trash", async () => {
+    await prepareBatch();
+    await crashDuring("batch-trash");
+    await withStore(async (store) => {
+      const recovered = await PendingChanges.recover(store, root);
+      expect(recovered.length).toBeGreaterThan(0);
+      expect(recovered.filter((one) => one.outcome === "unclear")).toEqual([]);
+      expect(await store.listPendingChanges()).toEqual([]);
+      const trashed = new Map(
+        (await store.listTrash(null)).map((item) => [item.path, item.id]),
+      );
+      const carol = await getAccess(store, "carol");
+      for (const item of batch) {
+        const id = trashed.get(item);
+        expect({
+          item,
+          inPlace: await exists(path.join(root, item)),
+          inTrash:
+            id !== undefined &&
+            (await exists(path.join(root, ".nimbus/trash", id))),
+          shared: carol.can(item, "read"),
+        }).toEqual(
+          id === undefined
+            ? { item, inPlace: true, inTrash: false, shared: true }
+            : { item, inPlace: false, inTrash: true, shared: false },
+        );
+      }
+      expect(trashed.size).toBeGreaterThan(0);
+    });
+  });
+
+  test("moving many items at once, killed partway: each item's sharing follows it", async () => {
+    await prepareBatch();
+    await crashDuring("batch-move");
+    await withStore(async (store) => {
+      const recovered = await PendingChanges.recover(store, root);
+      expect(recovered.filter((one) => one.outcome === "unclear")).toEqual([]);
+      expect(await store.listPendingChanges()).toEqual([]);
+      const carol = await getAccess(store, "carol");
+      let moved = 0;
+      for (const item of batch) {
+        const arrived = await exists(path.join(root, "moved", item));
+        if (arrived) moved++;
+        expect({
+          item,
+          inPlace: await exists(path.join(root, item)),
+          sharedThere: carol.can(item, "read"),
+          sharedMoved: carol.can(`moved/${item}`, "read"),
+        }).toEqual({
+          item,
+          inPlace: !arrived,
+          sharedThere: !arrived,
+          sharedMoved: arrived,
+        });
+      }
+      expect(moved).toBeGreaterThan(0);
     });
   });
 
