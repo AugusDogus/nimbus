@@ -39,6 +39,41 @@ describe("ListOrder", () => {
     expect(names("modified-desc", "recent")).toEqual(["c", "b", "a"]);
   });
 
+  test("least recent turns the kept order round, and location sorts by folder, then name", () => {
+    const at = (path: string): FileEntry => ({
+      ...entry(path.split("/").pop() ?? path, 0, 0),
+      path,
+    });
+    const entries = [
+      at("Projects/Website/notes.md"),
+      at("Budget.xlsx"),
+      at("Projects/Website/brief.pdf"),
+      at("Archive/notes.md"),
+    ];
+    const paths = (order: string) =>
+      ListOrder.apply(entries, ListOrder.pick("recent", order)).map(
+        (each) => each.path,
+      );
+    expect(paths("recent-oldest")).toEqual([
+      "Archive/notes.md",
+      "Projects/Website/brief.pdf",
+      "Budget.xlsx",
+      "Projects/Website/notes.md",
+    ]);
+    expect(paths("location-asc")).toEqual([
+      "Budget.xlsx",
+      "Archive/notes.md",
+      "Projects/Website/brief.pdf",
+      "Projects/Website/notes.md",
+    ]);
+    expect(paths("location-desc")).toEqual([
+      "Projects/Website/notes.md",
+      "Projects/Website/brief.pdf",
+      "Archive/notes.md",
+      "Budget.xlsx",
+    ]);
+  });
+
   test("search offers no type order", () => {
     expect(
       ListOrder.forPage.search.some((order) => order.value.startsWith("type")),

@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { Clock, Sparkles } from "lucide-react";
+import { Clock, FolderTree, Sparkles } from "lucide-react";
 import type { UserPreferences } from "@nimbus/api/context";
 import { sortEntries } from "./entry-sort";
 import { SortOption } from "./sort-option";
@@ -9,20 +9,22 @@ import type { FileEntry } from "./types";
 export type ListPage = "recent" | "search" | "starred" | "shared";
 
 /**
- * One way to order such a listing: by a field, as a folder sorts, or as the server gives it
- * (`kept`), which is what a page means by "most recent" or "relevance".
+ * One way to order such a listing: by a field, as a folder sorts; by the folder each item is in
+ * (`location`); or as the server gives it (`kept`), which is what a page means by "most recent"
+ * or "relevance", or the other way round (`reversed`), as least recent.
  */
 export type ListOrder = {
   value: string;
   label: string;
   icon: LucideIcon;
   by:
-    | { kind: "kept" }
+    | { kind: "kept"; reversed: boolean }
     | {
         kind: "field";
         field: UserPreferences["sortField"];
         direction: UserPreferences["sortDirection"];
-      };
+      }
+    | { kind: "location"; direction: UserPreferences["sortDirection"] };
 };
 
 const fields: readonly ListOrder[] = SortOption.all.map((option) => ({
@@ -32,17 +34,39 @@ const fields: readonly ListOrder[] = SortOption.all.map((option) => ({
   by: { kind: "field", field: option.field, direction: option.direction },
 }));
 
+/** By each item's folder, then its name within the folder. */
+const locations: readonly ListOrder[] = [
+  {
+    value: "location-asc",
+    label: "Location (A to Z)",
+    icon: FolderTree,
+    by: { kind: "location", direction: "asc" },
+  },
+  {
+    value: "location-desc",
+    label: "Location (Z to A)",
+    icon: FolderTree,
+    by: { kind: "location", direction: "desc" },
+  },
+];
+
 const mostRecent: ListOrder = {
   value: "recent",
   label: "Most recent",
   icon: Clock,
-  by: { kind: "kept" },
+  by: { kind: "kept", reversed: false },
+};
+const leastRecent: ListOrder = {
+  value: "recent-oldest",
+  label: "Least recent",
+  icon: Clock,
+  by: { kind: "kept", reversed: true },
 };
 const relevance: ListOrder = {
   value: "relevance",
   label: "Relevance",
   icon: Sparkles,
-  by: { kind: "kept" },
+  by: { kind: "kept", reversed: false },
 };
 const byName: ListOrder = {
   value: "name-asc",
@@ -65,18 +89,20 @@ const defaults: Record<ListPage, ListOrder> = {
 
 /**
  * Each page's orders, its default first. Search offers no type order: its results are found by
- * name, and type adds little there.
+ * name, and type adds little there. Each page lists items from many folders, so each offers
+ * their location too.
  */
 const forPage: Record<ListPage, readonly ListOrder[]> = {
-  recent: [mostRecent, ...fields],
+  recent: [mostRecent, leastRecent, ...fields, ...locations],
   search: [
     relevance,
     ...fields.filter(
       (order) => order.by.kind !== "field" || order.by.field !== "type",
     ),
+    ...locations,
   ],
-  starred: fields,
-  shared: fields,
+  starred: [...fields, ...locations],
+  shared: [...fields, ...locations],
 };
 
 /** The order an address's `sort` names on `page`, or the page's default. */
@@ -87,17 +113,31 @@ const pick = (page: ListPage, value: string | undefined): ListOrder =>
 const param = (page: ListPage, order: ListOrder): string | undefined =>
   order.value === defaults[page].value ? undefined : order.value;
 
-/** `entries` in `order`: as given for a kept order, otherwise sorted as a folder sorts. */
+/** The folder an item at `path` is in: "" for the drive root. */
+const folderOf = (path: string) =>
+  path.slice(0, Math.max(0, path.lastIndexOf("/")));
+
+/**
+ * `entries` in `order`: as given for a kept order, or the other way round; by folder, then name;
+ * otherwise sorted as a folder sorts.
+ */
 const apply = <T extends FileEntry>(
   entries: readonly T[],
   order: ListOrder,
-): readonly T[] =>
-  order.by.kind === "kept"
-    ? entries
-    : sortEntries(entries, {
-        sortField: order.by.field,
-        sortDirection: order.by.direction,
-        foldersFirst: false,
-      });
+): readonly T[] => {
+  const by = order.by;
+  if (by.kind === "kept") return by.reversed ? [...entries].reverse() : entries;
+  const sorted = sortEntries(entries, {
+    sortField: by.kind === "field" ? by.field : "name",
+    sortDirection: by.direction,
+    foldersFirst: false,
+  });
+  if (by.kind === "field") return sorted;
+  // Stable: the items in each folder keep their order by name.
+  const sign = by.direction === "desc" ? -1 : 1;
+  return sorted.sort(
+    (a, b) => sign * folderOf(a.path).localeCompare(folderOf(b.path)),
+  );
+};
 
 export const ListOrder = { forPage, defaults, pick, param, apply } as const;
