@@ -306,6 +306,49 @@ describe("changes interrupted by a crash", () => {
     });
   });
 
+  test("moving to trash, killed after its pending record and before its trash record", async () => {
+    await shareWithCarol();
+    await withStore(async (store) => {
+      // As a crash leaves it while the trash record waits to commit with other items' writes.
+      await store.addPendingChange({
+        id: PendingChanges.trashMarker("a1b2c3d4-0000-4000-8000-000000000009"),
+        identity: await PendingChanges.identityAt(path.join(root, "doc.txt")),
+        kind: "trash",
+        trashId: "a1b2c3d4-0000-4000-8000-000000000009",
+      });
+      const [recovered] = await PendingChanges.recover(store, root);
+      expect(recovered?.outcome).toBe("undone");
+      expect(await store.listPendingChanges()).toEqual([]);
+      expect(await readFile(path.join(root, "doc.txt"), "utf8")).toBe("old");
+      expect((await getAccess(store, "carol")).can("doc.txt", "read")).toBe(
+        true,
+      );
+    });
+  });
+
+  test("restoring from trash, killed after sharing was reattached and before the record was settled", async () => {
+    await shareWithCarol();
+    await withStore(async (store) => {
+      const access = await getAccess(store, "owner");
+      const { trashId } = await trashItem(store, access, "doc.txt");
+      const trashed = path.join(root, ".nimbus/trash", trashId);
+      await store.addPendingChange({
+        id: PendingChanges.restoreMarker(trashId),
+        identity: await PendingChanges.identityAt(trashed),
+        kind: "restore",
+        trashId,
+      });
+      await rename(trashed, path.join(root, "doc.txt"));
+      await store.restoreTrash(trashId);
+      const [recovered] = await PendingChanges.recover(store, root);
+      expect(recovered?.outcome).toBe("finished");
+      expect(await store.listPendingChanges()).toEqual([]);
+      expect((await getAccess(store, "carol")).can("doc.txt", "read")).toBe(
+        true,
+      );
+    });
+  });
+
   test("restoring from trash, killed before sharing was reattached", async () => {
     await shareWithCarol();
     await withStore(async (store) =>

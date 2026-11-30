@@ -124,6 +124,13 @@ async function recoverOne(
   // Other content in the item's trash place: restoring it would give that content the item's
   // sharing, so the record stays and blocks restoring until the item is purged.
   if (somethingInTrash && !trashed) return "unclear";
+  // No trash record: a trash writes it before its rename into trash, and a restore removes it
+  // only after its rename out, so the trash's database step never ran and nothing moved, or the
+  // restore's had finished. Either way the item's records are as that step left them.
+  if (item === null && !somethingInTrash) {
+    await store.removePendingChange(change.id);
+    return change.kind === "trash" ? "undone" : "finished";
+  }
   let outcome: Recovery["outcome"];
   if (change.kind === "trash") {
     if (trashed) outcome = "finished";
