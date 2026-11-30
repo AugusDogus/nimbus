@@ -1,0 +1,24 @@
+diff --git a/index.js b/index.js
+index 6fddbbfb19d274b1e26de7efd0c01ece5513fcbc..ddf8b6ec3ed23950ebeecf6b91cb0b2cb19bf9a8 100644
+--- a/index.js
++++ b/index.js
+@@ -14,6 +14,8 @@ util.inherits(ZipFile, EventEmitter);
+ function ZipFile() {
+   this.outputStream = new PassThrough();
+   this.entries = [];
++  // Entries before this index are done for good: an entry's state only moves forward.
++  this.firstNotDoneEntryIndex = 0;
+   this.outputStreamCursor = 0;
+   this.ended = false; // .end() sets this
+   this.allDone = false; // set when we've written the last bytes
+@@ -218,8 +220,8 @@ function pumpEntries(self) {
+   // pump entries
+   var entry = getFirstNotDoneEntry();
+   function getFirstNotDoneEntry() {
+-    for (var i = 0; i < self.entries.length; i++) {
+-      var entry = self.entries[i];
++    for (; self.firstNotDoneEntryIndex < self.entries.length; self.firstNotDoneEntryIndex++) {
++      var entry = self.entries[self.firstNotDoneEntryIndex];
+       if (entry.state < Entry.FILE_DATA_DONE) return entry;
+     }
+     return null;

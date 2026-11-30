@@ -11,6 +11,10 @@ import { streamBody } from "./file-response";
  * disk speed (measured: 50,000 small files about five times faster than
  * archiver with a third of its memory). yazl writes ZIP64 records when sizes
  * or counts need them. Files are opened one at a time, when yazl reaches them.
+ *
+ * patches/yazl@3.3.1.patch: yazl looked for the next unfinished entry from the first one each
+ * time it wrote, so an archive of n files cost n² steps; the patch remembers where it got to.
+ * Worth offering upstream (thejoshwolfe/yazl), then dropping.
  */
 export function zipStream(
   entries: AsyncIterable<ArchiveEntry>,

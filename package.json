@@ -32,5 +32,8 @@
     "shadcn": "^3.8.2",
     "turbo": "^2.8.1",
     "typescript7": "npm:typescript@^7.0.2"
+  },
+  "patchedDependencies": {
+    "yazl@3.3.1": "patches/yazl@3.3.1.patch"
   }
 }
