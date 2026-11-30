@@ -95,12 +95,22 @@ test("the sort drawer tells screen readers which choices are on", async ({
     .getByRole("button", { name: "Sort and filter options", exact: true })
     .click();
   const sort = page.getByRole("dialog", { name: "Sort & filter", exact: true });
-  // Plain buttons, each applying its order and closing the drawer, with their state announced.
-  const options = sort.getByRole("group", { name: "Sort by" });
-  await expect(options.getByRole("button", { pressed: true })).toHaveText(
-    "Name (A to Z)",
+  // Plain buttons, each applying its key or order and closing the drawer, with their state
+  // announced: each key once, then the chosen key's two orders.
+  const keys = sort.getByRole("group", { name: "Sort by" });
+  await expect(keys.getByRole("button", { pressed: true })).toHaveText("Name");
+  await expect(keys.getByRole("button", { pressed: false })).toHaveText([
+    "Modified",
+    "Size",
+    "Type",
+  ]);
+  const orders = sort.getByRole("group", { name: "Order" });
+  await expect(orders.getByRole("button", { pressed: true })).toHaveText(
+    "A to Z",
   );
-  await expect(options.getByRole("button", { pressed: false })).toHaveCount(7);
+  await expect(orders.getByRole("button", { pressed: false })).toHaveText(
+    "Z to A",
+  );
   await expect(
     sort
       .getByRole("group", { name: "Group by" })

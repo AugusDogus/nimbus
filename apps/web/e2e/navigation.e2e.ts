@@ -294,7 +294,7 @@ test("keeps sorting controls and the final row reachable while scrolling", async
   await sort.click();
   await page
     .getByRole(isMobile ? "button" : "menuitemcheckbox", {
-      name: "Name (Z to A)",
+      name: "Z to A",
       exact: true,
     })
     .click();
@@ -307,7 +307,7 @@ test("keeps sorting controls and the final row reachable while scrolling", async
   await sort.click();
   await page
     .getByRole(isMobile ? "button" : "menuitemcheckbox", {
-      name: "Name (A to Z)",
+      name: "A to Z",
       exact: true,
     })
     .click();
@@ -339,7 +339,7 @@ test("keeps sorting controls and the final row reachable while scrolling", async
   await sort.click();
   await page
     .getByRole(isMobile ? "button" : "menuitemcheckbox", {
-      name: "Name (A to Z)",
+      name: "A to Z",
       exact: true,
     })
     .click();

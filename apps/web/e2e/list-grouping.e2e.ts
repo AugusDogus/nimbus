@@ -183,6 +183,11 @@ test("a list's own grouping from its Sort menu, and the reset back to the defaul
         name: "Default (Day)",
       }),
     ).toBeVisible();
+    // On a computer Recent's whole menu shows, its last grouping choice included, unscrolled.
+    if (!isMobile)
+      await expect(
+        choices.getByRole("menuitemcheckbox", { name: "None", exact: true }),
+      ).toBeInViewport({ ratio: 1 });
     await page
       .getByRole("button", { name: "Reset grouping to default", exact: true })
       .click();

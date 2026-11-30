@@ -28,23 +28,34 @@ const isGrid = (page: Page) =>
     return new Set(tops).size < tops.length;
   });
 
-/** Chooses an order from the sort menu, or on phones from the sort and filter drawer. */
-async function sortBy(page: Page, label: string, isMobile: boolean) {
-  if (isMobile) {
-    await page
-      .getByRole("button", { name: "Sort and filter options", exact: true })
-      .click();
-    await page
-      .getByRole("dialog", { name: "Sort & filter", exact: true })
-      .getByRole("group", { name: "Sort by" })
-      .getByRole("button", { name: label, exact: true })
-      .click();
-  } else {
-    await page.getByRole("button", { name: "Sort files" }).click();
-    await page
-      .getByRole("menuitemcheckbox", { name: label, exact: true })
-      .click();
-  }
+/**
+ * Chooses a key from the sort menu, or on phones from the sort and filter drawer, and then, if
+ * given, one of its orders; each choice closes the menu.
+ */
+async function sortBy(
+  page: Page,
+  choice: { key: string; order?: string },
+  isMobile: boolean,
+) {
+  const pick = async (section: "Sort by" | "Order", label: string) => {
+    if (isMobile) {
+      await page
+        .getByRole("button", { name: "Sort and filter options", exact: true })
+        .click();
+      await page
+        .getByRole("dialog", { name: "Sort & filter", exact: true })
+        .getByRole("group", { name: section })
+        .getByRole("button", { name: label, exact: true })
+        .click();
+    } else {
+      await page.getByRole("button", { name: "Sort files" }).click();
+      await page
+        .getByRole("menuitemcheckbox", { name: label, exact: true })
+        .click();
+    }
+  };
+  await pick("Sort by", choice.key);
+  if (choice.order) await pick("Order", choice.order);
 }
 
 /**
@@ -80,7 +91,7 @@ test("Recent shows the most recent first, sorts by name from its address, and sh
     await expect(entry(page, `${tag}Banana`)).toBeVisible();
     // Banana was opened last, then Apple, then Cherry.
     expect(await shown(page, tag)).toEqual(["Banana", "Apple", "Cherry"]);
-    await sortBy(page, "Name (A to Z)", isMobile);
+    await sortBy(page, { key: "Name" }, isMobile);
     await expect(page).toHaveURL(/\/recent\?sort=name-asc$/);
     await expect
       .poll(() => shown(page, tag))
@@ -90,7 +101,7 @@ test("Recent shows the most recent first, sorts by name from its address, and sh
     await expect(entry(page, `${tag}Apple`)).toBeVisible();
     expect(await shown(page, tag)).toEqual(["Apple", "Banana", "Cherry"]);
     // Back to the default: the address carries nothing.
-    await sortBy(page, "Most recent", isMobile);
+    await sortBy(page, { key: "Opened" }, isMobile);
     await expect(page).toHaveURL(/\/recent$/);
     await expect
       .poll(() => shown(page, tag))
@@ -164,8 +175,12 @@ test("search results sort by name across every match, not just the page shown", 
     });
   await page.goto(`/search?q=${top}%20item`);
   await expect(page.getByText(/Showing 200 of/)).toBeVisible();
-  await sortBy(page, "Name (Z to A)", isMobile);
+  await sortBy(page, { key: "Name", order: "Z to A" }, isMobile);
   await expect(page).toHaveURL(/sort=name-desc/);
+  // The menu's button names the whole order.
+  await expect(page.getByRole("button", { name: "Sort files" })).toHaveText(
+    "Name (Z to A)",
+  );
   // Every match loads before sorting, so the last name of all leads.
   await expect
     .poll(async () => (await shown(page, `${top} item `)).slice(0, 2))
@@ -196,7 +211,7 @@ test("Trash shows the most recently deleted first, sorts by name, and is a list 
       `Files / ${top}`,
     );
   await expect.poll(ours).toEqual(["mu", "alpha", "zeta"]);
-  await sortBy(page, "Name (A to Z)", isMobile);
+  await sortBy(page, { key: "Name" }, isMobile);
   await expect(page).toHaveURL(/\/trash\?sort=name-asc$/);
   await expect.poll(ours).toEqual(["alpha", "mu", "zeta"]);
   await expect(
