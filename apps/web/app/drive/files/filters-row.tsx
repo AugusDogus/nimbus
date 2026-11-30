@@ -29,9 +29,9 @@ import { triggerVariants } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip } from "@/components/ui/tooltip";
 
-import type { LucideIcon } from "lucide-react";
 import type { UserPreferences } from "@nimbus/api/context";
 import { GroupBy } from "./group-by";
+import type { SortChoice } from "./sort-choice";
 import { SortOption } from "./sort-option";
 import { SplitRoom } from "./split-room";
 import { cn } from "@/lib/utils";
@@ -43,9 +43,6 @@ const views = [
   { value: "list", label: "List view", icon: List },
   { value: "grid", label: "Grid view", icon: Grid2X2 },
 ] as const;
-
-/** One order a listing's sort control offers. */
-export type SortChoice = { value: string; label: string; icon: LucideIcon };
 
 /** A listing's sort and view controls: a folder's, or a page gathering items from many. */
 export type FiltersRowProps = {
@@ -71,11 +68,7 @@ export function folderFilters(
 ): FiltersRowProps {
   return {
     sort: {
-      choices: SortOption.all.map((option) => ({
-        value: SortOption.value(option),
-        label: option.label,
-        icon: option.icon,
-      })),
+      choices: SortOption.choices,
       value: SortOption.value({
         field: prefs.sortField,
         direction: prefs.sortDirection,

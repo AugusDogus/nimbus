@@ -1,7 +1,7 @@
-import type { LucideIcon } from "lucide-react";
 import { Clock, FolderTree, Sparkles } from "lucide-react";
 import type { UserPreferences } from "@nimbus/api/context";
 import { sortEntries } from "./entry-sort";
+import type { SortChoice } from "./sort-choice";
 import { SortOption } from "./sort-option";
 import type { FileEntry } from "./types";
 
@@ -13,10 +13,7 @@ export type ListPage = "recent" | "search" | "starred" | "shared";
  * (`location`); or as the server gives it (`kept`), which is what a page means by "most recent"
  * or "relevance", or the other way round (`reversed`), as least recent.
  */
-export type ListOrder = {
-  value: string;
-  label: string;
-  icon: LucideIcon;
+export type ListOrder = SortChoice & {
   by:
     | { kind: "kept"; reversed: boolean }
     | {
@@ -31,6 +28,9 @@ const fields: readonly ListOrder[] = SortOption.all.map((option) => ({
   value: SortOption.value(option),
   label: option.label,
   icon: option.icon,
+  key: option.key,
+  order: option.order,
+  direction: option.direction,
   by: { kind: "field", field: option.field, direction: option.direction },
 }));
 
@@ -40,12 +40,18 @@ const locations: readonly ListOrder[] = [
     value: "location-asc",
     label: "Location (A to Z)",
     icon: FolderTree,
+    key: "Location",
+    order: "A to Z",
+    direction: "asc",
     by: { kind: "location", direction: "asc" },
   },
   {
     value: "location-desc",
     label: "Location (Z to A)",
     icon: FolderTree,
+    key: "Location",
+    order: "Z to A",
+    direction: "desc",
     by: { kind: "location", direction: "desc" },
   },
 ];
@@ -54,24 +60,36 @@ const mostRecent: ListOrder = {
   value: "recent",
   label: "Most recent",
   icon: Clock,
+  key: "Opened",
+  order: "Most recent",
+  direction: "desc",
   by: { kind: "kept", reversed: false },
 };
 const leastRecent: ListOrder = {
   value: "recent-oldest",
   label: "Least recent",
   icon: Clock,
+  key: "Opened",
+  order: "Least recent",
+  direction: "asc",
   by: { kind: "kept", reversed: true },
 };
 const relevance: ListOrder = {
   value: "relevance",
   label: "Relevance",
   icon: Sparkles,
+  key: "Relevance",
+  order: "Best match",
+  direction: "desc",
   by: { kind: "kept", reversed: false },
 };
 const byName: ListOrder = {
   value: "name-asc",
   label: "Name (A to Z)",
   icon: SortOption.all[0]?.icon ?? Clock,
+  key: "Name",
+  order: "A to Z",
+  direction: "asc",
   by: { kind: "field", field: "name", direction: "asc" },
 };
 

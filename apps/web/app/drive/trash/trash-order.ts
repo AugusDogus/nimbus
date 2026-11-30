@@ -1,5 +1,5 @@
-import type { LucideIcon } from "lucide-react";
 import { ArrowDownAZ, ArrowUpAZ, CalendarX, Trash2 } from "lucide-react";
+import type { SortChoice } from "../files/sort-choice";
 
 /** What Trash lists of a deleted item. */
 type TrashItem = { path: string; deletedAt: number; expiresAt: number };
@@ -8,10 +8,7 @@ type TrashItem = { path: string; deletedAt: number; expiresAt: number };
  * One way to order Trash. Its items are paths with when they were deleted and when they go for
  * good, so it orders by those and by name; it keeps no size or modification time.
  */
-export type TrashOrder = {
-  value: string;
-  label: string;
-  icon: LucideIcon;
+export type TrashOrder = SortChoice & {
   compare: (a: TrashItem, b: TrashItem) => number;
 };
 
@@ -22,30 +19,45 @@ const all: readonly [TrashOrder, ...TrashOrder[]] = [
     value: "deleted-desc",
     label: "Deleted (Newest)",
     icon: Trash2,
+    key: "Deleted",
+    order: "Newest",
+    direction: "desc",
     compare: (a, b) => b.deletedAt - a.deletedAt,
   },
   {
     value: "deleted-asc",
     label: "Deleted (Oldest)",
     icon: Trash2,
+    key: "Deleted",
+    order: "Oldest",
+    direction: "asc",
     compare: (a, b) => a.deletedAt - b.deletedAt,
   },
   {
     value: "expires-asc",
     label: "Expires (Soonest)",
     icon: CalendarX,
+    key: "Expires",
+    order: "Soonest",
+    direction: "asc",
     compare: (a, b) => a.expiresAt - b.expiresAt,
   },
   {
     value: "name-asc",
     label: "Name (A to Z)",
     icon: ArrowDownAZ,
+    key: "Name",
+    order: "A to Z",
+    direction: "asc",
     compare: (a, b) => nameOf(a).localeCompare(nameOf(b)),
   },
   {
     value: "name-desc",
     label: "Name (Z to A)",
     icon: ArrowUpAZ,
+    key: "Name",
+    order: "Z to A",
+    direction: "desc",
     compare: (a, b) => nameOf(b).localeCompare(nameOf(a)),
   },
 ];

@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { ByteSize } from "@/lib/byte-size";
 import { BreadcrumbTrail } from "./breadcrumb-trail";
 import { EntryShape } from "./entry-shape";
-import type { SortChoice } from "./filters-row";
+import type { SortChoice } from "./sort-choice";
 import type { FileEntry } from "./types";
 import { When } from "./when";
 
