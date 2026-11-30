@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/dropdown";
 import { MenuItem } from "@/components/ui/menu-item";
 import { GroupBy } from "../group-by";
+import { SortChoice } from "../sort-choice";
 import { SortOption } from "../sort-option";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -81,27 +82,41 @@ function PaneViewMenu({
   prefs: PanePrefs;
   onCollapse: (() => void) | null;
 }) {
-  const sort = SortOption.value({
+  const value = SortOption.value({
     field: prefs.sortField,
     direction: prefs.sortDirection,
   });
-  // Rows are numbered in order: the sort options first, then these. Their menu merges the checked
+  const selected = SortChoice.selected(SortOption.choices, value);
+  const keys = SortChoice.keys(SortOption.choices);
+  const orders = SortChoice.orders(SortOption.choices, value);
+  const sort = (choice: SortChoice) => {
+    const option = SortOption.find(choice.value);
+    if (option)
+      updatePreferences({
+        sortField: option.field,
+        sortDirection: option.direction,
+      });
+  };
+  // Rows are numbered in order: the keys, their orders, then these. Their menu merges the checked
   // backgrounds of rows numbered one after the other, so a number is skipped between groups.
-  const sorts = SortOption.all.length;
+  const order = keys.length + 1;
   const group = GroupBy.control("files", prefs, updatePreferences);
+  const after = order + orders.length + 1;
   const rows = {
-    group: sorts + 1,
-    list: sorts + 5,
-    grid: sorts + 6,
-    collapse: sorts + 8,
+    order,
+    group: after,
+    list: after + 4,
+    grid: after + 5,
+    collapse: after + 7,
   };
   const checked = [
-    SortOption.all.findIndex((option) => SortOption.value(option) === sort),
+    keys.findIndex((key) => key.label === selected?.key),
+    order + orders.findIndex((each) => each.value === selected?.value),
     GroupBy.checkedIndex(group, rows.group),
     prefs.view === "list" ? rows.list : rows.grid,
   ];
   return (
-    // Compact rows keep all sixteen in view, under the menu's height limit.
+    // Compact rows keep every row in view.
     <DropdownMenu size="compact">
       <DropdownTrigger
         render={
@@ -122,21 +137,35 @@ function PaneViewMenu({
         <SlidersHorizontal className="size-4" />
       </DropdownTrigger>
       {/* Every checked row is listed, so each choice is a checkbox row that keeps the menu open;
-          their menu holds one radio group, and this one has two kinds of choice. */}
-      <DropdownContent align="end" className="w-52" checkedIndices={checked}>
+          their menu holds one radio group, and this one has several kinds of choice. It may grow
+          past a menu's usual limit, where the window has room, so no row scrolls. */}
+      <DropdownContent
+        align="end"
+        className="max-h-[min(560px,var(--available-height))] w-52"
+        checkedIndices={checked}
+      >
         <DropdownLabel>Sort by</DropdownLabel>
-        {SortOption.all.map((option, index) => (
+        {keys.map((key, index) => (
           <MenuItem
-            key={SortOption.value(option)}
+            key={key.label}
             index={index}
-            label={option.label}
-            checked={SortOption.value(option) === sort}
-            onSelect={() =>
-              updatePreferences({
-                sortField: option.field,
-                sortDirection: option.direction,
-              })
-            }
+            label={key.label}
+            checked={key.label === selected?.key}
+            // The key's natural order; the chosen key again keeps its order.
+            onSelect={() => {
+              if (key.label !== selected?.key) sort(key.first);
+            }}
+          />
+        ))}
+        <DropdownSeparator />
+        <DropdownLabel>Order</DropdownLabel>
+        {orders.map((each, offset) => (
+          <MenuItem
+            key={each.value}
+            index={rows.order + offset}
+            label={each.order}
+            checked={each.value === selected?.value}
+            onSelect={() => sort(each)}
           />
         ))}
         <DropdownSeparator />
