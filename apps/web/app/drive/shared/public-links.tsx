@@ -85,8 +85,8 @@ export function PublicLinks() {
                     : "No expiry"}{" "}
                   ·{" "}
                   {share.maxDownloads === null
-                    ? `${share.downloadCount} downloads`
-                    : `${share.downloadCount} of ${share.maxDownloads} downloads`}
+                    ? `${share.downloadCount} ${share.downloadCount === 1 ? "open" : "opens"}`
+                    : `${share.downloadCount} of ${share.maxDownloads} opens`}
                   {share.mode === "view" ? " · Preview only" : ""}
                 </p>
               </div>

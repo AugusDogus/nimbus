@@ -67,7 +67,7 @@ export function LinkSettingsFields({
         value={value.expiry}
         onChange={(event) => onChange({ ...value, expiry: event.target.value })}
       />
-      <FieldLabel htmlFor={`${id}-limit`}>Download limit (optional)</FieldLabel>
+      <FieldLabel htmlFor={`${id}-limit`}>Open limit (optional)</FieldLabel>
       <Input
         id={`${id}-limit`}
         type="number"
@@ -85,8 +85,8 @@ export function LinkSettingsFields({
         id={`${id}-limit-hint`}
         className="text-pretty text-xs text-muted-foreground"
       >
-        The link stops working after this many downloads. Opening a preview
-        counts as one.
+        The link stops working after this many opens. Previews and downloads
+        both count.
       </p>
       <div className="flex items-start gap-2">
         <Checkbox

@@ -9,7 +9,7 @@ export const DeadShareMessage = {
   revoked:
     "The person who shared this link turned it off, so it no longer opens. Ask them for a new link if you still need it.",
   exhausted:
-    "This link has reached its download limit, so it no longer opens. Ask the person who shared it for a new link.",
+    "This link has been opened as many times as it allows, so it no longer works. Ask the person who shared it for a new link.",
   unknown:
     "This link does not open. Check that you have the whole address, or ask the person who shared it for a new link.",
 } as const;

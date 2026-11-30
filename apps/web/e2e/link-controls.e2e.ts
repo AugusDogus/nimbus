@@ -37,7 +37,9 @@ test("public links enforce download limits and preview-only mode, and can be edi
     expect((await resume()).status()).toBe(206);
     const exhausted = await anonymous.request.get(`${limitedURL}?download=1`);
     expect(exhausted.status()).toBe(404);
-    expect(await exhausted.text()).toContain("download limit");
+    expect(await exhausted.text()).toContain(
+      "opened as many times as it allows",
+    );
 
     const viewOnly = await rpc.shares.create.mutate({
       path: "docs",
@@ -73,10 +75,10 @@ test("public links enforce download limits and preview-only mode, and can be edi
     const record = page
       .getByRole("listitem")
       .filter({ has: page.locator(`a[href="/s/${limited.token}"]`) });
-    await expect(record).toContainText("2 of 2 downloads");
+    await expect(record).toContainText("2 of 2 opens");
     await record.getByRole("button", { name: "Edit", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "Edit link to alpha.txt" });
-    await editor.getByLabel("Download limit (optional)").fill("");
+    await editor.getByLabel("Open limit (optional)").fill("");
     await editor.getByLabel("Password (optional)").fill("edited-password-42");
     await editor.getByRole("checkbox", { name: "Preview only" }).check();
     await editor
@@ -84,7 +86,7 @@ test("public links enforce download limits and preview-only mode, and can be edi
       .click();
     await expect(editor).toBeHidden();
     await expect(record).toContainText("Password required");
-    await expect(record).toContainText("2 downloads · Preview only");
+    await expect(record).toContainText("2 opens · Preview only");
     // Raising the limit reopens the link, now behind its new password.
     expect(
       (await anonymous.request.get(`${limitedURL}?preview=1`)).status(),

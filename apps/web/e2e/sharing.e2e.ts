@@ -286,7 +286,7 @@ test("a dead link says why it stopped, without naming what it shared", async ({
     ).toBe(200);
     await expectDead(
       limited.token,
-      "This link has reached its download limit, so it no longer opens. Ask the person who shared it for a new link.",
+      "This link has been opened as many times as it allows, so it no longer works. Ask the person who shared it for a new link.",
     );
 
     // A password does not hide that the link has expired, as before.

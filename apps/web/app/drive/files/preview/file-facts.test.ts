@@ -118,5 +118,5 @@ test("states a link's expiry, password and use", () => {
       },
       now,
     ),
-  ).toEqual(["No expiry", "12 downloads"]);
+  ).toEqual(["No expiry", "12 opens"]);
 });

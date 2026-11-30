@@ -281,13 +281,13 @@ function linkFacts(
             month: "short",
             day: "numeric",
           })}`;
-  const unit = link.mode === "view" ? "opens" : "downloads";
+  // Previews and page opens count as well as downloads.
   const count =
     link.maxDownloads === null
       ? link.downloadCount
-        ? `${link.downloadCount} ${link.downloadCount === 1 ? unit.slice(0, -1) : unit}`
+        ? `${link.downloadCount} ${link.downloadCount === 1 ? "open" : "opens"}`
         : null
-      : `${link.downloadCount} of ${link.maxDownloads} ${unit}`;
+      : `${link.downloadCount} of ${link.maxDownloads} opens`;
   return [expiry, link.passwordProtected ? "Password" : null, count].filter(
     (part) => part !== null,
   );
