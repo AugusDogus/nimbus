@@ -1,13 +1,13 @@
 {
-  "/": 377800,
-  "/browse/$": 377800,
+  "/": 378200,
+  "/browse/$": 378200,
   "/login": 129000,
   "/pair": 298600,
   "/r/$token": 134000,
-  "/recent": 374200,
+  "/recent": 374700,
   "/reset-password": 129000,
   "/s/$token": 118200,
-  "/search": 376800,
+  "/search": 377200,
   "/settings/account": 312200,
   "/settings/admin": 348300,
   "/settings/admin/audit": 303400,
@@ -16,8 +16,8 @@
   "/settings/licenses": 276700,
   "/settings/mcp": 284000,
   "/settings/webdav": 287000,
-  "/shared": 380000,
+  "/shared": 380400,
   "/signup": 129000,
-  "/starred": 374200,
-  "/trash": 352600
+  "/starred": 374700,
+  "/trash": 353100
 }
