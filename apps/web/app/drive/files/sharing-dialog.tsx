@@ -54,14 +54,14 @@ export function SharingDialog({
           "max-md:top-auto max-md:bottom-0 max-md:max-h-[calc(100dvh-4rem)] max-md:w-full max-md:max-w-none max-md:translate-y-1/2 max-md:rounded-b-none max-md:pb-[env(safe-area-inset-bottom)]",
         )}
       >
-        <DialogHeader className="mb-0 px-6 pt-5 pr-12 max-md:px-4 max-md:pr-12">
+        <DialogHeader className="mb-0 px-6 pt-5 pr-12 pb-2 max-md:px-4 max-md:pr-12">
           <DialogTitle className="truncate" title={`Share ${entry.name}`}>
             <span className="text-muted-foreground">Share</span> {entry.name}
           </DialogTitle>
         </DialogHeader>
         {/* Relative, so the hidden form input of a checkbox, which Fluid Functionalism places
             absolutely where the box is, scrolls with this body instead of stretching the dialog. */}
-        <div className="relative min-h-0 divide-y overflow-y-auto overscroll-contain px-6 pb-2 max-md:px-4">
+        <div className="relative min-h-0 divide-y overflow-y-auto overscroll-contain px-6 pb-2 max-md:px-4 [&>:first-child]:pt-1.5">
           <SharePeople
             path={entry.path}
             name={name}
