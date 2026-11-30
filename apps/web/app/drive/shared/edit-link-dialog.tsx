@@ -10,16 +10,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-} from "@/components/ui/select";
-import { FieldLabel } from "@/components/ui/field";
 import { queryClient, trpcClient, trpc } from "@/lib/trpc";
 import { LinkSettingsDraft, LinkSettingsFields } from "./link-settings";
+import { LinkKindToggle } from "./link-kind";
+import { PasswordDraft, PasswordFields } from "./link-password";
 import { BreadcrumbTrail } from "../files/breadcrumb-trail";
 
 export type EditableLink = {
@@ -31,15 +25,6 @@ export type EditableLink = {
   passwordProtected: boolean;
 };
 
-type PasswordChoice = "keep" | "set" | "remove";
-const isPasswordChoice = (value: string): value is PasswordChoice =>
-  Object.hasOwn(passwordChoices, value);
-const passwordChoices: Record<PasswordChoice, string> = {
-  keep: "Keep current password",
-  set: "Change password",
-  remove: "Remove password",
-};
-
 export default function EditLinkDialog({
   link,
   onClose,
@@ -49,26 +34,19 @@ export default function EditLinkDialog({
 }) {
   const top = useQuery(trpc.access.me.queryOptions()).data?.top ?? "";
   const [settings, setSettings] = useState(LinkSettingsDraft.from(link));
-  const [choice, setChoice] = useState<PasswordChoice>(
-    link.passwordProtected ? "keep" : "set",
+  const [password, setPassword] = useState(
+    PasswordDraft.initial(link.passwordProtected),
   );
-  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const passwordInput = choice === "set";
   const save = async () => {
     setBusy(true);
     setError(null);
     try {
       await trpcClient.shares.update.mutate({
         id: link.id,
-        ...LinkSettingsDraft.toSettings(settings),
-        password:
-          choice === "remove"
-            ? { kind: "remove" }
-            : choice === "set" && password
-              ? { kind: "set", value: password }
-              : { kind: "keep" },
+        ...LinkSettingsDraft.toSettings(settings, Date.now()),
+        password: PasswordDraft.toUpdate(password),
       });
       await queryClient.invalidateQueries({ queryKey: ["shares"] });
       onClose();
@@ -84,8 +62,10 @@ export default function EditLinkDialog({
   };
   const unsavedInput =
     !LinkSettingsDraft.same(settings, LinkSettingsDraft.from(link)) ||
-    choice !== (link.passwordProtected ? "keep" : "set") ||
-    password !== "";
+    !PasswordDraft.same(
+      password,
+      PasswordDraft.initial(link.passwordProtected),
+    );
   return (
     <Dialog
       open
@@ -99,9 +79,7 @@ export default function EditLinkDialog({
           <DialogTitle className="min-w-0 break-words pr-6 text-balance">
             Edit link to {BreadcrumbTrail.name(link.path, top)}
           </DialogTitle>
-          <DialogDescription>
-            Changes apply to the existing link address.
-          </DialogDescription>
+          <DialogDescription>Keeps the same address.</DialogDescription>
         </DialogHeader>
         <form
           className="space-y-3"
@@ -110,61 +88,21 @@ export default function EditLinkDialog({
             void save();
           }}
         >
-          {link.passwordProtected && (
-            <>
-              <FieldLabel htmlFor="edit-link-password-choice">
-                Password
-              </FieldLabel>
-              <Select
-                value={choice}
-                onValueChange={(value) => {
-                  if (isPasswordChoice(value)) setChoice(value);
-                }}
-              >
-                <SelectTrigger
-                  id="edit-link-password-choice"
-                  className="w-full"
-                />
-                <SelectContent className="max-w-[var(--available-width)]">
-                  {Object.entries(passwordChoices).map(
-                    ([value, label], index) => (
-                      <SelectItem index={index} key={value} value={value}>
-                        {label}
-                      </SelectItem>
-                    ),
-                  )}
-                </SelectContent>
-              </Select>
-            </>
-          )}
-          {passwordInput && (
-            <>
-              <FieldLabel htmlFor="edit-link-password">
-                {link.passwordProtected
-                  ? "New password"
-                  : "Password (optional)"}
-              </FieldLabel>
-              <Input
-                id="edit-link-password"
-                type="password"
-                autoComplete="new-password"
-                minLength={8}
-                maxLength={128}
-                required={link.passwordProtected}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-              {link.passwordProtected && (
-                <p className="text-pretty text-xs text-muted-foreground">
-                  Visitors who unlocked the link will need the new password.
-                </p>
-              )}
-            </>
-          )}
+          <LinkKindToggle
+            options={["view", "download"]}
+            value={settings.mode}
+            onChange={(mode) => setSettings({ ...settings, mode })}
+          />
           <LinkSettingsFields
             id="edit-link"
             value={settings}
             onChange={setSettings}
+          />
+          <PasswordFields
+            id="edit-link"
+            passwordProtected={link.passwordProtected}
+            value={password}
+            onChange={setPassword}
           />
           {error && (
             <p role="alert" className="text-pretty text-sm text-destructive">

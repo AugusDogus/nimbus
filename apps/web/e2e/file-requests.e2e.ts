@@ -28,12 +28,15 @@ test("file requests accept anonymous uploads into one folder without exposing it
     name: `Request files for ${folder}`,
   });
   await requestDialog
-    .getByLabel("Note for uploaders (optional)")
+    .getByLabel("Note for uploaders", { exact: true })
     .fill("Send your signed forms here.");
   await requestDialog
-    .getByLabel("Password (optional)")
+    .getByRole("switch", { name: "Password", exact: true })
+    .click();
+  await requestDialog
+    .getByLabel("New password", { exact: true })
     .fill("upload-password-42");
-  await requestDialog.getByLabel("Number of files").fill("2");
+  await requestDialog.getByLabel("Files", { exact: true }).fill("2");
   await requestDialog
     .getByRole("button", { name: "Create upload link", exact: true })
     .click();

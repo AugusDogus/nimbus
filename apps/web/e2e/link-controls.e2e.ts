@@ -78,9 +78,14 @@ test("public links enforce download limits and preview-only mode, and can be edi
     await expect(record).toContainText("2 of 2 opens");
     await record.getByRole("button", { name: "Edit", exact: true }).click();
     const editor = page.getByRole("dialog", { name: "Edit link to alpha.txt" });
-    await editor.getByLabel("Open limit (optional)").fill("");
-    await editor.getByLabel("Password (optional)").fill("edited-password-42");
-    await editor.getByRole("checkbox", { name: "Preview only" }).check();
+    await editor.getByLabel("Open limit", { exact: true }).fill("");
+    await editor.getByRole("switch", { name: "Password", exact: true }).click();
+    await editor
+      .getByLabel("New password", { exact: true })
+      .fill("edited-password-42");
+    const view = editor.getByRole("button", { name: "View", exact: true });
+    await view.click();
+    await expect(view).toHaveAttribute("aria-pressed", "true");
     await editor
       .getByRole("button", { name: "Save changes", exact: true })
       .click();

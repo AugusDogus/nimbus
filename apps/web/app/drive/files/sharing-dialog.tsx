@@ -22,6 +22,7 @@ import { toast } from "@/lib/toast";
 import type { Permission } from "@nimbus/api/drive-store";
 import type { FileEntry } from "./types";
 import { LinkSettingsDraft, LinkSettingsFields } from "../shared/link-settings";
+import { LinkKindToggle } from "../shared/link-kind";
 import {
   HomeFoldersNotice,
   HomesExposureGate,
@@ -268,7 +269,7 @@ export function SharingDialog({
               void perform(async () => {
                 const result = await trpcClient.shares.create.mutate({
                   path: entry.path,
-                  ...LinkSettingsDraft.toSettings(settings),
+                  ...LinkSettingsDraft.toSettings(settings, Date.now()),
                   ...(password ? { password } : {}),
                   ...HomesExposureGate.input(exposure, linkAcknowledged),
                 });
@@ -290,6 +291,11 @@ export function SharingDialog({
               maxLength={128}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
+            />
+            <LinkKindToggle
+              options={["view", "download"]}
+              value={settings.mode}
+              onChange={(mode) => setSettings({ ...settings, mode })}
             />
             <LinkSettingsFields
               id="share"
