@@ -177,40 +177,30 @@ test.describe("sharing the home folders container", () => {
     ).toBeVisible();
 
     // The upload link flow asks for its own confirmation.
-    await dialog
-      .getByRole("button", { name: "Request files", exact: true })
-      .click();
-    const request = page.getByRole("dialog", {
-      name: "Request files for Files",
-    });
-    const upload = request.getByRole("button", {
-      name: "Create upload link",
-      exact: true,
-    });
-    await expect(request.locator("#file-request-homes")).toContainText(
+    await newLink.click();
+    await dialog.getByRole("button", { name: "Upload", exact: true }).click();
+    const uploadWarning = dialog.locator("#share-upload-homes");
+    await expect(uploadWarning).toContainText(
       "add files to the folder that holds all",
     );
     // An upload link never reaches into a home, so new accounts still get one, and it opens none.
-    await expect(request.locator("#file-request-homes")).not.toContainText(
-      "no home folder",
-    );
-    await expect(request.locator("#file-request-homes")).toContainText(
+    await expect(uploadWarning).not.toContainText("no home folder");
+    await expect(uploadWarning).toContainText(
       "This lets anyone with the link add files beside every home folder",
     );
-    await expect(request.locator("#file-request-homes")).not.toContainText(
+    await expect(uploadWarning).not.toContainText(
       "access to every home folder",
     );
-    await expect(upload).toBeDisabled();
-    await request
+    await expect(create).toBeDisabled();
+    await uploadWarning
       .getByRole("checkbox", {
         name: /I understand anyone with the link can add files/,
       })
       .click();
-    await upload.click();
+    await create.click();
     await expect(
-      request.getByRole("textbox", { name: "Upload link" }),
-    ).toHaveValue(/\/r\//);
-    await page.keyboard.press("Escape");
+      links.getByRole("listitem").filter({ hasText: "Upload only" }),
+    ).toBeVisible();
     await page.keyboard.press("Escape");
 
     // Turning it off keeps both, lists them, and says so.

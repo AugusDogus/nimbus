@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
 import { z } from "zod";
-import { action, client, test } from "./helpers";
+import { action, client, origin, test } from "./helpers";
 import { FileListing } from "@nimbus/api/file-listing";
 
 test("file requests accept anonymous uploads into one folder without exposing it", async ({
@@ -21,33 +21,32 @@ test("file requests accept anonymous uploads into one folder without exposing it
     name: `Share ${folder}`,
     exact: true,
   });
+  await sharing.getByRole("button", { name: "New link", exact: true }).click();
+  await sharing.getByRole("button", { name: "Upload", exact: true }).click();
   await sharing
-    .getByRole("button", { name: "Request files", exact: true })
-    .click();
-  const requestDialog = page.getByRole("dialog", {
-    name: `Request files for ${folder}`,
-  });
-  await requestDialog
     .getByLabel("Note for uploaders", { exact: true })
     .fill("Send your signed forms here.");
-  await requestDialog
-    .getByRole("switch", { name: "Password", exact: true })
-    .click();
-  await requestDialog
+  await sharing.getByRole("switch", { name: "Password", exact: true }).click();
+  await sharing
     .getByLabel("New password", { exact: true })
     .fill("upload-password-42");
-  await requestDialog.getByLabel("Files", { exact: true }).fill("2");
-  await requestDialog
-    .getByRole("button", { name: "Create upload link", exact: true })
+  await sharing.getByLabel("Files", { exact: true }).fill("2");
+  await sharing
+    .getByRole("button", { name: "Create and copy", exact: true })
     .click();
-  const link = await requestDialog
-    .getByRole("textbox", { name: "Upload link", exact: true })
-    .inputValue();
-  const token = new URL(link).pathname.split("/").pop() ?? "";
-  await requestDialog
-    .getByRole("button", { name: "Done", exact: true })
-    .click();
-  await expect(requestDialog).toBeHidden();
+  const row = sharing
+    .getByRole("list", { name: "Links", exact: true })
+    .getByRole("listitem")
+    .filter({ hasText: "Upload only" });
+  await expect(row).toContainText("Password");
+  await expect(row).toContainText("Max 2 files");
+  const token =
+    (await rpc.fileRequests.list.query()).find(
+      (request) => request.path === folder,
+    )?.token ?? "";
+  const link = `${origin}/r/${token}`;
+  await sharing.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(sharing).toBeHidden();
 
   const anonymous = await browser.newContext({
     storageState: { cookies: [], origins: [] },

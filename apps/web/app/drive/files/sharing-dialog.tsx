@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { lazyComponent } from "@/components/lazy-component";
 import {
   Dialog,
   DialogClose,
@@ -13,10 +12,6 @@ import type { FileEntry } from "./types";
 import { useHomesExposure } from "../shared/home-folders-notice";
 import { SharePeople } from "../shared/share-people";
 import { ShareLinks } from "../shared/share-links";
-
-const FileRequestDialog = lazyComponent(
-  () => import("../shared/file-request-dialog"),
-);
 
 /** Who has access to an item and the links to it, each as rows to change in place. */
 export function SharingDialog({
@@ -34,7 +29,6 @@ export function SharingDialog({
   // A mouse or keyboard starts in the add field; a finger keeps the default, the panel itself,
   // so no keyboard slides up. The field is off while sharing here is refused.
   const addField = useRef<HTMLInputElement>(null);
-  const [requesting, setRequesting] = useState(false);
   return (
     <Dialog
       open
@@ -74,30 +68,12 @@ export function SharingDialog({
             exposure={exposure}
             onUnsavedChange={setLinksUnsaved}
           />
-          {entry.type === "dir" && (
-            <div className="py-3.5">
-              <Button
-                type="button"
-                variant="tertiary"
-                onClick={() => setRequesting(true)}
-              >
-                Request files
-              </Button>
-            </div>
-          )}
         </div>
         <div className="flex justify-end border-t px-6 py-3">
           <DialogClose
             render={<Button className="pointer-coarse:h-11">Done</Button>}
           />
         </div>
-        {/* Nested inside the content so it is a child layer of this dialog. */}
-        {requesting && (
-          <FileRequestDialog
-            mode={{ kind: "create", folder: entry }}
-            onClose={() => setRequesting(false)}
-          />
-        )}
       </DialogContent>
     </Dialog>
   );

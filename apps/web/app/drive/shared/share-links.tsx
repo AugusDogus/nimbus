@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/dropdown";
 import { MenuItem } from "@/components/ui/menu-item";
 import { Tooltip } from "@/components/ui/tooltip";
+import { ByteSize } from "@/lib/byte-size";
 import { queryClient, trpcClient } from "@/lib/trpc";
 import { toast } from "@/lib/toast";
 import {
@@ -26,16 +27,21 @@ import {
   type CreatedLink,
   type LinkEditing,
   type ShareLink,
+  type UploadLink,
 } from "./link-editor";
 import { LinkKind } from "./link-kind";
 import { ShareSection } from "./share-section";
 
-/** A row in Links: a public link. */
-type LinkRow = { kind: "share"; link: ShareLink };
+/** A row in Links: a public link, or an upload link into a folder. */
+type LinkRow =
+  | { kind: "share"; link: ShareLink }
+  | { kind: "upload"; link: UploadLink };
 
 const keyOf = (row: LinkRow) => `${row.kind}:${row.link.id}`;
-const kindOf = (row: LinkRow) => row.link.mode;
-const urlOf = (row: LinkRow) => `${window.location.origin}/s/${row.link.token}`;
+const kindOf = (row: LinkRow) =>
+  row.kind === "share" ? row.link.mode : "upload";
+const urlOf = (row: LinkRow) =>
+  `${window.location.origin}/${row.kind === "share" ? "s" : "r"}/${row.link.token}`;
 
 const hour = 60 * 60 * 1000;
 const day = 24 * hour;
@@ -48,11 +54,22 @@ function timeLeft(expiresAt: number, now: number) {
   return `${Math.round(left / day)}d left`;
 }
 
+function uploadLimits(link: UploadLink) {
+  const limits = [
+    link.maxFiles !== null && `${link.maxFiles} files`,
+    link.maxFileBytes !== null && `${ByteSize.format(link.maxFileBytes)} each`,
+    link.maxTotalBytes !== null &&
+      `${ByteSize.format(link.maxTotalBytes)} total`,
+  ].filter((limit) => limit !== false);
+  return limits.length ? `Max ${limits.join(", ")}` : null;
+}
+
 const opens = (count: number) => `${count} ${count === 1 ? "open" : "opens"}`;
 
-/** The facts under a link's type: expiry, password and opens. */
+/** The facts under a link's type: expiry, password, and its opens or upload limits. */
 function LinkFacts({ row, now }: { row: LinkRow; now: number }) {
   const { expiresAt, passwordProtected } = row.link;
+  const limits = row.kind === "upload" ? uploadLimits(row.link) : null;
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
       {expiresAt === null ? (
@@ -73,11 +90,15 @@ function LinkFacts({ row, now }: { row: LinkRow; now: number }) {
           Password
         </span>
       )}
-      <span>
-        {row.link.maxDownloads === null
-          ? opens(row.link.downloadCount)
-          : `${row.link.downloadCount}/${opens(row.link.maxDownloads)}`}
-      </span>
+      {row.kind === "share" ? (
+        <span>
+          {row.link.maxDownloads === null
+            ? opens(row.link.downloadCount)
+            : `${row.link.downloadCount}/${opens(row.link.maxDownloads)}`}
+        </span>
+      ) : (
+        limits && <span>{limits}</span>
+      )}
     </span>
   );
 }
@@ -120,10 +141,12 @@ function CopyButton({ row }: { row: LinkRow }) {
 
 /** Asks before a link stops working, in the row's place. */
 function TurnOffConfirm({
+  row,
   busy,
   onCancel,
   onConfirm,
 }: {
+  row: LinkRow;
   busy: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -133,8 +156,10 @@ function TurnOffConfirm({
   return (
     <li className="my-0.5 flex flex-wrap items-center gap-2 rounded-lg bg-destructive/10 px-2.5 py-2">
       <p className="min-w-44 flex-1 text-pretty text-sm">
-        <span className="font-medium">Turn off this link?</span> Its address
-        stops working for good.
+        <span className="font-medium">Turn off this link?</span>{" "}
+        {row.kind === "upload"
+          ? "Files already received stay."
+          : "Its address stops working for good."}
       </p>
       <Button
         ref={cancel}
@@ -162,7 +187,7 @@ function TurnOffConfirm({
 }
 
 /**
- * The public links to `entry` this account made. Each row
+ * The links to `entry` this account made: public links, and upload links for a folder. Each row
  * copies, edits in place or turns off; New link opens the same editor above them. Reports
  * through `onUnsavedChange` whether an open editor holds changes.
  */
@@ -172,21 +197,31 @@ export function ShareLinks({
   exposure,
   onUnsavedChange,
 }: {
-  entry: { path: string };
+  entry: { path: string; type: string };
   /** The item as warnings name it. */
   name: string;
   exposure: HomesExposure | undefined;
   onUnsavedChange: (unsaved: boolean) => void;
 }) {
+  const folder = entry.type === "dir";
   const shares = useQuery({
     queryKey: ["shares"],
     queryFn: () => trpcClient.shares.list.query(),
   });
-  const rows: LinkRow[] = (shares.data ?? [])
-    .filter((link) => link.path === entry.path)
-    .map((link) => ({ kind: "share" as const, link }))
-    .sort((a, b) => b.link.createdAt - a.link.createdAt);
-  const now = shares.dataUpdatedAt;
+  const requests = useQuery({
+    queryKey: ["file-requests"],
+    queryFn: () => trpcClient.fileRequests.list.query(),
+    enabled: folder,
+  });
+  const rows: LinkRow[] = [
+    ...(shares.data ?? [])
+      .filter((link) => link.path === entry.path)
+      .map((link) => ({ kind: "share" as const, link })),
+    ...(folder ? (requests.data ?? []) : [])
+      .filter((link) => link.path === entry.path)
+      .map((link) => ({ kind: "upload" as const, link })),
+  ].sort((a, b) => b.link.createdAt - a.link.createdAt);
+  const now = Math.max(shares.dataUpdatedAt, requests.dataUpdatedAt);
   const [editing, setEditing] = useState<
     (LinkEditing & { key: string }) | null
   >(null);
@@ -214,10 +249,16 @@ export function ShareLinks({
     setBusy(true);
     setError(null);
     try {
-      await trpcClient.shares.revoke.mutate({ id: row.link.id });
-      await queryClient.invalidateQueries({ queryKey: ["shares"] });
+      if (row.kind === "share")
+        await trpcClient.shares.revoke.mutate({ id: row.link.id });
+      else await trpcClient.fileRequests.revoke.mutate({ id: row.link.id });
+      await queryClient.invalidateQueries({
+        queryKey: [row.kind === "share" ? "shares" : "file-requests"],
+      });
       close("new");
-      toast.success("Link turned off");
+      toast.success(
+        row.kind === "upload" ? "Upload link turned off" : "Link turned off",
+      );
     } catch (error) {
       setError(
         error instanceof Error
@@ -230,9 +271,10 @@ export function ShareLinks({
   };
   const created = (link: CreatedLink) => {
     close("new");
+    const noun = link.kind === "upload" ? "Upload link" : "Link";
     navigator.clipboard.writeText(link.url).then(
-      () => toast.success("Link created and copied"),
-      () => toast.success("Link created. Copy it from its row."),
+      () => toast.success(`${noun} created and copied`),
+      () => toast.success(`${noun} created. Copy it from its row.`),
     );
   };
   const editor = (editing: LinkEditing & { key: string }) => (
@@ -240,6 +282,7 @@ export function ShareLinks({
       editing={editing}
       path={entry.path}
       name={name}
+      folder={folder}
       exposure={exposure}
       onCreated={created}
       onClose={() => close(editing.key)}
@@ -285,6 +328,7 @@ export function ShareLinks({
                 return (
                   <TurnOffConfirm
                     key={key}
+                    row={row}
                     busy={busy}
                     onCancel={() => close(key)}
                     onConfirm={() => void turnOff(row)}
@@ -331,7 +375,11 @@ export function ShareLinks({
                         closeOnClick
                         onSelect={() => {
                           setConfirming(null);
-                          setEditing({ kind: "share", link: row.link, key });
+                          setEditing(
+                            row.kind === "share"
+                              ? { kind: "share", link: row.link, key }
+                              : { kind: "upload", link: row.link, key },
+                          );
                         }}
                       />
                       <MenuItem
@@ -352,9 +400,9 @@ export function ShareLinks({
             })}
           </ul>
         )}
-        {(error || shares.error) && (
+        {(error || shares.error || requests.error) && (
           <p role="alert" className="pt-2 text-pretty text-sm text-destructive">
-            {error ?? shares.error?.message}
+            {error ?? shares.error?.message ?? requests.error?.message}
           </p>
         )}
       </div>

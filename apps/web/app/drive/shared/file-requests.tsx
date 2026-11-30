@@ -127,10 +127,7 @@ export function FileRequests() {
         </ul>
       )}
       {editing && (
-        <FileRequestDialog
-          mode={{ kind: "edit", request: editing }}
-          onClose={() => setEditing(null)}
-        />
+        <FileRequestDialog request={editing} onClose={() => setEditing(null)} />
       )}
       <AlertDialog
         open={revoking !== null}
