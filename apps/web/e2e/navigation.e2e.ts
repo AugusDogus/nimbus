@@ -666,7 +666,6 @@ test("New closes and creates nothing once the page creates somewhere else", asyn
     FileListing.entries(await rpc.files.list.query({ path })).map(
       (item) => item.name,
     );
-  const rootBefore = await listed("");
   const openNew = () =>
     page
       .getByRole("button", {
@@ -714,12 +713,14 @@ test("New closes and creates nothing once the page creates somewhere else", asyn
   await openNew();
   await newFolder.click();
   const dialog = page.getByRole("dialog", { name: "New folder", exact: true });
-  await dialog.getByRole("textbox").fill(`never-${randomUUID().slice(0, 8)}`);
+  const never = `never-${randomUUID().slice(0, 8)}`;
+  await dialog.getByRole("textbox").fill(never);
   await page.goForward();
   await expect(trash).toBeVisible();
   await expect(dialog).toBeHidden();
   expect(await listed(folder)).toEqual([]);
-  expect(await listed("")).toEqual(rootBefore);
+  // Other specs add to the shared root meanwhile, so look only for this test's name.
+  expect(await listed("")).not.toContain(never);
 });
 
 test("the path shows the parent folder wherever it has room, beside the sidebar open or folded", async ({
