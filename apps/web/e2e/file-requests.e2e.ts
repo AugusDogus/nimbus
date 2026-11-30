@@ -85,6 +85,9 @@ test("file requests accept anonymous uploads into one folder without exposing it
       buffer: Buffer.from("second form"),
     });
     await expect(visitor.getByRole("img", { name: "Uploaded" })).toHaveCount(2);
+    await expect(visitor.getByRole("status")).toHaveText(
+      `Sent 2 files to ${folder}.`,
+    );
     await files.setInputFiles({
       name: "extra.txt",
       mimeType: "text/plain",

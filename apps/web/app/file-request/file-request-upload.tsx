@@ -166,6 +166,7 @@ export function FileRequestUpload({ token }: { token: string }) {
   const uploading = items.some(
     (item) => item.status.kind === "uploading" || item.status.kind === "queued",
   );
+  const sent = items.filter((item) => item.status.kind === "done").length;
   useFileDropGuard();
   useLeaveWarning(uploading);
   // Only the limits the owner set.
@@ -380,11 +381,19 @@ export function FileRequestUpload({ token }: { token: string }) {
               ))}
             </ul>
           )}
-          <p aria-live="polite" className="sr-only">
+          {/* Once nothing is left to send, it says what arrived. */}
+          <p
+            role="status"
+            className={
+              sent > 0 && !uploading
+                ? "rounded-lg border bg-muted p-4 text-pretty text-sm"
+                : "sr-only"
+            }
+          >
             {uploading
               ? "Uploading files."
-              : items.length
-                ? `${items.filter((item) => item.status.kind === "done").length} of ${items.length} files uploaded.`
+              : sent > 0
+                ? `Sent ${sent} ${sent === 1 ? "file" : "files"} to ${open.folder}.${sent < items.length ? ` ${items.length - sent} failed.` : ""}`
                 : ""}
           </p>
         </main>
