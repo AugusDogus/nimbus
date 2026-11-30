@@ -309,6 +309,32 @@ describe("drive workflows", () => {
       (await caller("reader").catalog.shared()).map((entry) => entry.path),
     ).toEqual(["docs"]);
   });
+  it("names the account whose home holds each shared item, and no one for items outside every home", async () => {
+    await mkdir(path.join(root, "users/owner/Photos"), { recursive: true });
+    await memory.store.createHome(
+      { userId: "user-1", path: "users/owner" },
+      {
+        id: "owner-home",
+        path: "users/owner",
+        subject: { type: "user", id: "user-1" },
+        permission: "admin",
+      },
+    );
+    for (const shared of ["users/owner/Photos", "docs"])
+      await caller().access.grant({
+        path: shared,
+        subject: { type: "user", id: "reader" },
+        permission: "read",
+      });
+    expect(
+      (await caller("reader").catalog.shared())
+        .map((entry) => [entry.path, entry.owner])
+        .sort(),
+    ).toEqual([
+      ["docs", null],
+      ["users/owner/Photos", "Owner"],
+    ]);
+  });
   it("tells a folder browsed only on the way to a deeper grant from one the caller may read", async () => {
     await caller().access.grant({
       path: "docs/report.txt",

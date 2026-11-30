@@ -20,6 +20,7 @@ import { useFileActions } from "./files/use-file-actions";
 import { useFileDrag } from "./files/use-file-drag";
 import { DriveRoot } from "@nimbus/api/drive-root";
 import { ListOrder } from "./files/list-order";
+import type { FileEntry } from "./files/types";
 import { pageTitles, useListFilters } from "./list-filters";
 
 /** What a list page puts on a card: the tools after its title, its header row, its listing. */
@@ -70,7 +71,7 @@ export function LibraryPage({
     enabled: kind === "shared",
   });
   const active = kind === "shared" ? shared : bookmarks;
-  const entries =
+  const entries: readonly FileEntry[] =
     kind === "shared"
       ? (shared.data ?? [])
       : (bookmarks.data ?? []).filter(

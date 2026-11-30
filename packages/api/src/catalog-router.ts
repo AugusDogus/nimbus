@@ -32,10 +32,22 @@ function searchHistory(bookmarks: readonly Bookmark[]): HistoryEntry[] {
 }
 
 export const catalogRouter = router({
-  /** What others shared with the caller: every grant except the caller's own home folder. */
+  /**
+   * What others shared with the caller: every grant except the caller's own home folder. Each
+   * item names its `owner`, the account whose home folder holds it, or null for an item outside
+   * every home.
+   */
   shared: protectedProcedure.query(async ({ ctx }) => {
     const isFixed = await Homes.protection(ctx.drive);
     const home = await ctx.drive.homeOf(ctx.access.user.id);
+    const homes = await ctx.drive.listHomes();
+    const names = new Map(
+      (await ctx.drive.listUsers()).map((user) => [user.id, user.name]),
+    );
+    const ownerOf = (path: string) => {
+      const holder = homes.find((each) => isWithinPath(each.path, path));
+      return holder ? (names.get(holder.userId) ?? null) : null;
+    };
     const entries = [];
     for (const path of new Set(ctx.access.grants.map((grant) => grant.path))) {
       if (home !== null && isWithinPath(home, path)) continue;
@@ -44,6 +56,7 @@ export const catalogRouter = router({
           ...(await entryAt(path)),
           permission: permissionFor(ctx.access, path),
           fixed: isFixed(path),
+          owner: ownerOf(path),
         });
       } catch (error) {
         if (!isApiError(error, "NOT_FOUND")) throw error;
