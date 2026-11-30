@@ -72,9 +72,15 @@ function offsets(placeholder: Shapes, loaded: Shapes) {
         `${name}: ${deltas.map(([key, delta]) => `${key} ${delta > 0 ? "+" : ""}${delta.toFixed(1)}`).join(", ")}`,
       );
   }
+  // There may also be fewer, or none; and a listing with none has no group title or column
+  // titles to head it.
+  const empty = !Object.keys(loaded).some((name) => /^entry-/.test(name));
   for (const name of Object.keys(placeholder))
-    // There may also be fewer, or none.
-    if (!(name in loaded) && !/^(entry|trash)-/.test(name))
+    if (
+      !(name in loaded) &&
+      !/^(entry|trash)-/.test(name) &&
+      !(empty && (name === "section-title" || name === "columns"))
+    )
       off.push(`${name}: only on the placeholder`);
   return off;
 }
@@ -238,6 +244,9 @@ test.describe("skeletons", () => {
   });
 
   // Recent, Starred and search results in the account's view, their own order in the address.
+  // Recent groups this test's items under Today. Starred groups by folder, and other tests star
+  // items in folders of their own, whose titles no skeleton can know: it is checked without
+  // groups, with its columns.
   for (const view of ["list", "grid"] as const)
     for (const page of ["recent", "starred", "search"] as const)
       test(`the served skeleton of ${page} in ${view} view is where the page will be`, async ({
@@ -252,7 +261,11 @@ test.describe("skeletons", () => {
           });
         const prefs = await rpc.prefs.get.query();
         restore = () => rpc.prefs.set.mutate(prefs);
-        await rpc.prefs.set.mutate({ ...prefs, view });
+        await rpc.prefs.set.mutate({
+          ...prefs,
+          view,
+          listGrouping: { starred: "none" },
+        });
         expectNewDrawn(
           await checkServedSkeleton(
             tab,
@@ -395,6 +408,13 @@ test.describe("skeletons", () => {
         });
       if (path === "/trash")
         await rpc.files.delete.mutate({ path: `${name}/Folder 0` });
+      // Starred without groups, as above.
+      const prefs = await rpc.prefs.get.query();
+      restore = () => rpc.prefs.set.mutate(prefs);
+      await rpc.prefs.set.mutate({
+        ...prefs,
+        listGrouping: { starred: "none" },
+      });
       const at = widths(isMobile);
       await page.setViewportSize({ width: at[0] ?? 1280, height: 1000 });
       await page.goto(`/browse/${name}`);
