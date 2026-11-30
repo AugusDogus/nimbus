@@ -1,5 +1,5 @@
 import type { UserPreferences } from "@nimbus/api/context";
-import { ListGrouping } from "../list-grouping";
+import { parseListGrouping } from "../list-grouping";
 import { SplitLayout } from "../split-layout";
 
 /**
@@ -35,7 +35,7 @@ function prefsOf(value: unknown): UserPreferences | null {
     return null;
   if (sortDirection !== "asc" && sortDirection !== "desc") return null;
   if (typeof groupLists !== "boolean") return null;
-  const listGrouping = ListGrouping.parseChoices(value.listGrouping);
+  const listGrouping = parseListGrouping(value.listGrouping);
   if (!listGrouping) return null;
   return { view, sortField, sortDirection, groupLists, listGrouping };
 }

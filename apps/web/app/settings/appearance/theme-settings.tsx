@@ -26,7 +26,6 @@ import { ThemePreferences, type ThemeChange } from "@/lib/theme-preferences";
 import { VsCodeTheme, type ThemeResult } from "@/lib/vscode-theme";
 import { ThemeSearch } from "./theme-search";
 import { AppearanceModes, ThemeLibrary } from "./theme-library";
-import { ListSettings } from "./list-settings";
 import { lazyComponent } from "@/components/lazy-component";
 import { CodeLoad } from "@/lib/code-load";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -37,6 +36,13 @@ const IconThemeSettings = lazyComponent(
     default: (await import("./icon-theme-settings")).IconThemeSettings,
   }),
   <Skeleton className="h-56 rounded-xl motion-reduce:animate-none" />,
+);
+// So do the lists' grouping, below them.
+const ListSettings = lazyComponent(
+  async () => ({
+    default: (await import("./list-settings")).ListSettings,
+  }),
+  <Skeleton className="h-36 rounded-xl motion-reduce:animate-none" />,
 );
 
 /**

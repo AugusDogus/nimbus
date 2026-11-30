@@ -31,8 +31,11 @@ const keyLabels: Record<GroupedList, string> = {
 const fallback = (prefs: Pick<UserPreferences, "groupLists">): ListGrouping =>
   prefs.groupLists ? "group" : "none";
 
-/** How `list` shows its items under `prefs`: its own choice, else the default. */
-const resolve = (
+/**
+ * How `list` shows its items under `prefs`: its own choice, else the default. Exported on its
+ * own too, for code every page loads (see `parseListGrouping`).
+ */
+export const resolveListGrouping = (
   prefs: Pick<UserPreferences, "groupLists" | "listGrouping">,
   list: GroupedList,
 ): ListGrouping => prefs.listGrouping[list] ?? fallback(prefs);
@@ -64,9 +67,10 @@ const isGrouping = (value: unknown): value is ListGrouping =>
 
 /**
  * Each list's own grouping from stored or inlined JSON, or null when it has another shape. Only
- * the known lists are kept.
+ * the known lists are kept. Exported on its own too, so the code every page loads to read its
+ * inlined preferences takes no more of this module.
  */
-const parseChoices = (value: unknown): Choices | null => {
+export const parseListGrouping = (value: unknown): Choices | null => {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     return null;
   const choices: Choices = {};
@@ -82,9 +86,9 @@ export const ListGrouping = {
   lists,
   keyLabels,
   fallback,
-  resolve,
+  resolve: resolveListGrouping,
   choice,
   choose,
   ownChoices,
-  parseChoices,
+  parseChoices: parseListGrouping,
 } as const;

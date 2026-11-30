@@ -3,7 +3,7 @@ import { queryOptions, useMutation, useQuery } from "@tanstack/react-query";
 import type { UserPreferences } from "@nimbus/api/context";
 
 import { queryClient, trpcClient } from "@/lib/trpc";
-import { ListGrouping } from "./list-grouping";
+import { resolveListGrouping } from "./list-grouping";
 
 const defaultPreferences: UserPreferences = {
   view: "list",
@@ -25,7 +25,7 @@ export const prefsQueryOptions = queryOptions<UserPreferences>({
 export const needsStats = (prefs: UserPreferences) =>
   prefs.sortField === "modified" ||
   prefs.sortField === "size" ||
-  ListGrouping.resolve(prefs, "files") === "none";
+  resolveListGrouping(prefs, "files") === "none";
 
 export const useFilePreferences = (enabled: boolean) => {
   const prefsQuery = useQuery({ ...prefsQueryOptions, enabled });
