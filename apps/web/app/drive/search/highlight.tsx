@@ -36,9 +36,12 @@ export function Highlighted({
 export function Location({
   path,
   ranges,
+  folderOnly = false,
 }: {
   path: string;
   ranges: readonly (readonly [number, number])[];
+  /** Only the folder the item is in, as a Location column names it. */
+  folderOnly?: boolean;
 }) {
   const top = useQuery(trpc.access.me.queryOptions()).data?.top ?? "";
   const slash = path.lastIndexOf("/");
@@ -46,7 +49,8 @@ export function Location({
     slash < 0 ? "" : path.slice(0, slash),
     top,
   );
-  return parts.map((part, index) => {
+  const shown = folderOnly ? parts.slice(-1) : parts;
+  return shown.map((part, index) => {
     const { at } = part;
     const own =
       at === null

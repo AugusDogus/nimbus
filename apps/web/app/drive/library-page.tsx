@@ -24,6 +24,7 @@ import type { FileEntry } from "./files/types";
 import type { EntrySection } from "./files/entry-layout";
 import { ListGrouping } from "./files/list-grouping";
 import { ListSections } from "./files/list-sections";
+import { EntryColumns } from "./files/entry-columns";
 import { pageTitles, useListFilters } from "./list-filters";
 
 /** What a list page puts on a card: the tools after its title, its header row, its listing. */
@@ -97,6 +98,23 @@ export function LibraryPage({
       : ListSections.byFolder(entries, top);
   }, [kind, shared.data, bookmarks.data, order, grouped, top, now]);
   const empty = sections.every((section) => section.entries.length === 0);
+  // Without groups, a list view shows each item's columns: its folder, when, and size.
+  const columns = useMemo((): EntryColumns => {
+    const opened = new Map(
+      (bookmarks.data ?? []).map((entry) => [entry.path, entry.accessedAt]),
+    );
+    return {
+      location: { kind: "folder" },
+      when:
+        kind === "recent"
+          ? { kind: "opened", at: (entry) => opened.get(entry.path) ?? null }
+          : { kind: "modified" },
+    };
+  }, [kind, bookmarks.data]);
+  const details = useMemo(
+    () => (grouped ? null : EntryColumns.details(columns, { top, now })),
+    [grouped, columns, top, now],
+  );
   const clashHandoff = useClashHandoff();
   const actions = useFileActions({
     currentPath: "",
@@ -148,6 +166,14 @@ export function LibraryPage({
         <EntriesView
           view={view}
           sections={sections}
+          listColumns={
+            details && {
+              header: (
+                <EntryColumns.Header columns={columns} sort={filters.sort} />
+              ),
+              details,
+            }
+          }
           actions={actions}
           drag={drag}
           restoreKey={`${kind}:${view}`}

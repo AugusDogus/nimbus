@@ -1,7 +1,10 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { SearchX } from "lucide-react";
 import { Link } from "@/components/link";
-import { useCallback, useEffect, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { trpc } from "@/lib/trpc";
+import { EntryColumns } from "../files/entry-columns";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { TransferDialog } from "../files/entry-dialogs";
@@ -90,11 +93,37 @@ export function SearchResultsPage({
       ) : (
         <>
           {name}
-          <span className="ml-2 text-xs text-muted-foreground">{place}</span>
+          {/* From 768 px the Location column says where it is. */}
+          <span className="ml-2 text-xs text-muted-foreground md:hidden">
+            {place}
+          </span>
         </>
       );
     },
     [byPath],
+  );
+  // Search results are never grouped: a list view always shows their columns.
+  const columns = useMemo(
+    (): EntryColumns => ({
+      location: {
+        kind: "drawn",
+        cell: (entry) => (
+          <Location
+            path={entry.path}
+            ranges={byPath.get(entry.path)?.highlight.folder ?? []}
+            folderOnly
+          />
+        ),
+      },
+      when: { kind: "modified" },
+    }),
+    [byPath],
+  );
+  const top = useQuery(trpc.access.me.queryOptions()).data?.top ?? "";
+  const [now] = useState(() => Date.now());
+  const details = useMemo(
+    () => EntryColumns.details(columns, { top, now }),
+    [columns, top, now],
   );
   const clashHandoff = useClashHandoff();
   const actions = useFileActions({
@@ -171,6 +200,12 @@ export function SearchResultsPage({
           toolbarRef={toolbarRef}
           selectionSlot={selectionSlot}
           renderName={renderName}
+          listColumns={{
+            header: (
+              <EntryColumns.Header columns={columns} sort={filters.sort} />
+            ),
+            details,
+          }}
           dialog={dialog}
           onDialog={onDialog}
         />

@@ -74,6 +74,8 @@ type Props = {
   width?: string;
   /** Replaces the plain name, e.g. to add search context. */
   renderName?: (entry: FileEntry, view: "list" | "grid") => ReactNode;
+  /** In list view, what follows the name, such as its columns (see `EntryColumns`). */
+  renderDetails?: (entry: FileEntry) => ReactNode;
 };
 
 export const EntryRow = memo(function EntryRow({
@@ -98,6 +100,7 @@ export const EntryRow = memo(function EntryRow({
   left,
   width,
   renderName,
+  renderDetails,
 }: Props) {
   // Handlers resolve at event time: the view's handlers do not exist during server rendering.
   const drag = !canDrag
@@ -176,9 +179,17 @@ export const EntryRow = memo(function EntryRow({
           </span>
         </span>
       ) : (
-        <span className={EntryShape.listName}>
-          {renderName ? renderName(entry, view) : entry.name}
-        </span>
+        <>
+          <span
+            className={classes(
+              EntryShape.listName,
+              renderDetails !== undefined && "md:flex-1",
+            )}
+          >
+            {renderName ? renderName(entry, view) : entry.name}
+          </span>
+          {renderDetails?.(entry)}
+        </>
       )}
     </>
   );

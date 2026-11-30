@@ -64,6 +64,14 @@ type Props = {
   selectionSlot?: HTMLElement | null;
   /** Replaces the plain name, e.g. to add search context. Keep it stable so rows stay memoized. */
   renderName?: (entry: FileEntry, view: "list" | "grid") => ReactNode;
+  /**
+   * In list view, columns after each name: their titles above the rows, and each row's cells
+   * (`details`, kept stable as `renderName` is). None where the list is grouped.
+   */
+  listColumns?: {
+    header: ReactNode;
+    details: (entry: FileEntry) => ReactNode;
+  } | null;
   /** The open dialog, owned by the page (`useEntryDialog`) so page tools (WebMCP) can open dialogs too. */
   dialog: EntryDialog | null;
   onDialog: (dialog: EntryDialog | null) => void;
@@ -97,6 +105,7 @@ export function EntriesView({
   toolbarRef,
   selectionSlot,
   renderName,
+  listColumns = null,
   dialog,
   onDialog,
   stale = false,
@@ -551,6 +560,7 @@ export function EntriesView({
         actions={actions}
         handlers={handlers}
         renderName={renderName}
+        renderDetails={view === "list" ? listColumns?.details : undefined}
         {...position}
       />
     );
@@ -590,6 +600,7 @@ export function EntriesView({
         Use arrow keys to move, Enter to open, and question mark for keyboard
         shortcuts.
       </p>
+      {view === "list" && listColumns?.header}
       <EntryMenuHost
         menu={menu}
         onMenuChange={setMenu}

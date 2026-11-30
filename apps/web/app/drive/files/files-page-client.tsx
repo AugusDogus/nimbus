@@ -30,6 +30,13 @@ import { TransferDialog } from "./entry-dialogs";
 import { EntriesView } from "./entries-view";
 import { folderOrder, sortEntries } from "./entry-sort";
 import { ListSections } from "./list-sections";
+import { EntryColumns } from "./entry-columns";
+
+/** A folder's columns without groups: when each item changed, and its size. */
+const folderColumns: EntryColumns = {
+  location: null,
+  when: { kind: "modified" },
+};
 import { FolderError } from "./folder-error";
 import { FolderForbidden } from "./folder-forbidden";
 import { FiltersRow, folderFilters } from "./filters-row";
@@ -61,7 +68,7 @@ import { useUploads } from "@/components/upload-provider";
 import { collectDrop } from "@/lib/upload-sources";
 import { useFileList } from "./use-file-list";
 import { WebMcpFileTools } from "./webmcp-tools";
-import { useFilePreferences } from "./use-file-preferences";
+import { needsStats, useFilePreferences } from "./use-file-preferences";
 import { AloneFolderTools, openSplit, SplitToggle } from "./split-toggle";
 import { HeaderTools } from "./header-tools";
 import {
@@ -312,8 +319,7 @@ export const FolderPane = memo(function FolderPane({
   const { prefs, updatePreferences } = pane ? pane.prefs : accountPrefs;
   const view = prefs.view;
 
-  const includeStats =
-    prefs.sortField === "modified" || prefs.sortField === "size";
+  const includeStats = needsStats(prefs);
   const { entries, listQuery } = useFileList({
     currentPath,
     includeStats,
@@ -386,6 +392,14 @@ export const FolderPane = memo(function FolderPane({
     [entries, prefs],
   );
   const foldersFirst = folderOrder(prefs).foldersFirst;
+  // Without groups, a list view shows each item's columns.
+  const [now] = useState(() => Date.now());
+  const filters = folderFilters(prefs, updatePreferences);
+  const details = useMemo(
+    () =>
+      foldersFirst ? null : EntryColumns.details(folderColumns, { top, now }),
+    [foldersFirst, top, now],
+  );
 
   const sections = useMemo(
     () =>
@@ -501,6 +515,17 @@ export const FolderPane = memo(function FolderPane({
         <EntriesView
           view={view}
           sections={sections}
+          listColumns={
+            details && {
+              header: (
+                <EntryColumns.Header
+                  columns={folderColumns}
+                  sort={filters.sort}
+                />
+              ),
+              details,
+            }
+          }
           actions={actions}
           drag={drag}
           moveUp={moveUp}
@@ -583,12 +608,12 @@ export const FolderPane = memo(function FolderPane({
           pane.tools
         ) : split.kind === "closed" ? (
           <AloneFolderTools
-            filters={folderFilters(prefs, updatePreferences)}
+            filters={filters}
             onSplit={() => split.open(null)}
             onSplitPress={split.press}
           />
         ) : (
-          <FiltersRow {...folderFilters(prefs, updatePreferences)} />
+          <FiltersRow {...filters} />
         )
       }
       body={

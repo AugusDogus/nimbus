@@ -2,6 +2,7 @@ import { DriveRoot } from "@nimbus/api/drive-root";
 import { BreadcrumbTrail } from "./breadcrumb-trail";
 import type { EntrySection } from "./entry-layout";
 import type { FileEntry } from "./types";
+import { When } from "./when";
 
 /**
  * How each list groups its items, already in the list's order: each group keeps that order, so a
@@ -26,18 +27,14 @@ const days = [
   "Older",
 ] as const;
 
-const startOfDay = (at: Date) =>
-  new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
-
 /** Which of `days` an item opened at `at` falls in, seen at `now`, by the local calendar. */
 function dayOf(at: number, now: number): (typeof days)[number] {
-  const opened = new Date(at);
-  const today = new Date(now);
-  // Rounded: a day with a clock change is an hour shorter or longer.
-  const ago = Math.round((startOfDay(today) - startOfDay(opened)) / 86_400_000);
+  const ago = When.daysAgo(at, now);
   if (ago <= 0) return "Today";
   if (ago === 1) return "Yesterday";
   if (ago < 7) return "Earlier this week";
+  const opened = new Date(at);
+  const today = new Date(now);
   return opened.getFullYear() === today.getFullYear() &&
     opened.getMonth() === today.getMonth()
     ? "Earlier this month"
