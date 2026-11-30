@@ -8,4 +8,5 @@ export const BUNDLE_ENTRIES = [
   "server/search.worker.ts",
   "server/search-scan.worker.ts",
   "server/file-watch.thread.ts",
+  "server/file-hash.thread.ts",
 ] as const;

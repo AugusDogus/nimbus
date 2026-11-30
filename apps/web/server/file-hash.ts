@@ -1,4 +1,5 @@
 import { DriveFile } from "@nimbus/api/drive-file";
+import { FileHashThread } from "./file-hash-thread";
 import { FileVersion } from "./file-version";
 import { createLimiter } from "./thumbnails";
 
@@ -18,13 +19,22 @@ const limit = createLimiter(
   "Nimbus is computing other checksums right now. Try again in a moment.",
 );
 
+// Reading and hashing run there, off the server's thread (see FileHashThread).
+const thread = FileHashThread.start(
+  () =>
+    new Worker(new URL("./file-hash.thread.ts", import.meta.url), {
+      type: "module",
+      ref: false,
+    }),
+);
+
 const hashes = new Map<string, string>();
 const maxCached = 2_000;
 
 /**
  * The SHA-256 of the file at `absolute` (`relative` in the drive), streamed from a descriptor
- * opened without following symlinks, and kept for that version of the file. Stops when `signal`
- * aborts. Callers authorize the read first.
+ * opened without following symlinks, on the checksum thread, and kept for that version of the
+ * file. Stops when `signal` aborts. Callers authorize the read first.
  */
 async function of(
   relative: string,
@@ -39,25 +49,11 @@ async function of(
     const known = hashes.get(key);
     if (known) return { kind: "ready", sha256: known };
     return await limit(async () => {
-      const hasher = new Bun.CryptoHasher("sha256");
-      const buffer = new Uint8Array(1024 * 1024);
-      for (let position = 0; ;) {
-        signal.throwIfAborted();
-        const { bytesRead } = await file.handle.read(
-          buffer,
-          0,
-          buffer.byteLength,
-          position,
-        );
-        if (bytesRead === 0) break;
-        hasher.update(buffer.subarray(0, bytesRead));
-        position += bytesRead;
-      }
+      const sha256 = await thread.hash(file.handle.fd, signal);
       if (
         FileVersion.of(await file.handle.stat()) !== FileVersion.of(file.stats)
       )
         return { kind: "changed" } as const;
-      const sha256 = hasher.digest("hex");
       hashes.set(key, sha256);
       if (hashes.size > maxCached) {
         const oldest = hashes.keys().next().value;
