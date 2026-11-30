@@ -769,7 +769,7 @@ test("Tab reaches an entry on screen after scrolling a long folder", async ({
   // Start from the control just before the list, as someone tabbing through the page would: the
   // sort menu, or in a narrow window the sort and filter drawer's button.
   await page
-    .getByRole("combobox", { name: "Sort files" })
+    .getByRole("button", { name: "Sort files" })
     .or(page.getByRole("button", { name: "Sort and filter options" }))
     .filter({ visible: true })
     .focus();

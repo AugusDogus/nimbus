@@ -7,7 +7,7 @@ import {
   DropdownTrigger,
 } from "@/components/ui/dropdown";
 import { MenuItem } from "@/components/ui/menu-item";
-import { ListGrouping } from "../list-grouping";
+import { GroupBy } from "../group-by";
 import { SortOption } from "../sort-option";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -88,20 +88,20 @@ function PaneViewMenu({
   // Rows are numbered in order: the sort options first, then these. Their menu merges the checked
   // backgrounds of rows numbered one after the other, so a number is skipped between groups.
   const sorts = SortOption.all.length;
-  const grouped = ListGrouping.resolve(prefs, "files") === "group";
+  const group = GroupBy.control("files", prefs, updatePreferences);
   const rows = {
     group: sorts + 1,
-    list: sorts + 3,
-    grid: sorts + 4,
-    collapse: sorts + 6,
+    list: sorts + 5,
+    grid: sorts + 6,
+    collapse: sorts + 8,
   };
   const checked = [
     SortOption.all.findIndex((option) => SortOption.value(option) === sort),
-    ...(grouped ? [rows.group] : []),
+    GroupBy.checkedIndex(group, rows.group),
     prefs.view === "list" ? rows.list : rows.grid,
   ];
   return (
-    // Compact rows keep all thirteen in view, under the menu's height limit.
+    // Compact rows keep all sixteen in view, under the menu's height limit.
     <DropdownMenu size="compact">
       <DropdownTrigger
         render={
@@ -140,16 +140,7 @@ function PaneViewMenu({
           />
         ))}
         <DropdownSeparator />
-        <MenuItem
-          index={rows.group}
-          label="Group by type"
-          checked={grouped}
-          onSelect={() =>
-            updatePreferences(
-              ListGrouping.choose(prefs, "files", grouped ? "none" : "group"),
-            )
-          }
-        />
+        <GroupBy.MenuSection group={group} first={rows.group} pane />
         <DropdownSeparator />
         <DropdownLabel>View</DropdownLabel>
         <MenuItem

@@ -87,9 +87,9 @@ test("every files page has the folder's header, its title, sort and view in the 
     [
       ...apart("row", files.row, each.row, ["x", "y", "width", "height"]),
       ...apart("title", files.title, each.title, ["x", "y", "height"]),
-      // The sort control sits on the same line everywhere. Along it, a folder's Group by type
-      // and Split, and Trash's Empty trash, come after it, so it ends in one place across the
-      // list pages, however long the name of their order.
+      // The sort control sits on the same line everywhere. Along it, a folder's Split, and
+      // Trash's Empty trash, come after it, so it ends in one place across the list pages,
+      // however long the name of their order.
       ...apart("sort", files.sort, each.sort, ["y", "height"]),
       // Trash lists rows only, with no view to choose.
       ...(path === "/trash"

@@ -3,6 +3,7 @@ import type { UserPreferences } from "@nimbus/api/context";
 import { SearchParams } from "@/client/search-params";
 import type { FiltersRowProps } from "./files/filters-row";
 import { ListOrder, type ListPage } from "./files/list-order";
+import { GroupBy } from "./files/group-by";
 import { useFilePreferences } from "./files/use-file-preferences";
 
 /** The titles of the files pages that are not a folder, on their cards; a search names its own. */
@@ -44,13 +45,21 @@ export function listFilters(
  * same wherever they are listed. The order is the page's: its address carries it (`sort`, absent
  * for the page's default), so a link shows what the person saw, and the next visit or search
  * starts from the page's default again, as most recent first on Recent and relevance on search.
+ * The grouping is the account's: Settings' default, or the list's own (see `ListGrouping`).
  */
 export function useListFilters(page: ListPage, sort: string | undefined) {
   const { prefs, updatePreferences } = useFilePreferences(true);
-  const filters = listFilters(page, sort, prefs.view, {
-    order: useAddressSort(),
-    view: (view) => updatePreferences({ view }),
-  });
+  const filters = {
+    ...listFilters(page, sort, prefs.view, {
+      order: useAddressSort(),
+      view: (view) => updatePreferences({ view }),
+    }),
+    // Search results are never grouped.
+    group:
+      page === "search"
+        ? null
+        : GroupBy.control(page, prefs, updatePreferences),
+  };
   return { order: ListOrder.pick(page, sort), prefs, filters };
 }
 

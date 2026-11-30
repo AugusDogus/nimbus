@@ -68,7 +68,9 @@ for (const size of [
     });
     expect(
       await reachable(
-        sort.getByRole("button", { name: "Group by type", exact: true }),
+        sort
+          .getByRole("group", { name: "Group by" })
+          .getByRole("button", { name: "None", exact: true }),
       ),
     ).toBe(true);
   });
@@ -100,6 +102,8 @@ test("the sort drawer tells screen readers which choices are on", async ({
   );
   await expect(options.getByRole("button", { pressed: false })).toHaveCount(7);
   await expect(
-    sort.getByRole("button", { name: "Group by type", pressed: true }),
-  ).toBeVisible();
+    sort
+      .getByRole("group", { name: "Group by" })
+      .getByRole("button", { pressed: true }),
+  ).toHaveText("Default (Type)");
 });

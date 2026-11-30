@@ -289,11 +289,11 @@ test("keeps sorting controls and the final row reachable while scrolling", async
   await expect(last).toBeInViewport();
   const sort = isMobile
     ? page.getByRole("button", { name: "Sort and filter options", exact: true })
-    : page.getByRole("combobox", { name: "Sort files", exact: true });
+    : page.getByRole("button", { name: "Sort files", exact: true });
   await expect(sort).toBeInViewport({ ratio: 1 });
   await sort.click();
   await page
-    .getByRole(isMobile ? "button" : "option", {
+    .getByRole(isMobile ? "button" : "menuitemcheckbox", {
       name: "Name (Z to A)",
       exact: true,
     })
@@ -306,7 +306,7 @@ test("keeps sorting controls and the final row reachable while scrolling", async
     .toBe("desc");
   await sort.click();
   await page
-    .getByRole(isMobile ? "button" : "option", {
+    .getByRole(isMobile ? "button" : "menuitemcheckbox", {
       name: "Name (A to Z)",
       exact: true,
     })
@@ -338,7 +338,7 @@ test("keeps sorting controls and the final row reachable while scrolling", async
   await expect(sort).toBeInViewport({ ratio: 1 });
   await sort.click();
   await page
-    .getByRole(isMobile ? "button" : "option", {
+    .getByRole(isMobile ? "button" : "menuitemcheckbox", {
       name: "Name (A to Z)",
       exact: true,
     })
@@ -455,7 +455,6 @@ test("header and toolbar controls have 44 px touch areas on touch screens of eve
             ),
             named("Sort and filter options"),
             named("Sort files"),
-            named("Group files by type"),
             named("List view"),
             named("Grid view"),
             [...document.querySelectorAll("button")].find(

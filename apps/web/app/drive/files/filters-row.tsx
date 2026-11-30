@@ -1,4 +1,10 @@
-import { Check, Grid2X2, Layers, List, SlidersHorizontal } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Grid2X2,
+  List,
+  SlidersHorizontal,
+} from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -12,21 +18,25 @@ import {
   DrawerTitle,
 } from "@/components/ui/drawer";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-} from "@/components/ui/select";
-import { Toggle } from "@/components/ui/toggle";
+  DropdownContent,
+  DropdownLabel,
+  DropdownMenu,
+  DropdownSeparator,
+  DropdownTrigger,
+} from "@/components/ui/dropdown";
+import { MenuItem } from "@/components/ui/menu-item";
+import { triggerVariants } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip } from "@/components/ui/tooltip";
 
 import type { LucideIcon } from "lucide-react";
 import type { UserPreferences } from "@nimbus/api/context";
-import { ListGrouping } from "./list-grouping";
+import { GroupBy } from "./group-by";
 import { SortOption } from "./sort-option";
 import { SplitRoom } from "./split-room";
 import { cn } from "@/lib/utils";
+import { useShape } from "@/lib/shape-context";
+import { useSize } from "@/lib/size-context";
 
 /** The views a listing offers, in the sort and filter drawer. */
 const views = [
@@ -50,8 +60,8 @@ export type FiltersRowProps = {
     current: UserPreferences["view"];
     onChange: (view: UserPreferences["view"]) => void;
   } | null;
-  /** Folders first, where the listing groups by type; null where it does not. */
-  group: { on: boolean; onChange: (on: boolean) => void } | null;
+  /** The listing's grouping, where it has groups; null where it never groups. */
+  group: GroupBy | null;
 };
 
 /** A folder's controls, from the account's preferences. */
@@ -83,13 +93,7 @@ export function folderFilters(
       current: prefs.view,
       onChange: (view) => updatePreferences({ view }),
     },
-    group: {
-      on: ListGrouping.resolve(prefs, "files") === "group",
-      onChange: (on) =>
-        updatePreferences(
-          ListGrouping.choose(prefs, "files", on ? "group" : "none"),
-        ),
-    },
+    group: GroupBy.control("files", prefs, updatePreferences),
   };
 }
 
@@ -109,9 +113,6 @@ export function FiltersRow({
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
 
   const selectedValue = sort.value;
-  const selectedSort =
-    sort.choices.find((choice) => choice.value === selectedValue) ??
-    sort.choices[0];
 
   return (
     <div className="ml-auto flex shrink-0 items-center gap-2">
@@ -119,7 +120,7 @@ export function FiltersRow({
       <Button
         variant="ghost"
         size="compact"
-        // reach: from 768 px the sort menu and grouping toggle beside it
+        // reach: from 768 px the sort menu, which holds the grouping too
         className="touch-hit md:hidden"
         onClick={() => setFilterDrawerOpen(true)}
         aria-label="Sort and filter options"
@@ -176,16 +177,7 @@ export function FiltersRow({
             {group && (
               <>
                 <div className="my-2 h-px bg-border" />
-                <DrawerActionItem
-                  aria-pressed={group.on}
-                  onClick={() => group.onChange(!group.on)}
-                >
-                  <Layers className="size-5 text-muted-foreground" />
-                  <span className="flex-1 text-left">Group by type</span>
-                  {group.on && (
-                    <Check aria-hidden className="size-4 text-primary" />
-                  )}
-                </DrawerActionItem>
+                <GroupBy.DrawerSection group={group} />
               </>
             )}
             {/* The view, where the row's toggle gives way on a phone (`inlineView`). */}
@@ -227,55 +219,9 @@ export function FiltersRow({
         </DrawerContent>
       </Drawer>
 
-      {/* Desktop: inline controls */}
-      <Select
-        size="compact"
-        value={selectedSort?.value ?? ""}
-        onValueChange={sort.onChange}
-      >
-        {/* The trigger renders inside a wrapper of its own, which takes the row's place. */}
-        {/* reach: below 768 px the sort and filter drawer */}
-        <div className="hidden md:flex">
-          <SelectTrigger
-            aria-label="Sort files"
-            data-shape="sort"
-            variant="borderless"
-            icon={selectedSort?.icon}
-            // In a narrow pane of a split view the order shows as its icon alone, leaving the
-            // breadcrumb room; the page itself is no container, so this never applies there.
-            className="touch-hit w-auto min-w-[140px] @max-lg:min-w-0 @max-lg:[&>span>span]:sr-only"
-          />
-        </div>
-        <SelectContent className="max-w-[var(--available-width)]">
-          {sort.choices.map((option, index) => (
-            <SelectItem
-              key={option.value}
-              index={index}
-              value={option.value}
-              icon={option.icon}
-            >
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-
-      {group && (
-        <Tooltip content="Group by type">
-          <Toggle
-            variant="default"
-            size="sm"
-            pressed={group.on}
-            onPressedChange={group.onChange}
-            aria-label="Group files by type"
-            data-shape="group"
-            // reach: below 768 px the sort and filter drawer
-            className="touch-hit hidden md:inline-flex"
-          >
-            <Layers className="size-4" />
-          </Toggle>
-        </Tooltip>
-      )}
+      {/* Desktop: the sort menu, with the grouping below the orders */}
+      {/* reach: below 768 px the sort and filter drawer */}
+      <SortMenu sort={sort} group={group} />
 
       {/* The view, where the listing has one to choose: in the row at every width, or where it
           gives way to a folder's own Split on a phone (`inlineView`). */}
@@ -317,5 +263,90 @@ export function FiltersRow({
         </ToggleGroup>
       )}
     </div>
+  );
+}
+
+/**
+ * The listing's orders, and below them its grouping where it has one, in one menu. A choice of
+ * either closes it, as a choice from a list does.
+ */
+function SortMenu({ sort, group }: Pick<FiltersRowProps, "sort" | "group">) {
+  const shape = useShape();
+  const size = useSize("compact");
+  const selected =
+    sort.choices.find((choice) => choice.value === sort.value) ??
+    sort.choices[0];
+  // Rows are numbered in order; a number is skipped between the two kinds of choice, so their
+  // checked backgrounds stay apart.
+  const groupFirst = sort.choices.length + 1;
+  const checked = [
+    sort.choices.findIndex((choice) => choice.value === sort.value),
+    ...(group ? [GroupBy.checkedIndex(group, groupFirst)] : []),
+  ];
+  const Icon = selected?.icon;
+  return (
+    <DropdownMenu size="compact">
+      {/* The trigger renders inside a wrapper of its own, which takes the row's place. */}
+      {/* reach: below 768 px the sort and filter drawer */}
+      <div className="hidden md:flex">
+        <DropdownTrigger
+          aria-label="Sort files"
+          data-shape="sort"
+          className={cn(
+            triggerVariants({ variant: "borderless" }),
+            size.control,
+            size.text,
+            size.px,
+            size.gap,
+            shape.input,
+            // In a narrow pane of a split view the order shows as its icon alone, leaving the
+            // breadcrumb room; the page itself is no container, so this never applies there.
+            "touch-hit w-auto min-w-[140px] @max-lg:min-w-0 @max-lg:[&>span>span]:sr-only",
+          )}
+        >
+          <span className={cn("flex min-w-0 flex-1 items-center", size.gap)}>
+            {Icon && (
+              <Icon
+                size={size.icon}
+                strokeWidth={1.5}
+                className="shrink-0 text-muted-foreground transition-[color,stroke-width] duration-80 group-hover:stroke-[2] group-hover:text-foreground"
+              />
+            )}
+            <span className="-my-1 min-w-0 flex-1 truncate py-1 text-left [text-box:trim-both_cap_alphabetic]">
+              {selected?.label}
+            </span>
+          </span>
+          <ChevronDown
+            aria-hidden
+            size={size.icon}
+            className="shrink-0 text-muted-foreground transition-colors duration-80 group-hover:text-foreground"
+          />
+        </DropdownTrigger>
+      </div>
+      <DropdownContent
+        align="end"
+        checkedIndices={checked}
+        className="max-w-[var(--available-width)]"
+      >
+        <DropdownLabel>Sort by</DropdownLabel>
+        {sort.choices.map((option, index) => (
+          <MenuItem
+            key={option.value}
+            index={index}
+            icon={option.icon}
+            label={option.label}
+            checked={option.value === sort.value}
+            closeOnClick
+            onSelect={() => sort.onChange(option.value)}
+          />
+        ))}
+        {group && (
+          <>
+            <DropdownSeparator />
+            <GroupBy.MenuSection group={group} first={groupFirst} />
+          </>
+        )}
+      </DropdownContent>
+    </DropdownMenu>
   );
 }

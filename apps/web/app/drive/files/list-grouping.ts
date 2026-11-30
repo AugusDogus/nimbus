@@ -19,6 +19,14 @@ type Choices = UserPreferences["listGrouping"];
 
 const lists: readonly GroupedList[] = ["files", "recent", "shared", "starred"];
 
+/** What each list groups by, as its Sort menu names it. */
+const keyLabels: Record<GroupedList, string> = {
+  files: "Type",
+  recent: "Day",
+  shared: "Owner",
+  starred: "Folder",
+};
+
 /** What the default gives a list without a choice of its own. */
 const fallback = (prefs: Pick<UserPreferences, "groupLists">): ListGrouping =>
   prefs.groupLists ? "group" : "none";
@@ -72,6 +80,7 @@ const parseChoices = (value: unknown): Choices | null => {
 
 export const ListGrouping = {
   lists,
+  keyLabels,
   fallback,
   resolve,
   choice,

@@ -40,8 +40,10 @@ async function sortBy(page: Page, label: string, isMobile: boolean) {
       .getByRole("button", { name: label, exact: true })
       .click();
   } else {
-    await page.getByRole("combobox", { name: "Sort files" }).click();
-    await page.getByRole("option", { name: label, exact: true }).click();
+    await page.getByRole("button", { name: "Sort files" }).click();
+    await page
+      .getByRole("menuitemcheckbox", { name: label, exact: true })
+      .click();
   }
 }
 
