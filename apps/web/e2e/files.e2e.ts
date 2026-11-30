@@ -87,8 +87,7 @@ test("creates, uploads, previews, downloads, renames, moves and restores files",
     name: "empty.txt",
     exact: true,
   });
-  await expect(emptyPreview.locator("pre")).toHaveCount(1);
-  await expect(emptyPreview.locator("pre")).toHaveText("");
+  await expect(emptyPreview.getByText("This file is empty")).toBeVisible();
   await emptyPreview
     .getByRole("button", { name: "Close", exact: true })
     .click();
