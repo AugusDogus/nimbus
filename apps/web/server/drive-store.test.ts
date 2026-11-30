@@ -1,10 +1,19 @@
-import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import type { Database as SQLite } from "bun:sqlite";
 import type { DriveStore } from "@nimbus/api/drive-store";
 import { createDriveStore } from "./drive-store";
+import type { Database } from "./db/connection";
 import { createTestDatabase } from "./db/testing";
 
 let client: SQLite;
+let database: Database;
 let store: DriveStore;
 
 beforeEach(() => {
@@ -13,6 +22,7 @@ beforeEach(() => {
   client.run(
     "INSERT INTO user (id, name, email, role) VALUES ('owner', 'Owner', 'owner@example.test', 'admin'), ('reader', 'Reader', 'reader@example.test', 'user')",
   );
+  database = opened.db;
   store = createDriveStore(opened.db);
 });
 afterEach(() => {
@@ -486,6 +496,80 @@ test("concurrent writes and transactions all commit", async () => {
     "one",
     "two",
   ]);
+});
+
+test("concurrent moves, trashes, restores and their pending changes commit together, not once per item", async () => {
+  const items = Array.from({ length: 20 }, (_, index) => `item-${index}`);
+  for (const item of items) await store.saveGrant(grant(`g-${item}`, item));
+  const transactions = spyOn(database, "transaction");
+  // One transaction per group, which commits early once it has run for 20 ms on a slow machine.
+  const commits = async (work: Promise<unknown>[]) => {
+    transactions.mockClear();
+    await Promise.all(work);
+    return transactions.mock.calls.length;
+  };
+  expect(
+    await commits(
+      items.map((item) =>
+        store.addPendingChange({
+          id: `pending-${item}`,
+          identity: "1:1:born:1",
+          kind: "move",
+          from: item,
+          to: `moved/${item}`,
+        }),
+      ),
+    ),
+  ).toBeLessThan(items.length / 4);
+  expect(
+    await commits(
+      items.map((item) =>
+        store.movePath(item, `moved/${item}`, `pending-${item}`),
+      ),
+    ),
+  ).toBeLessThan(items.length / 4);
+  expect(await store.listPendingChanges()).toEqual([]);
+  expect(
+    await commits(
+      items.map((item, index) =>
+        store.addTrash({
+          id: `trash-${index}`,
+          path: `moved/${item}`,
+          deletedBy: "owner",
+          deletedAt: 1,
+          expiresAt: 2,
+        }),
+      ),
+    ),
+  ).toBeLessThan(items.length / 4);
+  expect((await paths()).grants).toEqual([]);
+  expect(
+    await commits(
+      items.map((_, index) => store.restoreTrash(`trash-${index}`)),
+    ),
+  ).toBeLessThan(items.length / 4);
+  expect((await paths()).grants).toEqual(
+    items.map((item) => `moved/${item}`).sort(),
+  );
+  expect(
+    await commits(
+      items.slice(0, 10).map((item, index) =>
+        store.addTrash({
+          id: `trash-${index}`,
+          path: `moved/${item}`,
+          deletedBy: "owner",
+          deletedAt: 1,
+          expiresAt: 2,
+        }),
+      ),
+    ),
+  ).toBeLessThan(items.length / 4);
+  expect(
+    await commits(
+      items.slice(0, 10).map((_, index) => store.removeTrash(`trash-${index}`)),
+    ),
+  ).toBeLessThan(items.length / 4);
+  expect(await store.listTrash(null)).toEqual([]);
 });
 
 test("the access epoch changes with every grant, group, membership and account change, whoever writes it", async () => {

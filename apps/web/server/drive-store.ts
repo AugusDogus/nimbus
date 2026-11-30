@@ -23,6 +23,7 @@ import { FileVersions } from "@nimbus/api/file-versions";
 import { ServerRun } from "@nimbus/api/server-run";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { Database } from "./db";
+import { GroupCommit } from "./db/group-commit";
 import {
   createFileRequestStore,
   FileRequestRecords,
@@ -274,6 +275,8 @@ function toPendingChange(
 }
 
 export function createDriveStore(database: Database): DriveStore {
+  // Writes of the item-by-item steps of moves, trash and restores, which batches run many of.
+  const group = GroupCommit.of(database);
   return {
     async accessEpoch() {
       const [row] = database.all<{ value: number }>(
@@ -487,7 +490,7 @@ export function createDriveStore(database: Database): DriveStore {
         .where(and(eq(shares.id, id), gt(shares.downloadCount, 0)));
     },
     async addTrash(item) {
-      FileActivityStore.withQueued(database, (tx) => {
+      await FileActivityStore.withQueued(database, (tx) => {
         const detached = detach(tx, item.path);
         tx.insert(trash)
           .values({ ...item, detachedAccess: JSON.stringify(detached) })
@@ -547,7 +550,7 @@ export function createDriveStore(database: Database): DriveStore {
         .where(userId === null ? undefined : eq(trash.deletedBy, userId));
     },
     async restoreTrash(id) {
-      FileActivityStore.withQueued(database, (tx) => {
+      await FileActivityStore.withQueued(database, (tx) => {
         const item = tx.select().from(trash).where(eq(trash.id, id)).get();
         if (!item) return;
         const parsed = detachedAccessSchema.safeParse(
@@ -598,7 +601,7 @@ export function createDriveStore(database: Database): DriveStore {
       });
     },
     async removeTrash(id) {
-      database.transaction((tx) => {
+      await group.run((tx) => {
         tx.delete(trash).where(eq(trash.id, id)).run();
         // The item is gone for good, and its history with it.
         FileActivityStore.drop(tx, FileVersions.trashLocation(id));
@@ -713,19 +716,26 @@ export function createDriveStore(database: Database): DriveStore {
         .run();
     },
     async addPendingChange(change) {
-      await database.insert(pendingChanges).values({
-        id: change.id,
-        kind: change.kind,
-        identity: change.identity,
-        trashId: change.kind === "move" ? null : change.trashId,
-        fromPath: change.kind === "move" ? change.from : null,
-        toPath: change.kind === "move" ? change.to : null,
-        createdAt: Date.now(),
-        owner: ServerRun.processId(),
-      });
+      await group.run((tx) =>
+        tx
+          .insert(pendingChanges)
+          .values({
+            id: change.id,
+            kind: change.kind,
+            identity: change.identity,
+            trashId: change.kind === "move" ? null : change.trashId,
+            fromPath: change.kind === "move" ? change.from : null,
+            toPath: change.kind === "move" ? change.to : null,
+            createdAt: Date.now(),
+            owner: ServerRun.processId(),
+          })
+          .run(),
+      );
     },
     async removePendingChange(id) {
-      await database.delete(pendingChanges).where(eq(pendingChanges.id, id));
+      await group.run((tx) =>
+        tx.delete(pendingChanges).where(eq(pendingChanges.id, id)).run(),
+      );
     },
     async listPendingChanges() {
       return (await database.select().from(pendingChanges)).map(
@@ -740,7 +750,7 @@ export function createDriveStore(database: Database): DriveStore {
       return row ? toPendingChange(row) : null;
     },
     async movePath(from, to, settles) {
-      FileActivityStore.withQueued(database, (tx) => {
+      await FileActivityStore.withQueued(database, (tx) => {
         if (settles !== undefined)
           tx.delete(pendingChanges).where(eq(pendingChanges.id, settles)).run();
         detach(tx, to);

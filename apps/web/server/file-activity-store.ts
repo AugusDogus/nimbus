@@ -7,6 +7,7 @@ import {
   type RecordedActivity,
 } from "@nimbus/api/file-activity";
 import type { Database } from "./db";
+import { GroupCommit, type Transaction } from "./db/group-commit";
 import { atOrUnder, relocated } from "./db/path-prefix";
 import { fileActivity, fileIdentities } from "./db/schema";
 
@@ -45,19 +46,28 @@ function write(client: SQLite, events: readonly RecordedActivity[]) {
 }
 
 /**
- * Run `body` in one transaction that first writes the queued events, so events about an item
- * land under its identity before `body` moves identities by path. If the transaction fails, the
- * events go back to the queue.
+ * Run `body` in a transaction that first writes the queued events, so events about an item land
+ * under its identity before `body` moves identities by path. It commits together with other
+ * writes started meanwhile (see GroupCommit); if it fails, the events go back to the queue.
  */
-function withQueued<T>(
+async function withQueued<T>(
   database: Database,
-  body: (tx: Parameters<Parameters<Database["transaction"]>[0]>[0]) => T,
-): T {
-  const queued = FileActivityQueue.take();
+  body: (tx: Transaction) => T,
+): Promise<T> {
+  // Taken when the transaction runs, not before, so every event recorded until then is written.
+  let queued: RecordedActivity[] = [];
   try {
-    return database.transaction((tx) => {
-      write(database.$client, queued);
-      return body(tx);
+    return await GroupCommit.of(database).run((tx) => {
+      queued = FileActivityQueue.take();
+      try {
+        write(database.$client, queued);
+        return body(tx);
+      } catch (error) {
+        // Back before the next write in this transaction takes the queue.
+        FileActivityQueue.giveBack(queued);
+        queued = [];
+        throw error;
+      }
     });
   } catch (error) {
     FileActivityQueue.giveBack(queued);
