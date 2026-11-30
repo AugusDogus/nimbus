@@ -35,26 +35,34 @@ test("public folder links require passwords, confine downloads and honor revocat
     name: `Share ${folder}`,
     exact: true,
   });
-  await sharing.getByLabel("Password (optional)").fill("share-password-42");
+  await sharing.getByRole("button", { name: "New link", exact: true }).click();
+  await sharing.getByRole("switch", { name: "Password", exact: true }).click();
   await sharing
-    .getByRole("button", { name: "Create link", exact: true })
+    .getByLabel("New password", { exact: true })
+    .fill("share-password-42");
+  await sharing
+    .getByRole("button", { name: "Create and copy", exact: true })
     .click();
-  const link = sharing.getByRole("textbox", {
-    name: "Share link",
-    exact: true,
-  });
-  await expect(link).toBeVisible();
-  await link.scrollIntoViewIfNeeded();
+  const row = sharing
+    .getByRole("list", { name: "Links", exact: true })
+    .getByRole("listitem")
+    .filter({ hasText: "View and download" });
+  await expect(row).toContainText("Password");
+  await expect(row).toContainText("No expiry");
+  await expect(
+    row.getByRole("button", { name: "Copy link", exact: true }),
+  ).toBeVisible();
   await expect(
     sharing.getByRole("heading", { name: `Share ${folder}`, exact: true }),
   ).toBeInViewport();
   await expect(
     sharing.getByRole("button", { name: "Close", exact: true }),
   ).toBeInViewport();
-  const publicURL = await link.inputValue();
-  const publicPath = new URL(publicURL).pathname;
-  const token = publicPath.split("/").pop();
-  if (!token) throw new Error("The share UI did not provide a token.");
+  const token = (await rpc.shares.list.query()).find(
+    (share) => share.path === folder,
+  )?.token;
+  if (!token) throw new Error("The share UI created no link to the folder.");
+  const publicURL = `${origin}/s/${token}`;
   await page.evaluate(async () => {
     window.scrollTo(0, 0);
     document

@@ -46,7 +46,7 @@ test.describe("sharing the home folders container", () => {
       dialog.getByRole("combobox", { name: "Add people or groups" }),
     ).toBeDisabled();
     await expect(
-      dialog.getByRole("button", { name: "Create link", exact: true }),
+      dialog.getByRole("button", { name: "New link", exact: true }),
     ).toBeDisabled();
     // The server refuses too, whoever asks and however.
     const rpc = await client(context);
@@ -96,7 +96,7 @@ test.describe("sharing the home folders container", () => {
         dialog.getByText(/users holds every user's home folder/).first(),
       ).toBeVisible();
       await expect(
-        dialog.getByRole("button", { name: "Create link", exact: true }),
+        dialog.getByRole("button", { name: "New link", exact: true }),
       ).toBeDisabled();
       await expect(
         (await client(member)).shares.create.mutate({
@@ -149,6 +149,11 @@ test.describe("sharing the home folders container", () => {
       .getByRole("button", { name: "Manage drive access", exact: true })
       .click();
     const dialog = page.getByRole("dialog", { name: "Share Files" });
+    const newLink = dialog.getByRole("button", {
+      name: "New link",
+      exact: true,
+    });
+    await newLink.click();
     const linkWarning = dialog.locator("#share-link-homes");
     await expect(linkWarning).toContainText(
       "This gives access to every home folder",
@@ -156,7 +161,7 @@ test.describe("sharing the home folders container", () => {
     await expect(linkWarning).toContainText(/all \d+ home folders?/);
     await expect(linkWarning).toContainText("New accounts get no home folder");
     const create = dialog.getByRole("button", {
-      name: "Create link",
+      name: "Create and copy",
       exact: true,
     });
     await expect(create).toBeDisabled();
@@ -166,9 +171,10 @@ test.describe("sharing the home folders container", () => {
     await page.keyboard.press("Space");
     await expect(create).toBeEnabled();
     await create.click();
+    const links = dialog.getByRole("list", { name: "Links", exact: true });
     await expect(
-      dialog.getByRole("textbox", { name: "Share link" }),
-    ).toHaveValue(/\/s\//);
+      links.getByRole("listitem").filter({ hasText: "View and download" }),
+    ).toBeVisible();
 
     // The upload link flow asks for its own confirmation.
     await dialog

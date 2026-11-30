@@ -600,15 +600,12 @@ test("an empty folder suggests dropping files only where files can be dragged in
   await expect(isMobile ? drop : tap).toBeHidden();
 });
 
-test("on a phone the share dialog keeps Create link in reach without scrolling", async ({
+test("on a phone the share dialog's new link editor keeps Create in reach", async ({
   page,
   context,
   isMobile,
 }) => {
-  test.skip(
-    !isMobile,
-    "Phones only; wider screens show the button in the form.",
-  );
+  test.skip(!isMobile, "Phones only; wider screens have room for the form.");
   const folder = `share-reach-${randomUUID()}`;
   const rpc = await client(context);
   await rpc.files.createFolder.mutate({ name: folder });
@@ -620,8 +617,8 @@ test("on a phone the share dialog keeps Create link in reach without scrolling",
     .click();
   await page.getByRole("button", { name: "Share", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Share inside" });
-  const create = dialog.getByRole("button", { name: "Create link" });
-  await expect(create).toHaveCount(1);
+  await dialog.getByRole("button", { name: "New link", exact: true }).click();
+  const create = dialog.getByRole("button", { name: "Create and copy" });
   await expect(create).toBeInViewport({ ratio: 1 });
   expect(
     await create.evaluate((button) => {
@@ -637,7 +634,10 @@ test("on a phone the share dialog keeps Create link in reach without scrolling",
   ).toBe(true);
   await create.click();
   await expect(
-    dialog.getByRole("textbox", { name: "Share link" }),
+    dialog
+      .getByRole("list", { name: "Links", exact: true })
+      .getByRole("listitem")
+      .filter({ hasText: "View and download" }),
   ).toBeInViewport();
 });
 
