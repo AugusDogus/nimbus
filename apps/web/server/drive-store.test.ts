@@ -572,6 +572,28 @@ test("concurrent moves, trashes, restores and their pending changes commit toget
   expect(await store.listTrash(null)).toEqual([]);
 });
 
+test("concurrent removals of file history commit together and return what each removed", async () => {
+  const locations = Array.from({ length: 10 }, (_, index) => `gone-${index}`);
+  for (const [index, location] of locations.entries())
+    await store.versions.add(
+      version(
+        `c1b2c3d4-0000-4000-8000-00000000000${index}`,
+        `${location}/a.txt`,
+      ),
+    );
+  const transactions = spyOn(database, "transaction");
+  const removed = await Promise.all(
+    locations.map((location) => store.versions.removeAt(location)),
+  );
+  // In shared transactions, not a commit of their own each.
+  expect(transactions.mock.calls.length).toBeGreaterThan(0);
+  expect(transactions.mock.calls.length).toBeLessThan(locations.length / 4);
+  expect(removed.map((rows) => rows.map((row) => row.path))).toEqual(
+    locations.map((location) => [`${location}/a.txt`]),
+  );
+  expect(await historyPaths()).toEqual([]);
+});
+
 test("the access epoch changes with every grant, group, membership and account change, whoever writes it", async () => {
   const changes: [string, () => Promise<unknown> | unknown][] = [
     ["grant saved", () => store.saveGrant(grant("e1", "docs"))],

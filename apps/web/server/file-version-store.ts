@@ -1,12 +1,16 @@
 import { desc, eq, inArray, lt, type SQL } from "drizzle-orm";
 import type { FileVersionStore } from "@nimbus/api/file-versions";
 import type { Database } from "./db";
+import { GroupCommit } from "./db/group-commit";
 import { atOrUnder } from "./db/path-prefix";
 import { fileVersions } from "./db/schema";
 
 export function createFileVersionStore(database: Database): FileVersionStore {
+  // Emptying trash removes the history of many items at once; their removals commit together.
   const removeWhere = async (condition: SQL) =>
-    database.delete(fileVersions).where(condition).returning();
+    GroupCommit.of(database).run((tx) =>
+      tx.delete(fileVersions).where(condition).returning().all(),
+    );
   return {
     async add(version) {
       await database.insert(fileVersions).values(version);
