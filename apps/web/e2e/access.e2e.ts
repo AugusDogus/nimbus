@@ -96,17 +96,16 @@ test("administrators create groups and members receive only their granted read o
     exact: true,
   });
   await sharing
-    .getByRole("combobox", { name: "Person or group", exact: true })
-    .click();
-  await page
-    .getByRole("option", { name: `Group: ${group}`, exact: true })
-    .click();
-  await sharing
-    .getByRole("button", { name: "Grant access", exact: true })
-    .click();
-  await expect(
-    sharing.getByText(`${group} · read`, { exact: true }),
-  ).toBeVisible();
+    .getByRole("combobox", { name: "Add people or groups", exact: true })
+    .fill(group);
+  await page.getByRole("option", { name: group }).click();
+  await sharing.getByRole("button", { name: "Add", exact: true }).click();
+  const access = (level: string) =>
+    sharing.getByRole("button", {
+      name: `Access for ${group}: ${level}`,
+      exact: true,
+    });
+  await expect(access("View")).toBeVisible();
   const memberContext = await browser.newContext({
     storageState: { cookies: [], origins: [] },
     viewport: page.viewportSize(),
@@ -181,16 +180,11 @@ test("administrators create groups and members receive only their granted read o
       }),
     ).toHaveCount(0);
     await member.reload();
-    await sharing
-      .getByRole("combobox", { name: "Permission", exact: true })
+    await access("View").click();
+    await page
+      .getByRole("menuitemradio", { name: "Edit files", exact: true })
       .click();
-    await page.getByRole("option", { name: "Edit files", exact: true }).click();
-    await sharing
-      .getByRole("button", { name: "Grant access", exact: true })
-      .click();
-    await expect(
-      sharing.getByText(`${group} · write`, { exact: true }),
-    ).toBeVisible();
+    await expect(access("Edit")).toBeVisible();
     await member.reload();
     await createFolder(member, "member-created", isMobile);
     // Touch screens move items through the Move action; a long press selects instead of dragging.
@@ -220,14 +214,11 @@ test("administrators create groups and members receive only their granted read o
         exact: true,
       }),
     ).toHaveCount(0);
-    await sharing
-      .getByRole("button", { name: "Remove access", exact: true })
+    await access("Edit").click();
+    await page
+      .getByRole("menuitem", { name: "Remove access", exact: true })
       .click();
-    await expect(
-      sharing.getByText(
-        "No direct grants. Parent folder permissions still apply.",
-      ),
-    ).toBeVisible();
+    await expect(sharing.getByText("No one added yet.")).toBeVisible();
     expect(
       (
         await memberContext.request.get(

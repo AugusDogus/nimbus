@@ -219,13 +219,15 @@ test("someone who may share a folder, but is not an administrator, shares it wit
     await sharer.goto("/shared");
     await action(sharer, folder, "Share", isMobile);
     const dialog = sharer.getByRole("dialog", { name: new RegExp(folder) });
-    await dialog.getByRole("combobox", { name: "Person or group" }).click();
-    await sharer.getByRole("option", { name: `Group: ${group}` }).click();
     await dialog
-      .getByRole("button", { name: "Grant access", exact: true })
-      .click();
+      .getByRole("combobox", { name: "Add people or groups" })
+      .fill(group);
+    await sharer.getByRole("option", { name: group }).click();
+    await dialog.getByRole("button", { name: "Add", exact: true }).click();
     // The grant is listed by the group's name, which is all a non-administrator is told.
-    await expect(dialog.getByText(`${group} · read`)).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: `Access for ${group}: View` }),
+    ).toBeVisible();
   } finally {
     await member.close();
   }

@@ -43,7 +43,7 @@ test.describe("sharing the home folders container", () => {
       dialog.getByText("Sharing this folder is turned off").first(),
     ).toBeVisible();
     await expect(
-      dialog.getByRole("button", { name: "Grant access", exact: true }),
+      dialog.getByRole("combobox", { name: "Add people or groups" }),
     ).toBeDisabled();
     await expect(
       dialog.getByRole("button", { name: "Create link", exact: true }),
