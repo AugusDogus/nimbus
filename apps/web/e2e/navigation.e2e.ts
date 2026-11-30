@@ -600,12 +600,12 @@ test("an empty folder suggests dropping files only where files can be dragged in
   await expect(isMobile ? drop : tap).toBeHidden();
 });
 
-test("on a phone the share dialog's new link editor keeps Create in reach", async ({
+test("on a phone the share dialog is a sheet whose new link editor keeps Create in reach", async ({
   page,
   context,
   isMobile,
 }) => {
-  test.skip(!isMobile, "Phones only; wider screens have room for the form.");
+  test.skip(!isMobile, "Phones only; wider screens center the dialog.");
   const folder = `share-reach-${randomUUID()}`;
   const rpc = await client(context);
   await rpc.files.createFolder.mutate({ name: folder });
@@ -617,6 +617,19 @@ test("on a phone the share dialog's new link editor keeps Create in reach", asyn
     .click();
   await page.getByRole("button", { name: "Share", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Share inside" });
+  // The sheet spans the window and rests on its bottom edge.
+  await expect
+    .poll(async () => {
+      const box = await dialog.boundingBox();
+      return (
+        box && [
+          Math.round(box.x),
+          Math.round(box.width),
+          Math.round(box.y + box.height),
+        ]
+      );
+    })
+    .toEqual([0, 390, 560]);
   await dialog.getByRole("button", { name: "New link", exact: true }).click();
   const create = dialog.getByRole("button", { name: "Create and copy" });
   await expect(create).toBeInViewport({ ratio: 1 });
