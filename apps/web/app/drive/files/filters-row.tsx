@@ -105,7 +105,8 @@ export function FiltersRow({
 }) {
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
 
-  const selectedValue = sort.value;
+  const selected = SortChoice.selected(sort.choices, sort.value);
+  const orders = SortChoice.orders(sort.choices, sort.value);
 
   return (
     <div className="ml-auto flex shrink-0 items-center gap-2">
@@ -149,24 +150,66 @@ export function FiltersRow({
               aria-labelledby="sort-drawer-label"
               className="flex flex-col gap-1"
             >
-              {sort.choices.map((option) => (
+              {SortChoice.keys(sort.choices).map((key) => (
                 <DrawerClose
-                  key={option.value}
+                  key={key.label}
                   render={
                     <DrawerActionItem
-                      aria-pressed={option.value === selectedValue}
-                      onClick={() => sort.onChange(option.value)}
+                      aria-pressed={key.label === selected?.key}
+                      // The key's natural order; the chosen key again keeps its order.
+                      onClick={() => {
+                        if (key.label !== selected?.key)
+                          sort.onChange(key.first.value);
+                      }}
                     />
                   }
                 >
-                  <option.icon className="size-5 text-muted-foreground" />
-                  <span className="flex-1 text-left">{option.label}</span>
-                  {option.value === selectedValue && (
+                  <key.icon className="size-5 text-muted-foreground" />
+                  <span className="flex-1 text-left">{key.label}</span>
+                  {key.label === selected?.key && (
                     <Check aria-hidden className="size-4 text-primary" />
                   )}
                 </DrawerClose>
               ))}
             </div>
+            {orders.length > 1 && (
+              <>
+                <div className="my-2 h-px bg-border" />
+                <p
+                  id="order-drawer-label"
+                  className="px-3 pb-1 text-xs font-medium text-muted-foreground"
+                >
+                  Order
+                </p>
+                <div
+                  role="group"
+                  aria-labelledby="order-drawer-label"
+                  // Side by side, one row's height, so Group by stays in view on a phone.
+                  className="grid grid-cols-2 gap-1"
+                >
+                  {orders.map((order) => {
+                    const Arrow = SortChoice.arrow(order);
+                    return (
+                      <DrawerClose
+                        key={order.value}
+                        render={
+                          <DrawerActionItem
+                            aria-pressed={order.value === selected?.value}
+                            onClick={() => sort.onChange(order.value)}
+                          />
+                        }
+                      >
+                        <Arrow className="size-5 text-muted-foreground" />
+                        <span className="flex-1 text-left">{order.order}</span>
+                        {order.value === selected?.value && (
+                          <Check aria-hidden className="size-4 text-primary" />
+                        )}
+                      </DrawerClose>
+                    );
+                  })}
+                </div>
+              </>
+            )}
             {group && (
               <>
                 <div className="my-2 h-px bg-border" />
