@@ -149,6 +149,16 @@ test("a public link's PDF shows page images to a visitor without a PDF viewer", 
       .toBeGreaterThan(0);
     await expect.poll(() => filledPixels(first)).toBeGreaterThan(10_000);
     await expect(page.locator("iframe")).toHaveCount(0);
+    // The viewer takes the window's height below the title, its link to a tab under it.
+    const viewer = await pages.boundingBox();
+    const tab = page.getByRole("link", { name: "Open in a new tab" });
+    await expect(tab).toHaveAttribute("href", /preview=1/);
+    const link = await tab.boundingBox();
+    const height = page.viewportSize()?.height ?? 0;
+    expect((viewer?.y ?? 0) + (viewer?.height ?? 0)).toBeGreaterThan(
+      height - 120,
+    );
+    expect((link?.y ?? 0) + (link?.height ?? 0)).toBeLessThanOrEqual(height);
     expect(violations).toEqual([]);
   } finally {
     await visitor.close();

@@ -24,10 +24,11 @@ export type FilePreviewProps = {
    */
   poster?: string;
   /**
-   * `fixed`: the stage has its own height, as on a public link's page. `fill`: it fills its
-   * container, whose size the full-window viewer fixes.
+   * `fixed`: the stage has its own height. `fill`: it fills its container, whose size the
+   * full-window viewer fixes. `page`: it fills its container too, as on a public link's page,
+   * which offers a PDF in a new tab below it, as `fixed` does.
    */
-  stage?: "fixed" | "fill";
+  stage?: "fixed" | "fill" | "page";
 };
 
 function Unavailable({ children }: { children: ReactNode }) {
@@ -73,7 +74,11 @@ export default function FilePreview(props: FilePreviewProps) {
   return (
     <div
       data-preview-stage
-      className={props.stage === "fill" ? fillStage : PreviewShape.stage}
+      className={
+        props.stage === "fill" || props.stage === "page"
+          ? fillStage
+          : PreviewShape.stage
+      }
     >
       <StageContent {...props} />
     </div>

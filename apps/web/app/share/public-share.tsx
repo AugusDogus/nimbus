@@ -50,7 +50,7 @@ export function PublicShare({ token }: { token: string }) {
       ? share.data.message
       : null;
   return (
-    <div className="mx-auto min-h-dvh max-w-5xl px-4 pb-12">
+    <div className="mx-auto flex min-h-dvh max-w-5xl flex-col px-4 pb-12">
       <header className="mb-8 flex h-16 items-center justify-between border-b">
         <div className="flex items-center gap-2 font-semibold">
           <NimbusLogo className="size-8" />
@@ -134,7 +134,7 @@ export function PublicShare({ token }: { token: string }) {
           </Button>
         </form>
       ) : (
-        <main className="space-y-6">
+        <main className="flex flex-1 flex-col gap-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="text-balance break-all text-2xl font-semibold">
@@ -164,10 +164,16 @@ export function PublicShare({ token }: { token: string }) {
             </Button>
           )}
           {share.data.entry.type === "file" ? (
-            <FilePreview
-              name={share.data.entry.name}
-              url={`${url}&preview=1`}
-            />
+            // A file shows as tall as the window allows: it fills the rest of the page.
+            <div className="relative min-h-[28rem] flex-1">
+              <div className="absolute inset-0 overflow-hidden">
+                <FilePreview
+                  name={share.data.entry.name}
+                  url={`${url}&preview=1`}
+                  stage="page"
+                />
+              </div>
+            </div>
           ) : share.data.entries.length === 0 ? (
             <p className="text-muted-foreground">
               This shared folder is empty.
