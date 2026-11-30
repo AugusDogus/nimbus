@@ -10,7 +10,12 @@ export const entryGeometry = {
   sectionGap: 24,
 } as const;
 
-export type EntrySection<T> = { title: string; entries: readonly T[] };
+export type EntrySection<T> = {
+  title: string;
+  entries: readonly T[];
+  /** What leads the title: a person's initial, for a section of the items they own. */
+  mark?: "person";
+};
 
 /** How entries lay out across a row: how many per row, and how tall each row is. */
 export type EntryTrack = { columns: number; height: number };

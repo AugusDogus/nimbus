@@ -29,6 +29,7 @@ import { capabilitiesQueryOptions } from "./capabilities";
 import { TransferDialog } from "./entry-dialogs";
 import { EntriesView } from "./entries-view";
 import { folderOrder, sortEntries } from "./entry-sort";
+import { ListSections } from "./list-sections";
 import { FolderError } from "./folder-error";
 import { FolderForbidden } from "./folder-forbidden";
 import { FiltersRow, folderFilters } from "./filters-row";
@@ -389,16 +390,7 @@ export const FolderPane = memo(function FolderPane({
   const sections = useMemo(
     () =>
       foldersFirst
-        ? [
-            {
-              title: "Folders",
-              entries: sortedEntries.filter((e) => e.type === "dir"),
-            },
-            {
-              title: "Files",
-              entries: sortedEntries.filter((e) => e.type !== "dir"),
-            },
-          ]
+        ? ListSections.byType(sortedEntries)
         : [{ title: "", entries: sortedEntries }],
     [foldersFirst, sortedEntries],
   );
