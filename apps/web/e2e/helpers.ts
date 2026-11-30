@@ -165,24 +165,7 @@ export async function asMember(
   isMobile: boolean,
   grants: { path: string; permission: Permission }[],
 ) {
-  const email = `member-${randomUUID()}@nimbus.test`;
-  const created = await context.request.post("/api/auth/admin/create-user", {
-    headers: { Origin: origin },
-    data: { name: "Folder Member", email, password, role: "user" },
-  });
-  expect(created.ok()).toBe(true);
-  const body: unknown = await created.json();
-  const id =
-    typeof body === "object" &&
-    body !== null &&
-    "user" in body &&
-    typeof body.user === "object" &&
-    body.user !== null &&
-    "id" in body.user &&
-    typeof body.user.id === "string"
-      ? body.user.id
-      : null;
-  if (!id) throw new Error("Creating the member returned no user id.");
+  const { email, id } = await createAccount(context, "user");
   const rpc = await client(context);
   for (const { path, permission } of grants)
     await rpc.access.grant.mutate({
@@ -201,6 +184,31 @@ export async function asMember(
   const { home } = await (await client(memberContext)).access.me.query();
   if (home === null) throw new Error(`${email} got no home folder.`);
   return { member, memberContext, email, home };
+}
+
+/** A new account, created by the administrator signed in on `context`. */
+async function createAccount(context: BrowserContext, role: "user" | "admin") {
+  const email = `${role === "admin" ? "admin" : "member"}-${randomUUID()}@nimbus.test`;
+  const name = role === "admin" ? "Drive Admin" : "Folder Member";
+  const created = await context.request.post("/api/auth/admin/create-user", {
+    headers: { Origin: origin },
+    data: { name, email, password, role },
+  });
+  expect(created.ok()).toBe(true);
+  const body: unknown = await created.json();
+  const id =
+    typeof body === "object" &&
+    body !== null &&
+    "user" in body &&
+    typeof body.user === "object" &&
+    body.user !== null &&
+    "id" in body.user &&
+    typeof body.user.id === "string"
+      ? body.user.id
+      : null;
+  if (!id)
+    throw new Error(`Creating the account ${email} returned no user id.`);
+  return { email, id };
 }
 
 /**
