@@ -738,3 +738,35 @@ test("the path shows the parent folder wherever it has room, beside the sidebar 
   await expect(sidebar).toHaveAttribute("data-state", "collapsed");
   await expect(parent).toBeVisible();
 });
+
+test("a focused breadcrumb wears the ring a focused row does", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(isMobile, "Keyboard focus is checked on the desktop");
+  const folder = `ring-${randomUUID()}`;
+  const rpc = await client(context);
+  await rpc.files.createFolder.mutate({ name: folder });
+  await rpc.files.createFolder.mutate({ path: folder, name: "inner" });
+  await page.goto(`/browse/${folder}`);
+  const row = page.locator('[data-entry-name="inner"]').filter({
+    visible: true,
+  });
+  await expect(row).toBeVisible();
+  const ring = (element: Element) => {
+    const style = getComputedStyle(element);
+    return `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`;
+  };
+  // Reached with the keyboard, as :focus-visible draws for it.
+  await page.keyboard.press("Tab");
+  await row.focus();
+  const rowRing = await row.evaluate(ring);
+  const crumb = page
+    .locator('[data-shape="crumbs"]')
+    .getByRole("link", { name: "Files", exact: true });
+  await crumb.focus();
+  // Its colour eases in with the link's.
+  await expect.poll(() => crumb.evaluate(ring)).toBe(rowRing);
+  expect(rowRing).toContain("2px");
+});

@@ -48,7 +48,11 @@ function BreadcrumbLink({
     defaultTagName: "a",
     props: mergeProps<"a">(
       {
-        className: cn("hover:text-foreground transition-colors", className),
+        // The 2 px ring entry rows take, rather than the page's 1 px one.
+        className: cn(
+          "hover:text-foreground transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+          className,
+        ),
       },
       props,
     ),
