@@ -212,6 +212,20 @@ async function createAccount(context: BrowserContext, role: "user" | "admin") {
 }
 
 /**
+ * Signs `context` in as a new administrator of its own, in place of the shared one, for a test
+ * that relies on its account's preferences: tests running beside it change the shared
+ * administrator's, and with a list's groups turned off, each row's link names its details too.
+ */
+export async function signInAsNewAdmin(context: BrowserContext) {
+  const { email } = await createAccount(context, "admin");
+  const signedIn = await context.request.post("/api/auth/sign-in/email", {
+    headers: { Origin: origin },
+    data: { email, password },
+  });
+  expect(signedIn.ok()).toBe(true);
+}
+
+/**
  * Chooses a folder's list or grid view: from the row's toggle, or on a phone, where the folder's
  * own Split takes the toggle's place, from the sort and filter drawer.
  */
