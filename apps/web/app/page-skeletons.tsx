@@ -21,7 +21,11 @@ import { cn } from "@/lib/utils";
 import { AppSidebarPlaceholder } from "./drive/files/app-sidebar";
 import { FiltersRow, folderFilters } from "./drive/files/filters-row";
 import { FolderCard } from "./drive/files/folder-card";
-import { EntrySkeleton } from "./drive/files/loading-skeleton";
+import {
+  EntrySkeleton,
+  type ListingHead,
+} from "./drive/files/loading-skeleton";
+import { ListGrouping } from "./drive/files/list-grouping";
 import { NewButton } from "./drive/files/new-button";
 import type { NavPlace } from "./drive/files/nav-place";
 import { AloneFolderTools, SplitToggle } from "./drive/files/split-toggle";
@@ -149,8 +153,8 @@ export function FilesSkeleton({
         title: string;
         /** Shared's tab, from the address. */
         tab: SharedTab;
-        /** Whether the list is grouped, so its first group's title shows. */
-        titled: boolean;
+        /** What heads the listing: its first group's title, or its column titles. */
+        head: ListingHead;
       };
 }) {
   const folder = page.kind === "folder";
@@ -213,7 +217,16 @@ export function FilesSkeleton({
                 onSplitPress={nothing}
               />
             }
-            body={<EntrySkeleton view={page.prefs.view} />}
+            body={
+              <EntrySkeleton
+                view={page.prefs.view}
+                head={
+                  ListGrouping.resolve(page.prefs, "files") === "group"
+                    ? "title"
+                    : "columns"
+                }
+              />
+            }
           />
         ) : page.shows === "trash" ? (
           <FolderCard
@@ -257,7 +270,7 @@ export function FilesSkeleton({
                 inlineView="wide"
               />
             }
-            body={<EntrySkeleton view={page.view} titled={page.titled} />}
+            body={<EntrySkeleton view={page.view} head={page.head} />}
           />
         ) : (
           <SharedFrame
@@ -279,7 +292,7 @@ export function FilesSkeleton({
           >
             <TabsContent value={page.tab}>
               {page.tab === "with-me" ? (
-                <EntrySkeleton view={page.view} titled={page.titled} />
+                <EntrySkeleton view={page.view} head={page.head} />
               ) : page.tab === "links" ? (
                 <PublicLinksPending />
               ) : (

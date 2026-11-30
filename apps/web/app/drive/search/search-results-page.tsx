@@ -190,7 +190,7 @@ export function SearchResultsPage({
       query &&
       !search.entries.length &&
       !search.problem ? (
-        <EntrySkeleton view={view} titled={false} />
+        <EntrySkeleton view={view} head="columns" />
       ) : search.entries.length ? (
         <EntriesView
           view={view}

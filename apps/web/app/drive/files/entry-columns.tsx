@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, Folder } from "lucide-react";
 import type { ReactNode } from "react";
 import { ByteSize } from "@/lib/byte-size";
 import { BreadcrumbTrail } from "./breadcrumb-trail";
+import { EntryShape } from "./entry-shape";
 import type { SortChoice } from "./filters-row";
 import type { FileEntry } from "./types";
 import { When } from "./when";
@@ -112,11 +113,7 @@ function Header({
     );
   };
   return (
-    <div
-      data-shape="columns"
-      // reach: below 768 px the Sort menu orders by the same fields
-      className="mb-1 hidden h-9 items-center gap-3 border-b border-border/60 pl-3 pr-12 text-xs font-medium text-muted-foreground md:flex"
-    >
+    <div data-shape="columns" className={EntryShape.columns}>
       <span className="min-w-0 flex-1 pl-8">{title("name")}</span>
       {keys(columns).map((key) => (
         <span

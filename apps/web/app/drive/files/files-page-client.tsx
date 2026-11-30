@@ -514,7 +514,11 @@ export const FolderPane = memo(function FolderPane({
         }
       />
       {listQuery.isLoading ? (
-        <LoadingSkeleton view={view} delayMs={150} />
+        <LoadingSkeleton
+          view={view}
+          head={foldersFirst ? "title" : "columns"}
+          delayMs={150}
+        />
       ) : listQuery.isError ? (
         <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive">
           {listQuery.error instanceof Error

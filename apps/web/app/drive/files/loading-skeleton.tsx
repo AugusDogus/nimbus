@@ -34,24 +34,33 @@ const card: CSSProperties = {
 };
 
 /**
- * A listing before it arrives: a section title, where it has one, and placeholder entries, each
- * where the listing will put its own. It takes its shape from `EntryShape` and its sizes from
- * `entryGeometry`, as the listing does.
+ * What heads a listing: its first group's title where it is grouped, its column titles where it
+ * is not (a list view from 768 px; nothing in grid view), or nothing.
+ */
+export type ListingHead = "title" | "columns" | "none";
+
+/**
+ * A listing before it arrives: its head, and placeholder entries, each where the listing will
+ * put its own. It takes its shape from `EntryShape` and its sizes from `entryGeometry`, as the
+ * listing does.
  */
 export function EntrySkeleton({
   view,
-  titled = true,
+  head = "title",
   grid: track,
 }: {
   view: "list" | "grid";
-  /** Whether the listing's first section has a title, as a folder's does. */
-  titled?: boolean;
+  /** What heads the listing, as a folder's group title does by default. */
+  head?: ListingHead;
   /** In the app: the grid's element, to measure, and its cards' height once measured. */
   grid?: { ref: Ref<HTMLDivElement>; cardHeight: number };
 }) {
   return (
     <div aria-hidden data-entry-skeleton={view}>
-      {titled && (
+      {head === "columns" && view === "list" && (
+        <div data-shape="columns" className={EntryShape.columns} />
+      )}
+      {head === "title" && (
         <div
           data-shape="section-title"
           style={{
@@ -123,9 +132,11 @@ export function EntrySkeleton({
  */
 export function LoadingSkeleton({
   view,
+  head,
   delayMs = 0,
 }: {
   view: "list" | "grid";
+  head: ListingHead;
   delayMs?: number;
 }) {
   const [due, setDue] = useState(delayMs === 0);
@@ -134,12 +145,24 @@ export function LoadingSkeleton({
     const timer = setTimeout(() => setDue(true), delayMs);
     return () => clearTimeout(timer);
   }, [due, delayMs]);
-  return due ? <MeasuredEntrySkeleton view={view} /> : null;
+  return due ? <MeasuredEntrySkeleton view={view} head={head} /> : null;
 }
 
 /** The skeleton in the app, its grid measured as the listing's is (see `useGridTrack`). */
-function MeasuredEntrySkeleton({ view }: { view: "list" | "grid" }) {
+function MeasuredEntrySkeleton({
+  view,
+  head,
+}: {
+  view: "list" | "grid";
+  head: ListingHead;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const track = useGridTrack(ref, view === "grid");
-  return <EntrySkeleton view={view} grid={{ ref, cardHeight: track.height }} />;
+  return (
+    <EntrySkeleton
+      view={view}
+      head={head}
+      grid={{ ref, cardHeight: track.height }}
+    />
+  );
 }

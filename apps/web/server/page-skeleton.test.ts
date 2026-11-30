@@ -127,8 +127,13 @@ test("a list's skeleton holds its first group's title while the list is grouped"
   expect(
     at("/recent", { ...grouped, listGrouping: { recent: "none" } }),
   ).not.toContain(title);
-  // Search results are never grouped.
+  // Without groups, the column titles take the first title's place; search results are never
+  // grouped.
+  const columns = 'data-shape="columns"';
+  expect(at("/recent", { ...grouped, groupLists: false })).toContain(columns);
   expect(at("/search", grouped)).not.toContain(title);
+  expect(at("/search", grouped)).toContain(columns);
+  expect(at("/recent", grouped)).not.toContain(columns);
 });
 
 test("Shared's skeleton shows its tabs and the chosen tab's placeholders, in the account's view", () => {

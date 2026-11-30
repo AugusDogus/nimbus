@@ -13,6 +13,8 @@ import {
 } from "@/app/page-skeletons";
 import { NavPlace } from "@/app/drive/files/nav-place";
 import { ListGrouping } from "@/app/drive/files/list-grouping";
+import type { ListingHead } from "@/app/drive/files/loading-skeleton";
+import type { UserPreferences } from "@nimbus/api/context";
 import { AppFrame } from "@/components/app-frame";
 import { PageLayout } from "@/components/page-layout";
 import type { PageKind } from "./route-preloads";
@@ -51,6 +53,20 @@ function cached(key: string, render: () => ReactNode) {
   if (rendered.size >= limit) rendered.clear();
   rendered.set(key, markup);
   return markup;
+}
+
+/**
+ * What heads a page's listing: lists are grouped unless the account says otherwise, and show
+ * their columns when not; search results never are; Trash has its own placeholder.
+ */
+function headOf(
+  shows: FilesPageSkeleton,
+  prefs: UserPreferences | undefined,
+): ListingHead {
+  if (shows === "search") return "columns";
+  if (shows === "trash") return "none";
+  const grouped = prefs ? ListGrouping.resolve(prefs, shows) === "group" : true;
+  return grouped ? "title" : "columns";
 }
 
 export const PageSkeleton = {
@@ -107,10 +123,7 @@ export const PageSkeleton = {
           ? TrashOrder.pick(sort ?? undefined).value
           : ListOrder.pick(shows, sort ?? undefined).value,
       tab: SharedTab.of(shows === "shared" ? params.get("tab") : null),
-      // Lists are grouped unless the account says otherwise.
-      titled:
-        (shows === "recent" || shows === "shared" || shows === "starred") &&
-        (prefs ? ListGrouping.resolve(prefs, shows) === "group" : true),
+      head: headOf(shows, prefs),
     };
     return cached(JSON.stringify(["page", account, place, other]), () => (
       <FilesSkeleton account={account} place={place} page={other} />

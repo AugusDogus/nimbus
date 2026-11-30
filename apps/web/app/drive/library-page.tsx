@@ -169,7 +169,7 @@ export function LibraryPage({
           {active.error.message}
         </p>
       ) : active.isPending ? (
-        <EntrySkeleton view={view} titled={grouped} />
+        <EntrySkeleton view={view} head={grouped ? "title" : "columns"} />
       ) : !empty ? (
         <EntriesView
           view={view}
