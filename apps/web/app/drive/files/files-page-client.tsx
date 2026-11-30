@@ -32,10 +32,14 @@ import { folderOrder, sortEntries } from "./entry-sort";
 import { ListSections } from "./list-sections";
 import { EntryColumns } from "./entry-columns";
 
-/** A folder's columns without groups: when each item changed, and its size. */
+/**
+ * A folder's columns without groups: when each item changed, and its size; on a phone, when.
+ * Names in one folder never repeat, so no row names its folder.
+ */
 const folderColumns: EntryColumns = {
   location: null,
   when: { kind: "modified" },
+  phone: true,
 };
 import { FolderError } from "./folder-error";
 import { FolderForbidden } from "./folder-forbidden";
@@ -397,7 +401,13 @@ export const FolderPane = memo(function FolderPane({
   const filters = folderFilters(prefs, updatePreferences);
   const details = useMemo(
     () =>
-      foldersFirst ? null : EntryColumns.details(folderColumns, { top, now }),
+      foldersFirst
+        ? null
+        : EntryColumns.details(folderColumns, {
+            top,
+            repeated: new Set(),
+            now,
+          }),
     [foldersFirst, top, now],
   );
 

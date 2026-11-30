@@ -109,11 +109,19 @@ export function LibraryPage({
         kind === "recent"
           ? { kind: "opened", at: (entry) => opened.get(entry.path) ?? null }
           : { kind: "modified" },
+      phone: true,
     };
   }, [kind, bookmarks.data]);
   const details = useMemo(
-    () => (grouped ? null : EntryColumns.details(columns, { top, now })),
-    [grouped, columns, top, now],
+    () =>
+      grouped
+        ? null
+        : EntryColumns.details(columns, {
+            top,
+            repeated: EntryColumns.repeatedNames(sections[0]?.entries ?? []),
+            now,
+          }),
+    [grouped, columns, top, sections, now],
   );
   const clashHandoff = useClashHandoff();
   const actions = useFileActions({

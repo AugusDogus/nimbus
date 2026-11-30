@@ -116,13 +116,15 @@ export function SearchResultsPage({
         ),
       },
       when: { kind: "modified" },
+      // Its rows name every item's folder already, with its matches marked.
+      phone: false,
     }),
     [byPath],
   );
   const top = useQuery(trpc.access.me.queryOptions()).data?.top ?? "";
   const [now] = useState(() => Date.now());
   const details = useMemo(
-    () => EntryColumns.details(columns, { top, now }),
+    () => EntryColumns.details(columns, { top, repeated: new Set(), now }),
     [columns, top, now],
   );
   const clashHandoff = useClashHandoff();

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, Folder } from "lucide-react";
 import type { ReactNode } from "react";
 import { ByteSize } from "@/lib/byte-size";
 import { BreadcrumbTrail } from "./breadcrumb-trail";
@@ -7,9 +7,10 @@ import type { FileEntry } from "./types";
 import { When } from "./when";
 
 /**
- * What a list shows beside each name while it is not grouped, on a computer: sortable columns,
+ * What a list shows beside each name while it is not grouped. On a computer: sortable columns,
  * with the folder each item is in where the list gathers items from many (Recent, Starred,
- * Shared, search results).
+ * Shared, search results). On a phone: one line, when at the right, and an item's folder only
+ * where another item in the list has the same name.
  */
 export type EntryColumns = {
   /**
@@ -24,6 +25,8 @@ export type EntryColumns = {
   when:
     | { kind: "opened"; at: (entry: FileEntry) => number | null }
     | { kind: "modified" };
+  /** Whether a phone's row shows when and repeated names' folders; a search shows its own. */
+  phone: boolean;
 };
 
 /** The orders a column's header gives, first press first; another press gives the second. */
@@ -127,12 +130,14 @@ function Header({
   );
 }
 
-/** What follows a row's name: its cells, on a computer. */
+/** What follows a row's name: its cells on a computer, and on a phone its line's rest. */
 function details(
   columns: EntryColumns,
   context: {
     /** The account's top folder, which locations name Files. */
     top: string;
+    /** Names more than one item in the list has (see `repeatedNames`). */
+    repeated: ReadonlySet<string>;
     now: number;
   },
 ) {
@@ -147,6 +152,22 @@ function details(
     const where = BreadcrumbTrail.spell(folder, context.top);
     return (
       <>
+        {columns.phone && context.repeated.has(entry.name) && (
+          <span
+            title={where}
+            className="flex min-w-[3em] shrink items-center gap-1 overflow-hidden text-[13px] text-muted-foreground md:hidden"
+          >
+            <Folder aria-hidden className="size-3 shrink-0" />
+            <span className="truncate">
+              {BreadcrumbTrail.name(folder, context.top)}
+            </span>
+          </span>
+        )}
+        {columns.phone && at !== null && (
+          <span className="ml-auto shrink-0 pl-3 text-[13px] tabular-nums text-muted-foreground md:hidden">
+            {When.short(at, context.now)}
+          </span>
+        )}
         {keys(columns).map((key) =>
           key === "location" ? (
             <span
@@ -179,4 +200,15 @@ function details(
   };
 }
 
-export const EntryColumns = { Header, details } as const;
+/** The names more than one of `entries` has. */
+function repeatedNames(entries: readonly Pick<FileEntry, "name">[]) {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const { name } of entries) {
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  return repeated;
+}
+
+export const EntryColumns = { Header, details, repeatedNames } as const;
