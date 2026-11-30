@@ -93,6 +93,23 @@ test("steps through a folder's previews and renders text formats", async ({
   ).toBeVisible();
 });
 
+test("a listing with files loads the preview's code before any preview opens", async ({
+  page,
+  context,
+}) => {
+  const folder = `preload-${randomUUID()}`;
+  await (await client(context)).files.createFolder.mutate({ name: folder });
+  await writeFile(path.join(await dataRoot(), folder, "note.txt"), "x");
+  const previewCode = page.waitForRequest((request) =>
+    /preview-dialog-body/.test(request.url()),
+  );
+  await page.goto(`/browse/${folder}`);
+  await expect(
+    page.locator('[data-entry-name="note.txt"]').filter({ visible: true }),
+  ).toBeVisible();
+  await previewCode;
+});
+
 test("edits text files and refuses to overwrite a concurrent change", async ({
   page,
   context,

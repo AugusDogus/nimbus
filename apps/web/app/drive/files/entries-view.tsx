@@ -3,6 +3,7 @@ import { lazyComponent } from "@/components/lazy-component";
 import { useNavigate } from "@tanstack/react-router";
 import {
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -22,7 +23,7 @@ import { EntryRow, type EntryRowHandlers } from "./entry-row";
 import { EditEntryDialog, type EntryDialog } from "./entry-dialogs";
 import { commandFor, typeaheadMatch } from "./entry-keys";
 import { EntryLayout, entryGeometry, type EntrySection } from "./entry-layout";
-import { PreviewDialog } from "./preview-dialog";
+import { PreviewDialog, preloadPreview } from "./preview-dialog";
 import { Selection } from "./selection";
 import { SelectionBar } from "./selection-bar";
 import { FileEntry } from "./types";
@@ -137,6 +138,18 @@ export function EntriesView({
       previewing ? layout.entries.filter((entry) => entry.type === "file") : [],
     [previewing, layout.entries],
   );
+  // A listing with files loads the preview's code once it has settled, so the first preview
+  // opens at once.
+  const hasFiles = layout.entries.some((entry) => entry.type === "file");
+  useEffect(() => {
+    if (!hasFiles) return;
+    const timer = setTimeout(() => {
+      if ("requestIdleCallback" in window)
+        requestIdleCallback(preloadPreview, { timeout: 1000 });
+      else preloadPreview();
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [hasFiles]);
   const [menu, setMenu] = useState<EntryMenu | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   // The shortcut help loads when first opened, and stays mounted so it can animate closed.
@@ -631,6 +644,9 @@ export function EntriesView({
             open({ action: "preview", entry });
           }}
           onPointerDown={onContainerPointerDown}
+          // Sooner still when a row is pointed at or focused.
+          onPointerOver={preloadPreview}
+          onFocus={preloadPreview}
         >
           {rendered.map((rowIndex) => {
             const row = layout.rows[rowIndex];
