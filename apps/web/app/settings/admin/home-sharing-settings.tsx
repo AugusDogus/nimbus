@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { queryClient, trpcClient } from "@/lib/trpc";
 import type { AdminConfirmation } from "./admin-confirmation-dialog";
-import { SettingsSection } from "../settings-section";
+import { describeSwitch, SettingsSection } from "../settings-section";
 import { DriveRoot } from "@nimbus/api/drive-root";
 
 const queryKey = ["admin", "home-container-sharing"];
@@ -16,16 +16,6 @@ type Entry = {
   kind: "grant" | "link" | "uploadLink";
   id: string;
   label: string;
-};
-
-/**
- * Fluid Functionalism's switch is a labelled row and puts other props on the row, not on the
- * switch: this points the switch itself at its hint, so a screen reader reads it on focus.
- */
-const describeSwitch = (hintId: string) => (row: HTMLDivElement | null) => {
-  row
-    ?.querySelector('[role="switch"]')
-    ?.setAttribute("aria-describedby", hintId);
 };
 
 const place = (path: string) => (path ? `"${path}"` : DriveRoot.label);

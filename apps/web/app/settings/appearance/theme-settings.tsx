@@ -26,6 +26,7 @@ import { ThemePreferences, type ThemeChange } from "@/lib/theme-preferences";
 import { VsCodeTheme, type ThemeResult } from "@/lib/vscode-theme";
 import { ThemeSearch } from "./theme-search";
 import { AppearanceModes, ThemeLibrary } from "./theme-library";
+import { ListSettings } from "./list-settings";
 import { lazyComponent } from "@/components/lazy-component";
 import { CodeLoad } from "@/lib/code-load";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -202,6 +203,7 @@ export function ThemeSettings() {
         </p>
       </div>
       <IconThemeSettings />
+      <ListSettings />
       <input
         ref={input}
         type="file"

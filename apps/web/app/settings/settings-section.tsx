@@ -56,3 +56,14 @@ export function SettingsRow({
     </div>
   );
 }
+
+/**
+ * Fluid Functionalism's switch is a labelled row and puts other props on the row, not on the
+ * switch: this points the switch itself at its hint, so a screen reader reads it on focus.
+ */
+export const describeSwitch =
+  (hintId: string) => (row: HTMLDivElement | null) => {
+    row
+      ?.querySelector('[role="switch"]')
+      ?.setAttribute("aria-describedby", hintId);
+  };
