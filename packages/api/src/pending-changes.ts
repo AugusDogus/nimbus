@@ -279,8 +279,10 @@ async function forgetTrashItem(
   store: Pick<DriveStore, "removePendingChange">,
   trashId: string,
 ) {
-  await store.removePendingChange(trashMarker(trashId));
-  await store.removePendingChange(restoreMarker(trashId));
+  await Promise.all([
+    store.removePendingChange(trashMarker(trashId)),
+    store.removePendingChange(restoreMarker(trashId)),
+  ]);
 }
 
 /** One line per recovered change, for the server log. */

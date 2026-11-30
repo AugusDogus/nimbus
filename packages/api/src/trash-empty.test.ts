@@ -89,6 +89,54 @@ describe("emptying trash", () => {
     expect(await caller().trash.list()).toHaveLength(1);
   });
 
+  it("deletes several items at once, so their records are removed in shared commits", async () => {
+    for (let index = 0; index < 40; index++)
+      await writeFile(path.join(root, `shared/${index}.txt`), "x");
+    for (let index = 0; index < 40; index++)
+      await caller().files.delete({ path: `shared/${index}.txt` });
+    const removeTrash = memory.store.removeTrash;
+    let running = 0;
+    let most = 0;
+    memory.store.removeTrash = async (id) => {
+      most = Math.max(most, ++running);
+      await Bun.sleep(1);
+      running--;
+      return removeTrash(id);
+    };
+    expect(await caller().trash.empty({ ids: await ids() })).toEqual({
+      deleted: 40,
+    });
+    expect(most).toBeGreaterThan(1);
+    expect(await caller().trash.list()).toEqual([]);
+  });
+
+  it("stops at an item it cannot delete, says how many were deleted, and keeps the rest", async () => {
+    for (let index = 0; index < 40; index++)
+      await writeFile(path.join(root, `shared/${index}.txt`), "x");
+    for (let index = 0; index < 40; index++)
+      await caller().files.delete({ path: `shared/${index}.txt` });
+    const all = await caller().trash.list();
+    const broken = all[3];
+    if (!broken) throw new Error("Nothing reached trash.");
+    const removeTrash = memory.store.removeTrash;
+    memory.store.removeTrash = async (id) => {
+      if (id === broken.id) throw new Error("disk I/O error");
+      return removeTrash(id);
+    };
+    const error = await caller()
+      .trash.empty({ ids: all.map((item) => item.id) })
+      .then(
+        () => null,
+        (caught: unknown) => caught,
+      );
+    const left = await caller().trash.list();
+    expect(left.map((item) => item.id)).toContain(broken.id);
+    expect(error).toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+      message: `Emptied ${all.length - left.length} of 40 trash items, then could not delete "${broken.path}". The remaining items are still in trash. Try again, and check the server log if it keeps failing.`,
+    });
+  });
+
   it("takes at most 5,000 ids per request", async () => {
     const ids = Array.from({ length: 5_001 }, () => crypto.randomUUID());
     await expect(caller().trash.empty({ ids })).rejects.toThrow();
