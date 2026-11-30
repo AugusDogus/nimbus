@@ -11,9 +11,27 @@ import { DriveRoot } from "@nimbus/api/drive-root";
  * The access an archive is read with, as of now: it checks again that the session, link or
  * connection that started the download is still valid and returns the account's current
  * permissions, or throws once they are gone. A folder download can run for hours, also on a
- * server that is draining, so it asks before every folder it lists and every file it adds.
+ * server that is draining, so it keeps asking as it goes (see `recheckMs`).
  */
 export type ArchiveAccess = () => Promise<Access>;
+
+/**
+ * How long an archive goes on with the access it last checked. Asking for every folder and file
+ * looked the session and permissions up thousands of times a second for a folder of small
+ * files, most of a download's CPU; a withdrawn permission or ended session now stops the
+ * archive within a second instead, before any file opened after that.
+ */
+const recheckMs = 1_000;
+
+/** `current`, asked again only once `recheckMs` has passed since it was last asked. */
+function recheckedEvery(current: ArchiveAccess, now: () => number) {
+  let last: { at: number; access: Promise<Access> } | null = null;
+  return () => {
+    const at = now();
+    if (!last || at - last.at >= recheckMs) last = { at, access: current() };
+    return last.access;
+  };
+}
 
 /**
  * One member of a ZIP: a folder marker or a file read from disk. Names use `/` separators. A
@@ -79,13 +97,16 @@ export async function folderRoot(relative: string) {
  * Walk the requested items breadth first, yielding readable entries. A root
  * named "" contributes its contents at the top level. Removed entries are skipped. Access is
  * checked again before each folder is listed and each file is yielded, and each file checks it
- * once more when the archive opens it (`authorize`); once it is gone, the walk or the open
+ * once more when the archive opens it (`authorize`), each time against access asked for within
+ * the last second (`now` is the clock, in milliseconds); once it is gone, the walk or the open
  * throws, which ends the archive.
  */
 export async function* archiveEntries(
   roots: readonly { relative: string; name: string; isDirectory: boolean }[],
-  current: ArchiveAccess,
+  asked: ArchiveAccess,
+  now: () => number = () => performance.now(),
 ): AsyncGenerator<ArchiveEntry> {
+  const current = recheckedEvery(asked, now);
   const dataRoot = getDataRoot();
   for (const root of roots) {
     (await current()).require(root.relative, "read");

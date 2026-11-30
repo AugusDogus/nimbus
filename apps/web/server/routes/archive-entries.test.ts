@@ -41,7 +41,7 @@ describe("archive entries", () => {
     else process.env.NIMBUS_DATA_ROOT = previousRoot;
   });
 
-  it("checks access again before each member, and ends once it is withdrawn", async () => {
+  it("checks access again as it goes, and ends within a second once it is withdrawn", async () => {
     memory.grants.set("reader-docs", {
       id: "reader-docs",
       subject: { type: "user", id: "reader" },
@@ -50,19 +50,23 @@ describe("archive entries", () => {
     });
     const access = async () => getAccess(memory.store, "reader");
     const roots = await resolveArchiveRoots(["docs"], await access());
+    let now = 0;
     const seen: string[] = [];
     const walking = (async () => {
-      for await (const entry of archiveEntries(roots, access)) {
+      for await (const entry of archiveEntries(roots, access, () => now)) {
         seen.push(entry.name);
         // Withdrawn once the archive has started: what is not yet read must stay unread.
-        if (entry.name === "docs/") memory.grants.delete("reader-docs");
+        if (entry.name === "docs/") {
+          memory.grants.delete("reader-docs");
+          now += 1_000;
+        }
       }
     })();
     await expect(walking).rejects.toThrow();
     expect(seen).toEqual(["docs/"]);
   });
 
-  it("ends when the session or link that started it is gone", async () => {
+  it("ends within a second when the session or link that started it is gone", async () => {
     const roots = await resolveArchiveRoots(
       ["docs"],
       await getAccess(memory.store, "user-1"),
@@ -72,15 +76,46 @@ describe("archive entries", () => {
       if (!signedIn) throw new Error("Signed out.");
       return getAccess(memory.store, "user-1");
     };
+    let now = 0;
     const seen: string[] = [];
     const walking = (async () => {
-      for await (const entry of archiveEntries(roots, access)) {
+      for await (const entry of archiveEntries(roots, access, () => now)) {
         seen.push(entry.name);
         signedIn = false;
+        now += 1_000;
       }
     })();
     await expect(walking).rejects.toThrow("Signed out.");
     expect(seen).toEqual(["docs/"]);
+  });
+
+  it("asks for access at most once a second, not for every folder and file", async () => {
+    const roots = await resolveArchiveRoots(
+      ["docs", "other"],
+      await getAccess(memory.store, "user-1"),
+    );
+    let asked = 0;
+    const access = async () => {
+      asked++;
+      return getAccess(memory.store, "user-1");
+    };
+    let now = 0;
+    const walk = async () => {
+      for await (const entry of archiveEntries(roots, access, () => now))
+        if (entry.type === "file") await entry.authorize();
+    };
+    await walk();
+    expect(asked).toBe(1);
+    // A second later, the next folder or file asks again.
+    asked = 0;
+    const walking = archiveEntries(roots, access, () => now);
+    await walking.next();
+    now += 999;
+    await walking.next();
+    expect(asked).toBe(1);
+    now += 1;
+    await walking.next();
+    expect(asked).toBe(2);
   });
 
   it("places each selected item at the top level and walks folders", async () => {
