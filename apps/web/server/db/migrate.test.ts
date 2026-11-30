@@ -251,6 +251,31 @@ test("upgrading discards inode-keyed version records, which cannot be mapped to 
   );
 });
 
+test("upgrading keeps folders ungrouped for an account that had turned grouping by type off", async () => {
+  const files = (await readdir(migrationsFolder))
+    .filter((name) => name.endsWith(".sql"))
+    .sort();
+  const grouping = files.findIndex((name) => name.includes("list_grouping"));
+  for (const name of files.slice(0, grouping)) await runMigration(name);
+  client.run(
+    "INSERT INTO user (id, name, email, role) VALUES ('sam', 'Sam', 'sam@example.test', 'admin'), ('alex', 'Alex', 'alex@example.test', 'user')",
+  );
+  client.run(
+    "INSERT INTO nimbus_user_preferences (user_id, view, sort_field, sort_direction, group_by_type) VALUES ('sam', 'list', 'name', 'asc', 0), ('alex', 'list', 'name', 'asc', 1)",
+  );
+  for (const name of files.slice(grouping)) await runMigration(name);
+  expect(
+    client
+      .query(
+        "SELECT user_id, group_lists, list_grouping FROM nimbus_user_preferences ORDER BY user_id",
+      )
+      .values(),
+  ).toEqual([
+    ["alex", 1, "{}"],
+    ["sam", 1, '{"files":"none"}'],
+  ]);
+});
+
 test("the schema declares every table the migrations create", () => {
   migrateDatabase(client);
   const created = client

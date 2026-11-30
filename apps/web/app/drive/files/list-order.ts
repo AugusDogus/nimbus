@@ -97,7 +97,7 @@ const apply = <T extends FileEntry>(
     : sortEntries(entries, {
         sortField: order.by.field,
         sortDirection: order.by.direction,
-        groupByType: false,
+        foldersFirst: false,
       });
 
 export const ListOrder = { forPage, defaults, pick, param, apply } as const;

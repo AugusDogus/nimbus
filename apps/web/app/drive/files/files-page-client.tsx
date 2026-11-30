@@ -28,7 +28,7 @@ import { FileBreadcrumbs } from "./breadcrumbs";
 import { capabilitiesQueryOptions } from "./capabilities";
 import { TransferDialog } from "./entry-dialogs";
 import { EntriesView } from "./entries-view";
-import { sortEntries } from "./entry-sort";
+import { folderOrder, sortEntries } from "./entry-sort";
 import { FolderError } from "./folder-error";
 import { FolderForbidden } from "./folder-forbidden";
 import { FiltersRow, folderFilters } from "./filters-row";
@@ -381,13 +381,14 @@ export const FolderPane = memo(function FolderPane({
   }, [currentPath, isAuthed, recordVisit]);
 
   const sortedEntries = useMemo(
-    () => sortEntries(entries, prefs),
+    () => sortEntries(entries, folderOrder(prefs)),
     [entries, prefs],
   );
+  const foldersFirst = folderOrder(prefs).foldersFirst;
 
   const sections = useMemo(
     () =>
-      prefs.groupByType
+      foldersFirst
         ? [
             {
               title: "Folders",
@@ -399,7 +400,7 @@ export const FolderPane = memo(function FolderPane({
             },
           ]
         : [{ title: "", entries: sortedEntries }],
-    [prefs.groupByType, sortedEntries],
+    [foldersFirst, sortedEntries],
   );
   // While the next folder loads, the previous folder stays on screen. Keep restoring and saving
   // scroll positions for the folder actually shown.

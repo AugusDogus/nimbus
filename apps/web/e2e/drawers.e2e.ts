@@ -85,7 +85,8 @@ test("the sort drawer tells screen readers which choices are on", async ({
     view: "list",
     sortField: "name",
     sortDirection: "asc",
-    groupByType: true,
+    groupLists: true,
+    listGrouping: {},
   });
   await page.goto("/");
   await page

@@ -10,6 +10,7 @@ import { fetchFileList } from "@/lib/file-list";
 import { queryClient } from "@/lib/trpc";
 import { trpcErrorCode } from "@/lib/trpc-error";
 
+import { folderOrder } from "./entry-sort";
 import { prepareEntryIcons } from "./file-icons";
 import { prefsQueryOptions } from "./use-file-preferences";
 import type { FileEntry } from "./types";
@@ -28,11 +29,8 @@ export const fileListQueryOptions = (path: string, includeStats: boolean) =>
     queryFn: async () => {
       const entries = await fetchFileList(path, includeStats);
       // With the page's order, so the first screen's icons are the ones awaited.
-      await prepareEntryIcons(
-        entries,
-        path,
-        queryClient.getQueryData(prefsQueryOptions.queryKey),
-      );
+      const prefs = queryClient.getQueryData(prefsQueryOptions.queryKey);
+      await prepareEntryIcons(entries, path, prefs && folderOrder(prefs));
       return entries;
     },
     // A missing folder stays missing, and a refused one refused: say so at once, not after retries.

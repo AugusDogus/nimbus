@@ -21,7 +21,8 @@ const prefs = (view: "list" | "grid") =>
     view,
     sortField: "name",
     sortDirection: "asc",
-    groupByType: false,
+    groupLists: true,
+    listGrouping: { files: "none" },
   }) as const;
 
 const folder = (data: Bootstrap, path = "/browse/Notes") =>

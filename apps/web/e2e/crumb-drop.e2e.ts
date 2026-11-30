@@ -356,7 +356,8 @@ for (const [width, view] of [
       view,
       sortField: "name",
       sortDirection: "asc",
-      groupByType: true,
+      groupLists: true,
+      listGrouping: {},
     });
     await rpc.files.createFolder.mutate({ name: top });
     leftAtRoot.push(top);
@@ -409,7 +410,8 @@ for (const [width, view] of [
       view: "list",
       sortField: "name",
       sortDirection: "asc",
-      groupByType: true,
+      groupLists: true,
+      listGrouping: {},
     });
   });
 
@@ -466,7 +468,8 @@ test("a drag starts only from the item that was pressed, even when the list move
     view: "list",
     sortField: "name",
     sortDirection: "asc",
-    groupByType: true,
+    groupLists: true,
+    listGrouping: {},
   });
   await rpc.files.createFolder.mutate({ name: top });
   leftAtRoot.push(top);

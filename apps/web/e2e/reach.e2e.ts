@@ -365,7 +365,8 @@ for (const view of FileAction.views)
       view: view === "files grid" ? "grid" : "list",
       sortField: "name",
       sortDirection: "asc",
-      groupByType: true,
+      groupLists: true,
+      listGrouping: {},
     });
     // Shared with me is seen by the member the items were shared with.
     const member =
@@ -445,7 +446,8 @@ test("every split view action is reachable where the split rule offers it", asyn
     view: "list",
     sortField: "name",
     sortDirection: "asc",
-    groupByType: true,
+    groupLists: true,
+    listGrouping: {},
   });
   const problems: string[] = [];
   for (const size of sizesFor(testInfo.project.name)) {

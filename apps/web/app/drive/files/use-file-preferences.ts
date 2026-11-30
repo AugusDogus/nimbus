@@ -8,7 +8,8 @@ const defaultPreferences: UserPreferences = {
   view: "list",
   sortField: "name",
   sortDirection: "asc",
-  groupByType: true,
+  groupLists: true,
+  listGrouping: {},
 };
 
 export const prefsQueryOptions = queryOptions<UserPreferences>({

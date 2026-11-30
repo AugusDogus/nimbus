@@ -89,7 +89,8 @@ test.describe("dragging", () => {
       view: "list",
       sortField: "name",
       sortDirection: "asc",
-      groupByType: true,
+      groupLists: true,
+      listGrouping: {},
     });
   });
 

@@ -23,7 +23,8 @@ for (const view of ["list", "grid"] as const) {
       view,
       sortField: "name",
       sortDirection: "asc",
-      groupByType: true,
+      groupLists: true,
+      listGrouping: {},
     });
     await rpc.files.createFolder.mutate({ name: root });
     await rpc.files.createFolder.mutate({ path: root, name: destination });

@@ -122,7 +122,8 @@ test.describe("moves whose answers arrive late", () => {
       view: "list",
       sortField: "name",
       sortDirection: "asc",
-      groupByType: true,
+      groupLists: true,
+      listGrouping: {},
     });
   });
 
@@ -338,7 +339,8 @@ test("keeps a multi-destination report while Details is open, then lets it go", 
     view: "list",
     sortField: "name",
     sortDirection: "asc",
-    groupByType: true,
+    groupLists: true,
+    listGrouping: {},
   });
   await page.goto(href(`${drive.top}/docs`));
   await select(page, ["a.txt", "b.txt"]);

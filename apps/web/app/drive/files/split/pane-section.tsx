@@ -7,6 +7,7 @@ import {
   DropdownTrigger,
 } from "@/components/ui/dropdown";
 import { MenuItem } from "@/components/ui/menu-item";
+import { ListGrouping } from "../list-grouping";
 import { SortOption } from "../sort-option";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -87,6 +88,7 @@ function PaneViewMenu({
   // Rows are numbered in order: the sort options first, then these. Their menu merges the checked
   // backgrounds of rows numbered one after the other, so a number is skipped between groups.
   const sorts = SortOption.all.length;
+  const grouped = ListGrouping.resolve(prefs, "files") === "group";
   const rows = {
     group: sorts + 1,
     list: sorts + 3,
@@ -95,7 +97,7 @@ function PaneViewMenu({
   };
   const checked = [
     SortOption.all.findIndex((option) => SortOption.value(option) === sort),
-    ...(prefs.groupByType ? [rows.group] : []),
+    ...(grouped ? [rows.group] : []),
     prefs.view === "list" ? rows.list : rows.grid,
   ];
   return (
@@ -141,9 +143,11 @@ function PaneViewMenu({
         <MenuItem
           index={rows.group}
           label="Group by type"
-          checked={prefs.groupByType}
+          checked={grouped}
           onSelect={() =>
-            updatePreferences({ groupByType: !prefs.groupByType })
+            updatePreferences(
+              ListGrouping.choose(prefs, "files", grouped ? "none" : "group"),
+            )
           }
         />
         <DropdownSeparator />

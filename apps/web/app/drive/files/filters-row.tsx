@@ -23,6 +23,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 
 import type { LucideIcon } from "lucide-react";
 import type { UserPreferences } from "@nimbus/api/context";
+import { ListGrouping } from "./list-grouping";
 import { SortOption } from "./sort-option";
 import { SplitRoom } from "./split-room";
 import { cn } from "@/lib/utils";
@@ -83,8 +84,11 @@ export function folderFilters(
       onChange: (view) => updatePreferences({ view }),
     },
     group: {
-      on: prefs.groupByType,
-      onChange: (on) => updatePreferences({ groupByType: on }),
+      on: ListGrouping.resolve(prefs, "files") === "group",
+      onChange: (on) =>
+        updatePreferences(
+          ListGrouping.choose(prefs, "files", on ? "group" : "none"),
+        ),
     },
   };
 }

@@ -52,7 +52,8 @@ test.beforeEach(async ({ context }) => {
     view: "list",
     sortField: "name",
     sortDirection: "asc",
-    groupByType: true,
+    groupLists: true,
+    listGrouping: {},
   });
 });
 
@@ -333,7 +334,8 @@ test("renders large folders as a window and keeps keyboard focus and scroll posi
     view: "list",
     sortField: "name",
     sortDirection: "asc",
-    groupByType: false,
+    groupLists: true,
+    listGrouping: { files: "none" },
   });
   const names = Array.from(
     { length: 2000 },
@@ -746,7 +748,8 @@ test("Tab reaches an entry on screen after scrolling a long folder", async ({
     view: "list",
     sortField: "name",
     sortDirection: "asc",
-    groupByType: false,
+    groupLists: true,
+    listGrouping: { files: "none" },
   });
   const names = Array.from(
     { length: 500 },

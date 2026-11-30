@@ -1,4 +1,5 @@
 import type { UserPreferences } from "@nimbus/api/context";
+import { ListGrouping } from "../list-grouping";
 import { SplitLayout } from "../split-layout";
 
 /**
@@ -23,7 +24,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 function prefsOf(value: unknown): UserPreferences | null {
   if (!isRecord(value)) return null;
-  const { view, sortField, sortDirection, groupByType } = value;
+  const { view, sortField, sortDirection, groupLists } = value;
   if (view !== "list" && view !== "grid") return null;
   if (
     sortField !== "name" &&
@@ -33,8 +34,10 @@ function prefsOf(value: unknown): UserPreferences | null {
   )
     return null;
   if (sortDirection !== "asc" && sortDirection !== "desc") return null;
-  if (typeof groupByType !== "boolean") return null;
-  return { view, sortField, sortDirection, groupByType };
+  if (typeof groupLists !== "boolean") return null;
+  const listGrouping = ListGrouping.parseChoices(value.listGrouping);
+  if (!listGrouping) return null;
+  return { view, sortField, sortDirection, groupLists, listGrouping };
 }
 
 /** What was stored, or nothing usable: storage can be blocked, cleared, or hold another shape. */

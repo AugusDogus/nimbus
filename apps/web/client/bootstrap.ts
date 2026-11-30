@@ -5,6 +5,7 @@ import type { WebRouter } from "@/server/web-router";
 import { trpc } from "@/lib/trpc";
 import { sessionQuery, type SignedIn } from "@/lib/session-query";
 import { prefsQueryOptions } from "@/app/drive/files/use-file-preferences";
+import { ListGrouping } from "@/app/drive/files/list-grouping";
 import { inlineJson, readInlineJson } from "@/lib/inline-json";
 import type { IconChoice } from "@/lib/icon-choice";
 
@@ -61,8 +62,9 @@ function parseMe(value: unknown): Me | undefined {
 }
 
 function parsePrefs(value: unknown): UserPreferences | undefined {
-  if (!isRecord(value) || typeof value.groupByType !== "boolean")
+  if (!isRecord(value) || typeof value.groupLists !== "boolean")
     return undefined;
+  const listGrouping = ListGrouping.parseChoices(value.listGrouping);
   const view = oneOf(value.view, ["list", "grid"] as const);
   const sortField = oneOf(value.sortField, [
     "name",
@@ -71,8 +73,14 @@ function parsePrefs(value: unknown): UserPreferences | undefined {
     "size",
   ] as const);
   const sortDirection = oneOf(value.sortDirection, ["asc", "desc"] as const);
-  return view && sortField && sortDirection
-    ? { view, sortField, sortDirection, groupByType: value.groupByType }
+  return view && sortField && sortDirection && listGrouping
+    ? {
+        view,
+        sortField,
+        sortDirection,
+        groupLists: value.groupLists,
+        listGrouping,
+      }
     : undefined;
 }
 

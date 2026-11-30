@@ -89,7 +89,8 @@ test.beforeEach(async ({ context, page, isMobile }) => {
     view: "list",
     sortField: "name",
     sortDirection: "asc",
-    groupByType: true,
+    groupLists: true,
+    listGrouping: {},
   });
 });
 

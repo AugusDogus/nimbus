@@ -32,7 +32,11 @@ export const userPreferences = createTable("user_preferences", {
   view: text("view").notNull(),
   sortField: text("sort_field").notNull(),
   sortDirection: text("sort_direction").notNull(),
-  groupByType: integer("group_by_type", { mode: "boolean" }).notNull(),
+  groupLists: integer("group_lists", { mode: "boolean" })
+    .default(true)
+    .notNull(),
+  /** The lists with a grouping of their own: JSON, as `UserPreferences.listGrouping`. */
+  listGrouping: text("list_grouping").default("{}").notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
     .$onUpdate(() => /* @__PURE__ */ new Date())

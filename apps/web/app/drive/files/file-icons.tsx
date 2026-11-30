@@ -1,12 +1,8 @@
 import { useSyncExternalStore } from "react";
-import type { UserPreferences } from "@nimbus/api/context";
 import { CodeLoad } from "@/lib/code-load";
 import type { FileEntry } from "./types";
 
-type SortOrder = Pick<
-  UserPreferences,
-  "sortField" | "sortDirection" | "groupByType"
->;
+import type { EntryOrder } from "./entry-sort";
 
 export type EntryIconProps = {
   type: string;
@@ -52,7 +48,7 @@ const load = () =>
 export const prepareEntryIcons = (
   entries: readonly FileEntry[],
   folder: string,
-  order: SortOrder | undefined,
+  order: EntryOrder | undefined,
 ) =>
   load()
     .then((module) => module.prepareEntries(entries, folder, order))

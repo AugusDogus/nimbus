@@ -44,7 +44,7 @@ import { cn } from "@/lib/utils";
 import { DriveRoot } from "@nimbus/api/drive-root";
 import { BreadcrumbTrail } from "../breadcrumb-trail";
 import { DropTarget } from "../drop-target";
-import { sortEntries } from "../entry-sort";
+import { folderOrder, sortEntries } from "../entry-sort";
 import { TransferReport } from "../transfer-report";
 import type { TransferOperation, TransferResult } from "../transfer-result";
 import type { FileEntry } from "../types";
@@ -294,7 +294,7 @@ export function DestinationPicker({
   const folderRows = useMemo(() => {
     if (browsed === null || !listing.data) return [];
     const folders = listing.data.filter((entry) => entry.type === "dir");
-    return (prefs ? sortEntries(folders, prefs) : folders).map(
+    return (prefs ? sortEntries(folders, folderOrder(prefs)) : folders).map(
       (entry): FolderRow => ({
         path: entry.path,
         name: entry.name,

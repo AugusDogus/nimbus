@@ -270,7 +270,8 @@ test("keeps sorting controls and the final row reachable while scrolling", async
     view: "list",
     sortField: "name",
     sortDirection: "asc",
-    groupByType: true,
+    groupLists: true,
+    listGrouping: {},
   });
   await rpc.files.createFolder.mutate({ name: folder });
   for (let index = 0; index < 40; index += 1) {
