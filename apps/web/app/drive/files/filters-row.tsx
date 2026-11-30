@@ -31,7 +31,7 @@ import { Tooltip } from "@/components/ui/tooltip";
 
 import type { UserPreferences } from "@nimbus/api/context";
 import { GroupBy } from "./group-by";
-import type { SortChoice } from "./sort-choice";
+import { SortChoice } from "./sort-choice";
 import { SortOption } from "./sort-option";
 import { SplitRoom } from "./split-room";
 import { cn } from "@/lib/utils";
@@ -260,20 +260,28 @@ export function FiltersRow({
 }
 
 /**
- * The listing's orders, and below them its grouping where it has one, in one menu. A choice of
- * either closes it, as a choice from a list does.
+ * The listing's keys, the chosen key's orders where it has more than one, and below them its
+ * grouping where it has one, in one menu. A choice of any closes it, as a choice from a list does.
  */
 function SortMenu({ sort, group }: Pick<FiltersRowProps, "sort" | "group">) {
   const shape = useShape();
   const size = useSize("compact");
-  const selected =
-    sort.choices.find((choice) => choice.value === sort.value) ??
-    sort.choices[0];
-  // Rows are numbered in order; a number is skipped between the two kinds of choice, so their
-  // checked backgrounds stay apart.
-  const groupFirst = sort.choices.length + 1;
+  const selected = SortChoice.selected(sort.choices, sort.value);
+  const keys = SortChoice.keys(sort.choices);
+  const orders = SortChoice.orders(sort.choices, sort.value);
+  // Rows are numbered in order; a number is skipped between kinds of choice, so their checked
+  // backgrounds stay apart.
+  const orderFirst = keys.length + 1;
+  const groupFirst =
+    orders.length > 1 ? orderFirst + orders.length + 1 : orderFirst;
   const checked = [
-    sort.choices.findIndex((choice) => choice.value === sort.value),
+    keys.findIndex((key) => key.label === selected?.key),
+    ...(orders.length > 1
+      ? [
+          orderFirst +
+            orders.findIndex((order) => order.value === selected?.value),
+        ]
+      : []),
     ...(group ? [GroupBy.checkedIndex(group, groupFirst)] : []),
   ];
   const Icon = selected?.icon;
@@ -322,17 +330,37 @@ function SortMenu({ sort, group }: Pick<FiltersRowProps, "sort" | "group">) {
         className="max-w-[var(--available-width)]"
       >
         <DropdownLabel>Sort by</DropdownLabel>
-        {sort.choices.map((option, index) => (
+        {keys.map((key, index) => (
           <MenuItem
-            key={option.value}
+            key={key.label}
             index={index}
-            icon={option.icon}
-            label={option.label}
-            checked={option.value === sort.value}
+            icon={key.icon}
+            label={key.label}
+            checked={key.label === selected?.key}
             closeOnClick
-            onSelect={() => sort.onChange(option.value)}
+            // The key's natural order; choosing the chosen key again keeps its order.
+            onSelect={() => {
+              if (key.label !== selected?.key) sort.onChange(key.first.value);
+            }}
           />
         ))}
+        {orders.length > 1 && (
+          <>
+            <DropdownSeparator />
+            <DropdownLabel>Order</DropdownLabel>
+            {orders.map((order, offset) => (
+              <MenuItem
+                key={order.value}
+                index={orderFirst + offset}
+                icon={SortChoice.arrow(order)}
+                label={order.order}
+                checked={order.value === selected?.value}
+                closeOnClick
+                onSelect={() => sort.onChange(order.value)}
+              />
+            ))}
+          </>
+        )}
         {group && (
           <>
             <DropdownSeparator />

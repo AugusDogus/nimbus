@@ -1,4 +1,5 @@
 import type { LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import type { UserPreferences } from "@nimbus/api/context";
 
 /**
@@ -51,4 +52,8 @@ const orders = (
   return choices.filter((choice) => choice.key === key);
 };
 
-export const SortChoice = { selected, keys, orders } as const;
+/** An Order row's icon: down for an order that runs down, as a column title's arrow shows it. */
+const arrow = (choice: SortChoice): LucideIcon =>
+  choice.direction === "desc" ? ArrowDown : ArrowUp;
+
+export const SortChoice = { selected, keys, orders, arrow } as const;
