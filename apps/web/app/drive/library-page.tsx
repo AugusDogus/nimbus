@@ -1,8 +1,8 @@
 import { Link } from "@/components/link";
 import { useQuery } from "@tanstack/react-query";
 import { Clock, Star, Users } from "lucide-react";
-import type { ReactNode } from "react";
-import { trpcClient } from "@/lib/trpc";
+import { useMemo, useState, type ReactNode } from "react";
+import { trpc, trpcClient } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { PageLayout } from "@/components/page-layout";
 import { EntrySkeleton } from "./files/loading-skeleton";
@@ -21,6 +21,9 @@ import { useFileDrag } from "./files/use-file-drag";
 import { DriveRoot } from "@nimbus/api/drive-root";
 import { ListOrder } from "./files/list-order";
 import type { FileEntry } from "./files/types";
+import type { EntrySection } from "./files/entry-layout";
+import { ListGrouping } from "./files/list-grouping";
+import { ListSections } from "./files/list-sections";
 import { pageTitles, useListFilters } from "./list-filters";
 
 /** What a list page puts on a card: the tools after its title, its header row, its listing. */
@@ -30,7 +33,7 @@ export type ListCardParts = {
   body: ReactNode;
 };
 
-const empty = {
+const emptyText = {
   starred: {
     icon: Star,
     title: "No starred items",
@@ -59,7 +62,12 @@ export function LibraryPage({
   /** The card around the listing where the page has its own, as Shared's, around its tabs. */
   frame?: (parts: ListCardParts) => ReactNode;
 }) {
-  const { order, view, filters } = useListFilters(kind, sort);
+  const { order, prefs, filters } = useListFilters(kind, sort);
+  const view = prefs.view;
+  const grouped = ListGrouping.resolve(prefs, kind) === "group";
+  const top = useQuery(trpc.access.me.queryOptions()).data?.top ?? "";
+  // Recent's days are counted from when the page opened.
+  const [now] = useState(() => Date.now());
   const bookmarks = useQuery({
     queryKey: ["catalog", "bookmarks"],
     queryFn: () => trpcClient.catalog.bookmarks.query(),
@@ -71,12 +79,24 @@ export function LibraryPage({
     enabled: kind === "shared",
   });
   const active = kind === "shared" ? shared : bookmarks;
-  const entries: readonly FileEntry[] =
-    kind === "shared"
-      ? (shared.data ?? [])
-      : (bookmarks.data ?? []).filter(
-          (entry) => kind !== "starred" || entry.starred,
-        );
+  // In the page's order, then in groups where the list is grouped, each keeping that order.
+  const sections = useMemo((): EntrySection<FileEntry>[] => {
+    if (kind === "shared") {
+      const entries = ListOrder.apply(shared.data ?? [], order);
+      return grouped ? ListSections.byOwner(entries) : [{ title: "", entries }];
+    }
+    const entries = ListOrder.apply(
+      (bookmarks.data ?? []).filter(
+        (entry) => kind !== "starred" || entry.starred,
+      ),
+      order,
+    );
+    if (!grouped) return [{ title: "", entries }];
+    return kind === "recent"
+      ? ListSections.byDay(entries, now)
+      : ListSections.byFolder(entries, top);
+  }, [kind, shared.data, bookmarks.data, order, grouped, top, now]);
+  const empty = sections.every((section) => section.entries.length === 0);
   const clashHandoff = useClashHandoff();
   const actions = useFileActions({
     currentPath: "",
@@ -123,11 +143,11 @@ export function LibraryPage({
           {active.error.message}
         </p>
       ) : active.isPending ? (
-        <EntrySkeleton view={view} titled={false} />
-      ) : entries.length ? (
+        <EntrySkeleton view={view} titled={grouped} />
+      ) : !empty ? (
         <EntriesView
           view={view}
-          sections={[{ title: "", entries: ListOrder.apply(entries, order) }]}
+          sections={sections}
           actions={actions}
           drag={drag}
           restoreKey={`${kind}:${view}`}
@@ -139,7 +159,7 @@ export function LibraryPage({
         />
       ) : (
         <EmptyListing
-          {...empty[kind]}
+          {...emptyText[kind]}
           action={
             <Button variant="tertiary" render={<Link to="/" />}>
               Open {DriveRoot.label}

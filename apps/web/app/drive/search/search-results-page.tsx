@@ -47,7 +47,8 @@ export function SearchResultsPage({
   sort: string | undefined;
 }) {
   const search = useSearch(query, PAGE);
-  const { order, view, filters } = useListFilters("search", sort);
+  const { order, prefs, filters } = useListFilters("search", sort);
+  const view = prefs.view;
   // An order of its own needs every match. Until they have all loaded, or where there are too
   // many to load, the results stay in relevance order and the page says why.
   const sorting = order.by.kind !== "kept";

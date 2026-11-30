@@ -149,6 +149,8 @@ export function FilesSkeleton({
         title: string;
         /** Shared's tab, from the address. */
         tab: SharedTab;
+        /** Whether the list is grouped, so its first group's title shows. */
+        titled: boolean;
       };
 }) {
   const folder = page.kind === "folder";
@@ -255,7 +257,7 @@ export function FilesSkeleton({
                 inlineView="wide"
               />
             }
-            body={<EntrySkeleton view={page.view} titled={false} />}
+            body={<EntrySkeleton view={page.view} titled={page.titled} />}
           />
         ) : (
           <SharedFrame
@@ -277,7 +279,7 @@ export function FilesSkeleton({
           >
             <TabsContent value={page.tab}>
               {page.tab === "with-me" ? (
-                <EntrySkeleton view={page.view} titled={false} />
+                <EntrySkeleton view={page.view} titled={page.titled} />
               ) : page.tab === "links" ? (
                 <PublicLinksPending />
               ) : (

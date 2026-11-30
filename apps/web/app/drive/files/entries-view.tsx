@@ -669,7 +669,18 @@ export function EntriesView({
                   }
                   style={position}
                 >
-                  <h2 role="columnheader" className={EntryShape.title}>
+                  <h2
+                    role="columnheader"
+                    className={cn(
+                      EntryShape.title,
+                      row.mark && "flex items-center gap-2",
+                    )}
+                  >
+                    {row.mark === "person" && (
+                      <span aria-hidden className={EntryShape.titleMark}>
+                        {row.title.charAt(0).toUpperCase()}
+                      </span>
+                    )}
                     {row.title}
                   </h2>
                 </div>

@@ -6,6 +6,9 @@
 export const EntryShape = {
   /** A section's title, such as "Folders", in its row of `entryGeometry.header.height`. */
   title: "px-3 text-balance text-xs font-medium text-muted-foreground",
+  /** A person's initial before a section's title, as the account menu shows one. */
+  titleMark:
+    "flex size-4 shrink-0 items-center justify-center rounded-full bg-secondary text-[9px] font-semibold text-secondary-foreground",
   /** What every entry's link or button shares, in list and grid view. */
   entry:
     "w-full rounded-lg text-left [-webkit-touch-callout:none] focus-visible:outline-2 focus-visible:outline-ring",

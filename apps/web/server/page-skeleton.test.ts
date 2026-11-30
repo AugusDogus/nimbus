@@ -102,6 +102,35 @@ test("other files pages keep the title's place where they have one", () => {
   expect(page("/nowhere")).toBe("");
 });
 
+test("a list's skeleton holds its first group's title while the list is grouped", () => {
+  const at = (path: string, grouping: Bootstrap["prefs"]) =>
+    PageSkeleton.markup(
+      "files",
+      { folder: false, data: { session, prefs: grouping, me: me(false) } },
+      path,
+      null,
+      new URLSearchParams(),
+    );
+  const title = 'data-shape="section-title"';
+  const grouped = { ...prefs("list"), listGrouping: {} };
+  expect(at("/recent", grouped)).toContain(title);
+  expect(at("/starred", { ...grouped, groupLists: false })).not.toContain(
+    title,
+  );
+  expect(
+    at("/starred", {
+      ...grouped,
+      groupLists: false,
+      listGrouping: { starred: "group" },
+    }),
+  ).toContain(title);
+  expect(
+    at("/recent", { ...grouped, listGrouping: { recent: "none" } }),
+  ).not.toContain(title);
+  // Search results are never grouped.
+  expect(at("/search", grouped)).not.toContain(title);
+});
+
 test("Shared's skeleton shows its tabs and the chosen tab's placeholders, in the account's view", () => {
   const at = (view: "list" | "grid", params: Record<string, string>) =>
     PageSkeleton.markup(

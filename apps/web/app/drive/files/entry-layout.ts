@@ -36,7 +36,13 @@ function gridTrack(width: number): EntryTrack {
 
 /** A positioned row: a section title, or a run of consecutive entries (one in list view). */
 export type LayoutRow =
-  | { kind: "header"; title: string; top: number; height: number }
+  | {
+      kind: "header";
+      title: string;
+      mark: EntrySection<unknown>["mark"];
+      top: number;
+      height: number;
+    }
   | {
       kind: "entries";
       start: number;
@@ -75,6 +81,7 @@ function build<T>(
       rows.push({
         kind: "header",
         title: section.title,
+        mark: section.mark,
         top,
         height: entryGeometry.header.height,
       });

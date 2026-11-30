@@ -12,6 +12,7 @@ import {
   type FilesPageSkeleton,
 } from "@/app/page-skeletons";
 import { NavPlace } from "@/app/drive/files/nav-place";
+import { ListGrouping } from "@/app/drive/files/list-grouping";
 import { AppFrame } from "@/components/app-frame";
 import { PageLayout } from "@/components/page-layout";
 import type { PageKind } from "./route-preloads";
@@ -106,6 +107,10 @@ export const PageSkeleton = {
           ? TrashOrder.pick(sort ?? undefined).value
           : ListOrder.pick(shows, sort ?? undefined).value,
       tab: SharedTab.of(shows === "shared" ? params.get("tab") : null),
+      // Lists are grouped unless the account says otherwise.
+      titled:
+        (shows === "recent" || shows === "shared" || shows === "starred") &&
+        (prefs ? ListGrouping.resolve(prefs, shows) === "group" : true),
     };
     return cached(JSON.stringify(["page", account, place, other]), () => (
       <FilesSkeleton account={account} place={place} page={other} />

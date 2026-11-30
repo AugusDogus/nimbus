@@ -51,7 +51,7 @@ export function useListFilters(page: ListPage, sort: string | undefined) {
     order: useAddressSort(),
     view: (view) => updatePreferences({ view }),
   });
-  return { order: ListOrder.pick(page, sort), view: prefs.view, filters };
+  return { order: ListOrder.pick(page, sort), prefs, filters };
 }
 
 /**
