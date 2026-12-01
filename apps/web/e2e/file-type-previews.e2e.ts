@@ -69,10 +69,10 @@ test("previews text by content, copies, DOS text, patches and fonts in the explo
   preview = await next("b-README");
   await expect(preview.locator("pre")).toHaveText("Notes for Sam\n");
   await expect(preview.getByRole("button", { name: "Edit" })).toBeVisible();
+  // Not text: shown as bytes.
   preview = await next("c-blob");
-  await expect(
-    preview.getByText("A preview is not available for this file type."),
-  ).toBeVisible();
+  await expect(preview.getByText("Binary data")).toBeVisible();
+  await expect(preview.getByLabel("Hex view")).toContainText("01 00 02");
   // The title breaks a long name before its last extension.
   preview = await next(/^d-config\.json\. ?bak-20261112$/);
   await expect(preview.locator("pre")).toHaveText('{\n  "enabled": true\n}');
@@ -153,11 +153,10 @@ test("public links preview text by content and fonts, and keep preview-only link
     await page.getByRole("button", { name: "Unlock", exact: true }).click();
     await expect(page.locator("pre")).toHaveText("Notes for Alex\n");
 
-    // Not text, so a preview-only link sends none of its bytes.
+    // Not text, so a preview-only link sends none of its bytes, not even for a hex view.
     await page.goto(`/s/${blob.token}`);
-    await expect(
-      page.getByText("A preview is not available for this file type."),
-    ).toBeVisible();
+    await expect(page.getByText("Binary data")).toBeVisible();
+    await expect(page.getByLabel("Hex view")).toHaveCount(0);
     const bytes = await visitor.request.get(
       `/api/share/${blob.token}?preview=1`,
     );

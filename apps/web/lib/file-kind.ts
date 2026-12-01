@@ -373,11 +373,10 @@ const byName: Record<string, FileKind> = {
   license: text,
 };
 
-const other: FileKind = { type: "other" };
 const unknown: FileKind = { type: "unknown" };
 
 /** What a file whose first bytes are not text is. */
-const notText: FileKind = other;
+const notText: FileKind = binary;
 
 /** A suffix that marks a copy of a file, such as .bak-20261112, .old, .1 or ~. */
 const copySuffix = /(?:\.(?:bak(?:[-_]\w+|\d+)?|backup|old|orig|\d+)|~)$/;
