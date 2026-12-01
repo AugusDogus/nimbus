@@ -1,0 +1,202 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { mkdir, mkdtemp, open, rm, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  ArchiveContents,
+  ArchiveEntryRefused,
+  type ArchiveListing,
+} from "./archive-contents";
+
+const tools = ["bsdtar", "prlimit", "gzip", "xz", "zstd", "bzip2"];
+const installed = tools.every((tool) => Bun.which(tool) !== null);
+
+const signal = () => new AbortController().signal;
+
+let root = "";
+const at = (name: string) => path.join(root, name);
+
+async function opened<T>(
+  name: string,
+  read: (file: Parameters<typeof ArchiveContents.list>[0]) => Promise<T>,
+) {
+  const handle = await open(at(name), "r");
+  try {
+    return await read({ handle, stats: await handle.stat() });
+  } finally {
+    await handle.close();
+  }
+}
+
+const listing = (
+  name: string,
+  format: Parameters<typeof ArchiveContents.list>[2],
+) => opened(name, (file) => ArchiveContents.list(file, name, format, signal()));
+
+const shell = async (command: string[], cwd: string) => {
+  const child = Bun.spawn(command, { cwd, stdout: "ignore", stderr: "pipe" });
+  if ((await child.exited) !== 0)
+    throw new Error(
+      `${command.join(" ")}: ${await new Response(child.stderr).text()}`,
+    );
+};
+
+const names = (result: ArchiveListing) =>
+  result.type === "entries"
+    ? result.entries.map((entry) => entry.name).sort()
+    : [];
+
+describe("ArchiveContents.parseLine", () => {
+  it("reads escaped names, sizes and unpadded nanoseconds", () => {
+    expect(
+      ArchiveContents.parseLine(
+        "./Design/caf\\303\\251\\040notes.txt time=1700000000.15494110 type=file size=12",
+      ),
+    ).toEqual({
+      name: "Design/café notes.txt",
+      type: "file",
+      size: 12,
+      mtime: 1_700_000_000_015,
+    });
+    expect(
+      ArchiveContents.parseLine("./Photos time=1700000000.0 type=dir"),
+    ).toEqual({
+      name: "Photos",
+      type: "dir",
+      size: null,
+      mtime: 1_700_000_000_000,
+    });
+  });
+
+  it("skips comments, the archive's own folder and lines without a type", () => {
+    for (const line of ["#mtree", ". type=dir", "/set type=file", "./a size=3"])
+      expect(ArchiveContents.parseLine(line)).toBeNull();
+  });
+});
+
+describe.skipIf(!installed)(
+  `ArchiveContents (requires ${tools.join(", ")})`,
+  () => {
+    beforeAll(async () => {
+      root = await mkdtemp(path.join(tmpdir(), "nimbus-archive-"));
+      const source = at("source");
+      await mkdir(path.join(source, "Design"), { recursive: true });
+      await writeFile(
+        path.join(source, "Design", "notes [draft].txt"),
+        "Budget notes\n",
+      );
+      await writeFile(
+        path.join(source, "Photos.bin"),
+        new Uint8Array(5000).fill(7),
+      );
+      const when = new Date("2026-03-04T05:06:07Z");
+      await utimes(path.join(source, "Photos.bin"), when, when);
+      for (const [name, flags] of [
+        ["files.zip", ["--format", "zip"]],
+        ["files.tar.gz", ["-z"]],
+        ["files.tar.zst", ["--zstd"]],
+        ["files.tar.xz", ["-J"]],
+        ["files.7z", ["--format", "7zip"]],
+        ["files.iso", ["--format", "iso9660"]],
+      ] as const)
+        await shell(
+          ["bsdtar", "-cf", at(name), ...flags, "Design", "Photos.bin"],
+          source,
+        );
+      await writeFile(at("Budget.csv"), "a,b\n".repeat(1000));
+      await shell(["gzip", "-k", "-N", "Budget.csv"], root);
+      await shell(["zstd", "-q", "-k", "Budget.csv"], root);
+      await shell(["xz", "-k", "Budget.csv"], root);
+      await shell(["bzip2", "-k", "Budget.csv"], root);
+      await writeFile(at("console.iso"), new Uint8Array(64 * 1024));
+      await writeFile(
+        at("spec.zip"),
+        "#mtree\n./x type=file contents=/etc/hostname\n",
+      );
+    });
+
+    afterAll(async () => {
+      await rm(root, { recursive: true, force: true });
+    });
+
+    it("lists the entries of every container format with sizes and times", async () => {
+      for (const [name, format] of [
+        ["files.zip", "zip"],
+        ["files.tar.gz", "tar"],
+        ["files.tar.zst", "tar"],
+        ["files.tar.xz", "tar"],
+        ["files.7z", "7z"],
+        ["files.iso", "iso"],
+      ] as const) {
+        const result = await listing(name, format);
+        expect(names(result)).toEqual([
+          "Design",
+          "Design/notes [draft].txt",
+          "Photos.bin",
+        ]);
+        if (result.type !== "entries")
+          throw new Error(`${name} was not listed`);
+        expect(result.truncated).toBeNull();
+        const photos = result.entries.find(
+          (entry) => entry.name === "Photos.bin",
+        );
+        expect(photos?.size).toBe(5000);
+        expect(photos?.type).toBe("file");
+        expect(photos?.mtime).toBe(Date.parse("2026-03-04T05:06:07Z"));
+      }
+    });
+
+    it("reads a single compressed file's name and size from its header", async () => {
+      expect(await listing("Budget.csv.gz", "gzip")).toEqual({
+        type: "compressed",
+        name: "Budget.csv",
+        size: 4000,
+      });
+      expect(await listing("Budget.csv.zst", "zstd")).toEqual({
+        type: "compressed",
+        name: "Budget.csv",
+        size: 4000,
+      });
+      expect(await listing("Budget.csv.xz", "xz")).toEqual({
+        type: "compressed",
+        name: "Budget.csv",
+        size: 4000,
+      });
+      expect(await listing("Budget.csv.bz2", "bzip2")).toEqual({
+        type: "compressed",
+        name: "Budget.csv",
+        size: null,
+      });
+    });
+
+    it("never hands bsdtar a file whose bytes are not an archive", async () => {
+      expect(await listing("console.iso", "iso")).toEqual({
+        type: "unreadable",
+        signature: "unknown",
+      });
+      expect(await listing("spec.zip", "zip")).toEqual({
+        type: "unreadable",
+        signature: "unknown",
+      });
+    });
+
+    it("reads out one entry by its exact name, globs and all", async () => {
+      for (const name of ["files.zip", "files.tar.gz", "files.7z"]) {
+        const bytes = await opened(name, (file) =>
+          ArchiveContents.entry(file, "Design/notes [draft].txt", signal()),
+        );
+        expect(new TextDecoder().decode(bytes)).toBe("Budget notes\n");
+      }
+      await expect(
+        opened("files.zip", (file) =>
+          ArchiveContents.entry(file, "Design/*", signal()),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        opened("console.iso", (file) =>
+          ArchiveContents.entry(file, "a", signal()),
+        ),
+      ).rejects.toBeInstanceOf(ArchiveEntryRefused);
+    });
+  },
+);
