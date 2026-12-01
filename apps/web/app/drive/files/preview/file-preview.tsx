@@ -72,6 +72,7 @@ const BinaryView = lazyComponent(
   loading,
 );
 const SheetView = lazyComponent(() => import("./sheet-view"), pdfLoading);
+const OutlineView = lazyComponent(() => import("./outline-view"), pdfLoading);
 const PdfPagesView = lazyComponent(
   () => import("./pdf-pages-view"),
   pdfLoading,
@@ -174,6 +175,10 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
           return <SheetView url={url} zipped />;
         case "xls":
           return <SheetView url={url} zipped={false} />;
+        case "pptx":
+        case "odp":
+        case "odt":
+          return <OutlineView url={url} format={kind.format} />;
       }
     case "archive":
       return <ArchiveView url={url} />;

@@ -276,6 +276,19 @@ describe("FileKind", () => {
     );
   });
 
+  it("serves slides and OpenDocument text inline as themselves", () => {
+    expect(FileKind.of("Deck.pptx")).toEqual({
+      type: "office",
+      format: "pptx",
+    });
+    expect(FileKind.previewContentType(FileKind.of("Deck.odp"))).toBe(
+      "application/vnd.oasis.opendocument.presentation",
+    );
+    expect(FileKind.previewContentType(FileKind.of("Notes.odt"))).toBe(
+      "application/vnd.oasis.opendocument.text",
+    );
+  });
+
   it("offers thumbnails only for raster images, PDFs and videos", () => {
     for (const extension of thumbnailExtensions()) {
       const kind = FileKind.of(`a.${extension}`);

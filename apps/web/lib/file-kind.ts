@@ -33,7 +33,15 @@ export type CodeLanguage =
   | "yaml";
 
 /** Office documents, read and drawn in the browser from their own bytes. */
-export type OfficeFormat = "docx" | "xlsx" | "xlsm" | "xls" | "ods";
+export type OfficeFormat =
+  | "docx"
+  | "odt"
+  | "xlsx"
+  | "xlsm"
+  | "xls"
+  | "ods"
+  | "pptx"
+  | "odp";
 
 const officeMime: Record<OfficeFormat, string> = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -41,6 +49,9 @@ const officeMime: Record<OfficeFormat, string> = {
   xlsm: "application/vnd.ms-excel.sheet.macroEnabled.12",
   xls: "application/vnd.ms-excel",
   ods: "application/vnd.oasis.opendocument.spreadsheet",
+  odt: "application/vnd.oasis.opendocument.text",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  odp: "application/vnd.oasis.opendocument.presentation",
 };
 /**
  * How an archive is read: a container of many entries, listed by bsdtar, or one file compressed
@@ -139,6 +150,9 @@ const byExtension: Record<string, FileKind> = {
   xlsm: { type: "office", format: "xlsm" },
   xls: { type: "office", format: "xls" },
   ods: { type: "office", format: "ods" },
+  odt: { type: "office", format: "odt" },
+  pptx: { type: "office", format: "pptx" },
+  odp: { type: "office", format: "odp" },
   md: { type: "markdown" },
   markdown: { type: "markdown" },
   csv: { type: "table", delimiter: "," },

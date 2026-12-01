@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type FrameLocator, type Page } from "@playwright/test";
 import { client, origin, test } from "./helpers";
-import { docx, workbook } from "./office-files";
+import { docx, odp, odt, pptx, workbook } from "./office-files";
 import { dataRoot } from "./pdf-files";
 
 async function docxFolder(context: Parameters<typeof client>[0]) {
@@ -235,6 +235,73 @@ test("a preview-only link shows a spreadsheet", async ({
     await expect(
       page.getByRole("cell", { name: "Checked by Sam" }),
     ).toBeVisible();
+  } finally {
+    await visitor.close();
+  }
+});
+
+test("slides and OpenDocument text preview as their text and pictures in order", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const { folder } = await docxFolder(context);
+  const files = isMobile
+    ? ([["Deck.pptx", pptx]] as const)
+    : ([
+        ["Deck.pptx", pptx],
+        ["Deck.odp", odp],
+        ["Notes.odt", odt],
+      ] as const);
+  for (const [name, make] of files) {
+    await writeFile(path.join(await dataRoot(), folder, name), await make());
+    await page.goto(`/browse/${folder}`);
+    await page
+      .locator(`[data-entry-name="${name}"]`)
+      .filter({ visible: true })
+      .click();
+    const preview = page.getByRole("dialog", { name, exact: true });
+    await expect(
+      preview.getByRole("heading", { name: "Quarterly budget review" }),
+    ).toBeVisible();
+    await expect(preview.getByText("Design came in under plan")).toBeVisible();
+    await expect(preview.getByRole("cell", { name: "10,400" })).toBeVisible();
+    const picture = preview.locator("img[src^='blob:']");
+    await expect(picture).toHaveCount(1);
+    await expect
+      .poll(() =>
+        picture.evaluate((image: HTMLImageElement) => image.naturalWidth),
+      )
+      .toBe(400);
+    if (name !== "Notes.odt")
+      await expect(
+        preview.getByRole("region", { name: "Slide 2" }),
+      ).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+});
+
+test("a preview-only link shows slides", async ({ context, browser }) => {
+  const { folder, rpc } = await docxFolder(context);
+  await writeFile(
+    path.join(await dataRoot(), folder, "Deck.pptx"),
+    await pptx(),
+  );
+  const { token } = await rpc.shares.create.mutate({
+    path: `${folder}/Deck.pptx`,
+    expiresAt: null,
+    mode: "view",
+  });
+  const visitor = await browser.newContext({
+    storageState: { cookies: [], origins: [] },
+  });
+  try {
+    const page = await visitor.newPage();
+    const outside = outsideRequests(page);
+    await page.goto(`/s/${token}`);
+    await expect(page.getByRole("region", { name: "Slide 2" })).toBeVisible();
+    await expect(page.getByText("Design came in under plan")).toBeVisible();
+    expect(outside).toEqual([]);
   } finally {
     await visitor.close();
   }
