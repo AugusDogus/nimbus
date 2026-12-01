@@ -132,6 +132,10 @@ try {
       path.join(stage, "analysis"),
       `--metafile=${metafile}`,
       ...nativePackages.flatMap((name) => ["--external", name]),
+      // Asset URLs the client build resolves (Vite's `?url`), reached through server-rendered
+      // pages' lazy imports; the server never loads them, and Bun cannot resolve the suffix.
+      "--external",
+      "*?url",
     ],
     path.join(tree, "apps/web"),
   );
