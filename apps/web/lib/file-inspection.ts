@@ -82,7 +82,7 @@ const schema = z.discriminatedUnion("type", [
 ]);
 
 /** Leading bytes a hex view asks for: a first screenful's worth, then more on request. */
-const headSizes = [64 * 1024, 1024 * 1024] as const;
+const headSizes = [64 * 1024, 256 * 1024] as const;
 type HeadSize = (typeof headSizes)[number];
 
 /**

@@ -108,7 +108,7 @@ describe("the inspect endpoint", () => {
     const first = await ask("&bytes=65536");
     expect(first.status).toBe(200);
     expect(await count()).toBe(1);
-    const more = await ask("&bytes=1048576", cookieOf(first));
+    const more = await ask("&bytes=262144", cookieOf(first));
     expect(more.status).toBe(200);
     expect(await count()).toBe(1);
     // Without the proof, the used-up link refuses.
