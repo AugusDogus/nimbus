@@ -80,3 +80,90 @@ export function workbook(bookType: "xlsx" | "ods" | "xls") {
     throw new Error("SheetJS wrote no bytes for the test workbook.");
   return new Uint8Array(bytes);
 }
+
+const png = () =>
+  sharp({
+    create: { width: 400, height: 200, channels: 3, background: pictureColour },
+  })
+    .png()
+    .toBuffer()
+    .then((buffer) => new Uint8Array(buffer));
+
+const relationshipsXml = (entries: string) =>
+  `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${entries}</Relationships>`;
+
+/** Two slides: a title with bullets and a picture, then a table. */
+export async function pptx() {
+  const slide = (body: string) =>
+    `<?xml version="1.0" encoding="UTF-8"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld><p:spTree>${body}</p:spTree></p:cSld></p:sld>`;
+  const shape = (placeholder: string, paragraphs: string) =>
+    `<p:sp><p:nvSpPr><p:cNvPr id="2" name="Shape"/><p:cNvSpPr/><p:nvPr>${placeholder}</p:nvPr></p:nvSpPr><p:txBody>${paragraphs}</p:txBody></p:sp>`;
+  const paragraph = (text: string, level = 0) =>
+    `<a:p><a:pPr lvl="${level}"/><a:r><a:t>${text}</a:t></a:r></a:p>`;
+  return zipSync({
+    "ppt/presentation.xml": strToU8(
+      `<?xml version="1.0" encoding="UTF-8"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId2"/><p:sldId id="257" r:id="rId3"/></p:sldIdLst></p:presentation>`,
+    ),
+    "ppt/_rels/presentation.xml.rels": strToU8(
+      relationshipsXml(
+        `<Relationship Id="rId2" Type="slide" Target="slides/slide1.xml"/><Relationship Id="rId3" Type="slide" Target="slides/slide2.xml"/>`,
+      ),
+    ),
+    "ppt/slides/slide1.xml": strToU8(
+      slide(
+        shape('<p:ph type="title"/>', paragraph("Quarterly budget review")) +
+          shape(
+            "",
+            paragraph("Design came in under plan") +
+              paragraph("Two subscriptions cancelled", 1),
+          ) +
+          `<p:pic><p:blipFill><a:blip r:embed="rIdPicture"/></p:blipFill></p:pic><p:pic><p:blipFill><a:blip r:embed="rIdRemote"/></p:blipFill></p:pic>`,
+      ),
+    ),
+    "ppt/slides/_rels/slide1.xml.rels": strToU8(
+      relationshipsXml(
+        `<Relationship Id="rIdPicture" Type="image" Target="../media/picture.png"/><Relationship Id="rIdRemote" Type="image" Target="http://127.0.0.1:9/remote.png" TargetMode="External"/>`,
+      ),
+    ),
+    "ppt/slides/slide2.xml": strToU8(
+      slide(
+        shape('<p:ph type="title"/>', paragraph("Spending by team")) +
+          `<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody>${paragraph("Team")}</a:txBody></a:tc><a:tc><a:txBody>${paragraph("Actual")}</a:txBody></a:tc></a:tr><a:tr><a:tc><a:txBody>${paragraph("Design")}</a:txBody></a:tc><a:tc><a:txBody>${paragraph("10,400")}</a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>`,
+      ),
+    ),
+    "ppt/media/picture.png": await png(),
+  });
+}
+
+const odfContent = (body: string) =>
+  `<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:body>${body}</office:body></office:document-content>`;
+
+const odfTable = `<table:table><table:table-row><table:table-cell><text:p>Team</text:p></table:table-cell><table:table-cell><text:p>Actual</text:p></table:table-cell></table:table-row><table:table-row><table:table-cell><text:p>Design</text:p></table:table-cell><table:table-cell><text:p>10,400</text:p></table:table-cell></table:table-row></table:table>`;
+
+/** An OpenDocument text: a heading, text, a list, a table and a picture. */
+export async function odt() {
+  return zipSync({
+    mimetype: strToU8("application/vnd.oasis.opendocument.text"),
+    "content.xml": strToU8(
+      odfContent(
+        `<office:text><text:h text:outline-level="1">Quarterly budget review</text:h><text:p>Spending stayed close to plan for every team.</text:p><text:list><text:list-item><text:p>Design came in under plan</text:p></text:list-item></text:list>${odfTable}<text:p><draw:frame><draw:image xlink:href="Pictures/picture.png"/></draw:frame><draw:frame><draw:image xlink:href="http://127.0.0.1:9/remote.png"/></draw:frame></text:p></office:text>`,
+      ),
+    ),
+    "Pictures/picture.png": await png(),
+  });
+}
+
+/** An OpenDocument presentation of two slides, like pptx(). */
+export async function odp() {
+  const title = (text: string) =>
+    `<draw:frame presentation:class="title"><draw:text-box><text:p>${text}</text:p></draw:text-box></draw:frame>`;
+  return zipSync({
+    mimetype: strToU8("application/vnd.oasis.opendocument.presentation"),
+    "content.xml": strToU8(
+      odfContent(
+        `<office:presentation><draw:page draw:name="One">${title("Quarterly budget review")}<draw:frame><draw:text-box><text:list><text:list-item><text:p>Design came in under plan</text:p></text:list-item></text:list></draw:text-box></draw:frame><draw:frame><draw:image xlink:href="Pictures/picture.png"/></draw:frame></draw:page><draw:page draw:name="Two">${title("Spending by team")}<draw:frame>${odfTable}</draw:frame></draw:page></office:presentation>`,
+      ),
+    ),
+    "Pictures/picture.png": await png(),
+  });
+}
