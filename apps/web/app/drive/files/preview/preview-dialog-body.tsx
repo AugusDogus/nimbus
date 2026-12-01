@@ -432,7 +432,8 @@ export default function PreviewDialog({
         // step between files.
         initialFocus={panel}
         showCloseButton={false}
-        className="flex h-dvh w-full max-w-none overflow-hidden rounded-none border-0 bg-background p-0 shadow-none md:max-w-none"
+        // Clipped, like the stage: the folded sheet below makes it scrollable otherwise.
+        className="flex h-dvh w-full max-w-none overflow-clip rounded-none border-0 bg-background p-0 shadow-none md:max-w-none"
         onKeyDown={(event) => {
           if (event.defaultPrevented || ownsKeys(event.target)) return;
           if (
@@ -559,7 +560,9 @@ export default function PreviewDialog({
             ref={stage}
             role="group"
             aria-roledescription="carousel"
-            className="relative min-h-0 flex-1 touch-pan-y overflow-hidden bg-muted/60"
+            // Clipped, not hidden: a hidden overflow still scrolls to show a control focused
+            // while the dialog opens, and the neighbours beside the file make it scrollable.
+            className="relative min-h-0 flex-1 touch-pan-y overflow-clip bg-muted/60"
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={(event) => endSwipe(event, false)}

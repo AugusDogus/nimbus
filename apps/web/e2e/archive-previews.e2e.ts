@@ -61,6 +61,11 @@ test("lists an archive's contents and downloads one entry", async ({
   await expect(contents.getByText("raw.bin")).toBeHidden();
   await photos.click();
   await expect(contents.getByText("raw.bin")).toBeVisible();
+  // A row focused while the dialog still opens leaves the list where it was.
+  await expect
+    .poll(async () => (await contents.boundingBox())?.x ?? -1)
+    .toBeGreaterThanOrEqual(0);
+  await expect(preview.getByRole("button", { name: "Close" })).toBeInViewport();
   await expect(contents.getByText("4.9 KB")).toBeVisible();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
