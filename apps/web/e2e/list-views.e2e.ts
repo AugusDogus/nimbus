@@ -218,3 +218,31 @@ test("Trash shows the most recently deleted first, sorts by name, and is a list 
     page.getByRole("button", { name: "Grid view", exact: true }),
   ).toHaveCount(0);
 });
+
+test("a Trash item's height does not turn on its dates' digits", async ({
+  page,
+}) => {
+  const rpc = await client(page.context());
+  const top = `trashdates-${randomUUID()}`;
+  await rpc.files.createFolder.mutate({ name: top });
+  await rpc.files.createFolder.mutate({ path: top, name: "Budget" });
+  await rpc.files.delete.mutate({ path: `${top}/Budget` });
+  await page.goto("/trash");
+  const item = page
+    .locator("[data-trash-item]")
+    .filter({ hasText: `Files / ${top}` });
+  await expect(item).toBeVisible();
+  // The same item with the narrowest dates and with the widest.
+  const heights = await item.evaluate((row) =>
+    ["1/1/2026", "12/31/2026"].map((date) => {
+      const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      for (let text = walker.nextNode(); text; text = walker.nextNode())
+        text.textContent = (text.textContent ?? "").replace(
+          /\d+\/\d+\/\d+/g,
+          date,
+        );
+      return row.getBoundingClientRect().height;
+    }),
+  );
+  expect(heights[0]).toBe(heights[1]);
+});

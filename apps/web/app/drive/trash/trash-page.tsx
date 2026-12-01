@@ -12,6 +12,7 @@ import { EmptyListing } from "../files/empty-listing";
 import { FolderCard, useBackOnly } from "../files/folder-card";
 import { TrashOrder } from "./trash-order";
 import {
+  TrashDates,
   TrashIntro,
   TrashShape,
   TrashSkeleton,
@@ -198,10 +199,10 @@ export function TrashPage({
                         )}
                       </span>
                     </p>
-                    <p className={TrashShape.dates}>
-                      Deleted {new Date(item.deletedAt).toLocaleDateString()} ·
-                      Expires {new Date(item.expiresAt).toLocaleDateString()}
-                    </p>
+                    <TrashDates
+                      deleted={new Date(item.deletedAt).toLocaleDateString()}
+                      expires={new Date(item.expiresAt).toLocaleDateString()}
+                    />
                   </div>
                   <Button
                     variant="tertiary"

@@ -13,11 +13,11 @@ export const TrashShape = {
   tools: "flex shrink-0 items-center gap-2",
   list: "divide-y rounded-lg border",
   item: "flex flex-wrap items-center gap-3 p-4",
-  itemText: "min-w-0 flex-1 basis-60",
+  /** A container, so the dates choose their lines by its width (see `TrashDates`). */
+  itemText: "@container/trash min-w-0 flex-1 basis-60",
   path: "truncate text-sm font-medium",
   /** Where the item was, after its name. */
   place: "ml-2 text-xs font-normal text-muted-foreground",
-  dates: "mt-1 text-xs tabular-nums text-muted-foreground",
   emptyLabel: "Empty trash",
 } as const;
 
@@ -51,6 +51,35 @@ export function TrashIntro() {
 }
 
 const bar = "motion-reduce:animate-none";
+
+/**
+ * When an item was deleted and when it expires: one line where the item's text is wide enough
+ * for any two dates, else a line each, so an item's height never turns on its dates' digits.
+ * With `placeholder`, each date is drawn as a bar of that class, for the skeleton.
+ */
+export function TrashDates({
+  deleted,
+  expires,
+  placeholder,
+}: {
+  deleted: string;
+  expires: string;
+  placeholder?: string;
+}) {
+  return (
+    <p className="mt-1 flex flex-col text-xs tabular-nums text-muted-foreground @[20rem]/trash:flex-row @[20rem]/trash:gap-1">
+      <span className="truncate">
+        <span className={placeholder}>Deleted {deleted}</span>
+      </span>
+      <span aria-hidden className="hidden @[20rem]/trash:inline">
+        ·
+      </span>
+      <span className="truncate">
+        <span className={placeholder}>Expires {expires}</span>
+      </span>
+    </p>
+  );
+}
 
 /**
  * A button still to come: the button itself, so it takes the size its `label` gives it, drawn
@@ -89,17 +118,14 @@ export function TrashSkeleton() {
             <div className="flex h-5 items-center">
               <Skeleton className={cn("h-3.5 w-48 max-w-full", bar)} />
             </div>
-            {/* The dates' own line, which wraps where theirs does, a bar under each line. */}
-            <p className={TrashShape.dates}>
-              <span
-                className={cn(
-                  "animate-pulse rounded bg-accent text-transparent [box-decoration-break:clone]",
-                  bar,
-                )}
-              >
-                Deleted 00/00/0000 · Expires 00/00/0000
-              </span>
-            </p>
+            <TrashDates
+              deleted="00/00/0000"
+              expires="00/00/0000"
+              placeholder={cn(
+                "animate-pulse rounded bg-accent text-transparent",
+                bar,
+              )}
+            />
           </div>
           <PendingButton label="Restore" variant="tertiary" />
           <PendingButton label="Delete permanently" variant="ghost" />
