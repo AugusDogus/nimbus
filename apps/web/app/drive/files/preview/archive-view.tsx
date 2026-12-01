@@ -208,8 +208,12 @@ function EntryView({
         )}
       </div>
       <div className={PreviewShape.actions}>
-        <Button variant="ghost" size="compact" iconLeft onClick={onBack}>
-          <ArrowLeft />
+        <Button
+          variant="ghost"
+          size="compact"
+          leadingIcon={ArrowLeft}
+          onClick={onBack}
+        >
           Back
         </Button>
         <span className="min-w-0 flex-1 truncate">{node.path}</span>
@@ -217,7 +221,7 @@ function EntryView({
           <Button
             variant="ghost"
             size="compact"
-            iconLeft
+            leadingIcon={Download}
             render={
               <a
                 href={FileInspection.entryUrl(endpoint, node.path, true)}
@@ -225,7 +229,6 @@ function EntryView({
               />
             }
           >
-            <Download />
             Download
           </Button>
         )}
