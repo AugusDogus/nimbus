@@ -235,11 +235,13 @@ function clean(root: Element) {
 }
 
 /**
- * The frame's document: `body` and `css`, under a policy that loads inline images and nothing
- * else. Colours follow the frame's owner, so the frame stays transparent in either theme.
+ * The frame's document: `body`, cleaned, and `css`, the app's own. Its policy loads inline
+ * images, and fonts from `fontOrigin`, the app's, and nothing else. Colours follow the frame's
+ * owner, so the frame stays transparent in either theme.
  */
-function page(body: string, css: string) {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${cleanCss(css)}</style></head><body>${body}</body></html>`;
+function page(body: string, css: string, fontOrigin: string) {
+  const policy = `default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src ${fontOrigin}`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css.replace(/</g, "\\3c ")}</style></head><body>${body}</body></html>`;
 }
 
 export const InertHtml = { clean, cleanCss, isInlineImage, page } as const;

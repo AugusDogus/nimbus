@@ -34,7 +34,7 @@ export async function docx() {
     .toBuffer();
   const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document ${namespaces}><w:body>
-${paragraph("Quarterly budget review", '<w:rPr><w:b/><w:sz w:val="40"/></w:rPr>')}
+${paragraph("Quarterly budget review", '<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:sz w:val="40"/></w:rPr>')}
 ${paragraph("Spending stayed close to plan for every team this quarter, with travel the only line that ran over by more than a tenth of its budget.")}
 <w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tr>${cell("Team")}${cell("Actual")}</w:tr><w:tr>${cell("Design")}${cell("10,400")}</w:tr></w:tbl>
 ${picture("r:embed", "rIdPicture")}

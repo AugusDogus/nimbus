@@ -1,4 +1,5 @@
 import { parseAsync, renderDocument, type HElement } from "docx-preview";
+import { DocxFonts } from "./docx-fonts";
 import { InertHtml } from "./inert-html";
 
 /**
@@ -71,7 +72,11 @@ async function render(files: Record<string, Uint8Array>): Promise<string> {
   const root = target.createElement("div");
   for (const node of nodes) root.appendChild(node);
   InertHtml.clean(root);
-  return InertHtml.page(root.innerHTML, frameCss);
+  return InertHtml.page(
+    root.innerHTML,
+    frameCss + DocxFonts.css(location.origin),
+    location.origin,
+  );
 }
 
 export const DocxRender = { render } as const;

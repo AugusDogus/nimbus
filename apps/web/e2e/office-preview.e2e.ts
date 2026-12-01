@@ -56,6 +56,27 @@ async function expectDocument(frame: FrameLocator) {
   if (width <= 720) expect(overflow).toBeLessThanOrEqual(0);
 }
 
+/**
+ * Calibri's stand-in, loaded from the app although the frame's origin is opaque. Checked in a
+ * context without the tests' extra request headers: those make the browser ask first, as no
+ * visitor's browser does for a font.
+ */
+async function expectCalibri(frame: FrameLocator) {
+  await expect
+    .poll(() =>
+      frame
+        .locator("body")
+        .evaluate(async () =>
+          [...(await document.fonts.ready)].some(
+            (face) =>
+              face.family.replaceAll('"', "") === "Calibri" &&
+              face.status === "loaded",
+          ),
+        ),
+    )
+    .toBe(true);
+}
+
 test("a Word document previews as text in a frame that runs and fetches nothing", async ({
   page,
   context,
@@ -101,6 +122,7 @@ test("a preview-only link shows a Word document, and after its password too", as
   });
   const visitor = await browser.newContext({
     storageState: { cookies: [], origins: [] },
+    extraHTTPHeaders: {},
   });
   try {
     const page = await visitor.newPage();
@@ -108,6 +130,9 @@ test("a preview-only link shows a Word document, and after its password too", as
     await page.goto(`/s/${viewOnly.token}`);
     await expect(page.getByText("Preview only", { exact: true })).toBeVisible();
     await expectDocument(
+      page.locator('iframe[title="Preview of Budget.docx"]').contentFrame(),
+    );
+    await expectCalibri(
       page.locator('iframe[title="Preview of Budget.docx"]').contentFrame(),
     );
     expect(outside).toEqual([]);

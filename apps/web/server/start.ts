@@ -317,6 +317,14 @@ async function route(request: Request): Promise<Response> {
   const page = AppShell.wantsPage(request);
   if (!page || !securityMode.development) {
     const file = await shell.file(request, pathname);
+    // Fonts load in previews' sandboxed frames too, whose origin is opaque: a font is fetched
+    // with CORS, so it needs this to load there. They are the same for everyone.
+    if (file && /\.woff2?$/.test(pathname))
+      return withHeaders(
+        file,
+        { "Access-Control-Allow-Origin": "*" },
+        { replace: true },
+      );
     if (file) return file;
     if (!page) return textResponse(404, `Nothing is served at ${pathname}.`);
   }
