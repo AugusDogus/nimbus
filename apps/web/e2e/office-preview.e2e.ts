@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type FrameLocator, type Page } from "@playwright/test";
 import { client, origin, test } from "./helpers";
-import { docx } from "./office-files";
+import { docx, workbook } from "./office-files";
 import { dataRoot } from "./pdf-files";
 
 async function docxFolder(context: Parameters<typeof client>[0]) {
@@ -169,4 +169,73 @@ test("a Word document that cannot be read says so and can still be downloaded", 
   await expect(
     preview.getByRole("link", { name: "Download", exact: true }),
   ).toBeVisible();
+});
+
+test("spreadsheets preview as tables of their cells, one button per sheet", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const { folder } = await docxFolder(context);
+  for (const format of isMobile
+    ? (["xlsx"] as const)
+    : (["xlsx", "ods", "xls"] as const)) {
+    const name = `Budget.${format}`;
+    await writeFile(
+      path.join(await dataRoot(), folder, name),
+      workbook(format),
+    );
+    await page.goto(`/browse/${folder}`);
+    await page
+      .locator(`[data-entry-name="${name}"]`)
+      .filter({ visible: true })
+      .click();
+    const preview = page.getByRole("dialog", { name, exact: true });
+    await expect(
+      preview.getByRole("cell", { name: "Design", exact: true }),
+    ).toBeVisible();
+    await expect(
+      preview.getByRole("cell", { name: "10400", exact: true }),
+    ).toBeVisible();
+    await expect(
+      preview.getByRole("columnheader", { name: "C", exact: true }),
+    ).toBeVisible();
+    await preview.getByRole("button", { name: "Notes", exact: true }).click();
+    await expect(
+      preview.getByRole("cell", { name: "Checked by Sam" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+});
+
+test("a preview-only link shows a spreadsheet", async ({
+  context,
+  browser,
+}) => {
+  const { folder, rpc } = await docxFolder(context);
+  await writeFile(
+    path.join(await dataRoot(), folder, "Budget.xlsx"),
+    workbook("xlsx"),
+  );
+  const { token } = await rpc.shares.create.mutate({
+    path: `${folder}/Budget.xlsx`,
+    expiresAt: null,
+    mode: "view",
+  });
+  const visitor = await browser.newContext({
+    storageState: { cookies: [], origins: [] },
+  });
+  try {
+    const page = await visitor.newPage();
+    await page.goto(`/s/${token}`);
+    await expect(
+      page.getByRole("cell", { name: "Design", exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Notes", exact: true }).click();
+    await expect(
+      page.getByRole("cell", { name: "Checked by Sam" }),
+    ).toBeVisible();
+  } finally {
+    await visitor.close();
+  }
 });

@@ -1,4 +1,5 @@
 import { strToU8, zipSync } from "fflate";
+import { utils, write } from "xlsx";
 import sharp from "sharp";
 
 const namespaces = [
@@ -55,4 +56,27 @@ ${picture("r:link", "rIdRemotePicture")}
     "word/document.xml": strToU8(document),
     "word/media/picture.png": new Uint8Array(png),
   });
+}
+
+/** A workbook of two sheets, Budget and Notes, in `bookType`. */
+export function workbook(bookType: "xlsx" | "ods" | "xls") {
+  const book = utils.book_new();
+  utils.book_append_sheet(
+    book,
+    utils.aoa_to_sheet([
+      ["Team", "Plan", "Actual"],
+      ["Design", 12000, 10400],
+      ["Photos", 8000, 9300],
+    ]),
+    "Budget",
+  );
+  utils.book_append_sheet(
+    book,
+    utils.aoa_to_sheet([["Checked by Sam"]]),
+    "Notes",
+  );
+  const bytes: unknown = write(book, { type: "array", bookType });
+  if (!(bytes instanceof ArrayBuffer))
+    throw new Error("SheetJS wrote no bytes for the test workbook.");
+  return new Uint8Array(bytes);
 }

@@ -263,6 +263,19 @@ describe("FileKind", () => {
     );
   });
 
+  it("serves spreadsheets inline as themselves", () => {
+    expect(FileKind.of("Budget.xlsx")).toEqual({
+      type: "office",
+      format: "xlsx",
+    });
+    expect(FileKind.previewContentType(FileKind.of("Budget.ods"))).toBe(
+      "application/vnd.oasis.opendocument.spreadsheet",
+    );
+    expect(FileKind.previewContentType(FileKind.of("Budget.xls"))).toBe(
+      "application/vnd.ms-excel",
+    );
+  });
+
   it("offers thumbnails only for raster images, PDFs and videos", () => {
     for (const extension of thumbnailExtensions()) {
       const kind = FileKind.of(`a.${extension}`);

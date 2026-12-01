@@ -71,6 +71,7 @@ const BinaryView = lazyComponent(
   async () => ({ default: (await inspectViews()).BinaryView }),
   loading,
 );
+const SheetView = lazyComponent(() => import("./sheet-view"), pdfLoading);
 const PdfPagesView = lazyComponent(
   () => import("./pdf-pages-view"),
   pdfLoading,
@@ -164,7 +165,16 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
       // The full-window viewer offers Open in new tab among its own actions.
       return <PdfPreview name={name} url={url} tabLink={stage !== "fill"} />;
     case "office":
-      return <DocxView name={name} url={url} />;
+      switch (kind.format) {
+        case "docx":
+          return <DocxView name={name} url={url} />;
+        case "xlsx":
+        case "xlsm":
+        case "ods":
+          return <SheetView url={url} zipped />;
+        case "xls":
+          return <SheetView url={url} zipped={false} />;
+      }
     case "archive":
       return <ArchiveView url={url} />;
     case "binary":
