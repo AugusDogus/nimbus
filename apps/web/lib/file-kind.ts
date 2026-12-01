@@ -272,6 +272,9 @@ const unknown: FileKind = { type: "unknown" };
 /** What a file whose first bytes are not text is. */
 const notText: FileKind = other;
 
+/** A suffix that marks a copy of a file, such as .bak-20261112, .old, .1 or ~. */
+const copySuffix = /(?:\.(?:bak(?:[-_]\w+|\d+)?|backup|old|orig|\d+)|~)$/;
+
 /** How many leading bytes decide what an unknown file is. */
 const SNIFF_BYTES = 4096;
 
@@ -309,18 +312,24 @@ function looksLikeText(head: Uint8Array) {
   }
 }
 
+function ofExtension(lower: string): FileKind {
+  const dot = lower.lastIndexOf(".");
+  if (dot < 0) return unknown;
+  const kind = byExtension[lower.slice(dot + 1)] ?? unknown;
+  // A dotfile such as .eslintrc names its format. Only text formats count: a file named .png is
+  // a hidden file, not a picture.
+  if (dot === 0) return FileKind.isText(kind) ? kind : unknown;
+  return kind;
+}
+
 export const FileKind = {
+  /** What a file is from its name; a copy such as config.json.bak-1 is what its original is. */
   of(name: string): FileKind {
     const lower = name.toLowerCase();
-    const named = byName[lower];
-    if (named) return named;
-    const dot = lower.lastIndexOf(".");
-    if (dot < 0) return unknown;
-    const kind = byExtension[lower.slice(dot + 1)] ?? unknown;
-    // A dotfile such as .eslintrc names its format. Only text formats count: a file named .png
-    // is a hidden file, not a picture.
-    if (dot === 0) return FileKind.isText(kind) ? kind : unknown;
-    return kind;
+    const kind = byName[lower] ?? ofExtension(lower);
+    if (kind.type !== "unknown") return kind;
+    const original = lower.replace(copySuffix, "");
+    return original !== lower && original !== "" ? FileKind.of(original) : kind;
   },
   sniffBytes: SNIFF_BYTES,
   /**

@@ -70,6 +70,22 @@ describe("FileKind", () => {
     expect(FileKind.of(".gitignore").type).toBe("text");
   });
 
+  it("reads a copy as what its original is", () => {
+    expect(FileKind.of("config.json.bak-20261112")).toEqual({
+      type: "code",
+      language: "json",
+    });
+    expect(FileKind.of("app.log.1").type).toBe("text");
+    expect(FileKind.of("notes.txt~").type).toBe("text");
+    expect(FileKind.of("Budget.csv.old").type).toBe("table");
+    expect(FileKind.of("settings.yml.bak.2").type).toBe("code");
+    expect(FileKind.of("Dockerfile.orig")).toEqual(FileKind.of("Dockerfile"));
+    expect(FileKind.of("photo.jpg.backup").type).toBe("image");
+    // A copy of a file whose name says nothing, and names that only look like copies.
+    for (const name of ["syslog.1", "notes.bak", "notes.bakery", "~", ".1"])
+      expect(FileKind.of(name).type).toBe("unknown");
+  });
+
   it("reads an unknown file as text from its first bytes", () => {
     const unknown = FileKind.of("README");
     const bytes = (...values: number[]) => new Uint8Array(values);
