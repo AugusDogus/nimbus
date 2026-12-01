@@ -316,7 +316,7 @@ function kindRows(
     );
   else if (FileKind.isText(kind) && text?.type === "text")
     rows.push(
-      row("Encoding", text.encoding === "utf-8" ? "UTF-8" : "Not UTF-8"),
+      row("Encoding", FileFacts.encoding(text.encoding)),
       row("Line endings", FileFacts.lineEndings(text.text)),
     );
   else if (kind.type === "other")

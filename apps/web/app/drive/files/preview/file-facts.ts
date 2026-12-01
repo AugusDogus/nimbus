@@ -1,6 +1,7 @@
 import type { WebRouter } from "@/server/web-router";
 import type { inferRouterOutputs } from "@trpc/server";
 import { ByteSize } from "@/lib/byte-size";
+import type { TextContent } from "./text-content";
 
 type Outputs = inferRouterOutputs<WebRouter>["details"];
 export type FileInfo = Outputs["info"];
@@ -201,6 +202,18 @@ function lineEndings(text: string) {
   return kinds.length > 1 ? "Mixed" : String(kinds[0]);
 }
 
+const encodings: Record<
+  Extract<TextContent, { type: "text" }>["encoding"],
+  string
+> = {
+  "utf-8": "UTF-8",
+  "utf-16": "UTF-16",
+  other: "Not UTF-8",
+};
+
+/** How a text file's bytes encode its characters, as the details panel names it. */
+const encoding = (name: keyof typeof encodings) => encodings[name];
+
 const access = {
   read: "Can view",
   write: "Can edit",
@@ -306,6 +319,7 @@ export const FileFacts = {
   typeOf,
   metaLine,
   lineEndings,
+  encoding,
   access,
   linkMode,
   activityText,

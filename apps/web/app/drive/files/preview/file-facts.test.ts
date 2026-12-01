@@ -48,6 +48,7 @@ test("names a text file's line endings", () => {
   expect(FileFacts.lineEndings("a\r\nb\r\n")).toBe("CRLF");
   expect(FileFacts.lineEndings("a\r\nb\n")).toBe("Mixed");
   expect(FileFacts.lineEndings("one line")).toBeNull();
+  expect(FileFacts.encoding("utf-16")).toBe("UTF-16");
 });
 
 test("writes the meta line from what is known", () => {

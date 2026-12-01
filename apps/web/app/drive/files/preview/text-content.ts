@@ -10,10 +10,11 @@ export type TextContent =
       /** True when only the first `TEXT_LIMIT` bytes were loaded. */
       truncated: boolean;
       /**
-       * `other` when the bytes are not valid UTF-8. The text then shows replacement
-       * characters, and saving it would replace the original bytes, so it is read-only.
+       * `utf-16` when a byte order mark says so. `other` when the bytes are not valid UTF-8: the
+       * text then shows replacement characters. Saving writes UTF-8, which would replace the
+       * original bytes, so only UTF-8 text can be edited.
        */
-      encoding: "utf-8" | "other";
+      encoding: "utf-8" | "utf-16" | "other";
       etag: string | null;
     }
   | { type: "binary"; size: number };
@@ -28,6 +29,14 @@ const totalSize = (response: Response, loaded: number) => {
 
 /** NUL bytes never occur in UTF-8 text; their presence means a binary file. */
 const looksBinary = (bytes: Uint8Array) => bytes.subarray(0, 8192).includes(0);
+
+/** The UTF-16 byte order a leading byte order mark names, or null. */
+const utf16Order = (bytes: Uint8Array) =>
+  bytes[0] === 0xff && bytes[1] === 0xfe
+    ? "utf-16le"
+    : bytes[0] === 0xfe && bytes[1] === 0xff
+      ? "utf-16be"
+      : null;
 
 export const TextContent = {
   async load(url: string, signal?: AbortSignal): Promise<TextContent> {
@@ -57,8 +66,19 @@ export const TextContent = {
       );
     const bytes = new Uint8Array(await response.arrayBuffer());
     const size = totalSize(response, bytes.byteLength);
-    if (looksBinary(bytes)) return { type: "binary", size };
     const truncated = size > bytes.byteLength;
+    const utf16 = utf16Order(bytes);
+    if (utf16)
+      return {
+        type: "text",
+        // The byte order mark is dropped: UTF-16 text is never saved back.
+        text: new TextDecoder(utf16).decode(bytes, { stream: truncated }),
+        size,
+        truncated,
+        encoding: "utf-16",
+        etag,
+      };
+    if (looksBinary(bytes)) return { type: "binary", size };
     const decode = (fatal: boolean) =>
       // Streaming mode holds back a multi-byte character cut by the range. A byte order mark
       // stays in the text, so saving writes it back.

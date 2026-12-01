@@ -6,6 +6,8 @@ const files = new Map<string, Uint8Array<ArrayBuffer>>([
   // "café" in Windows-1252: é is the single byte 0xE9, invalid as UTF-8.
   ["/latin1", new Uint8Array([0x63, 0x61, 0x66, 0xe9])],
   ["/bom", new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69])],
+  ["/utf16le", new Uint8Array([0xff, 0xfe, 0x68, 0, 0xe9, 0])],
+  ["/utf16be", new Uint8Array([0xfe, 0xff, 0, 0x68, 0, 0xe9])],
 ]);
 
 const server = Bun.serve({
@@ -36,6 +38,15 @@ describe("TextContent.load", () => {
       text: "caf�",
       encoding: "other",
     });
+  });
+
+  it("decodes UTF-16 with a byte order mark as read-only text", async () => {
+    for (const name of ["/utf16le", "/utf16be"])
+      expect(await load(name)).toMatchObject({
+        type: "text",
+        text: "hé",
+        encoding: "utf-16",
+      });
   });
 
   it("keeps a byte order mark, so saving writes it back", async () => {
