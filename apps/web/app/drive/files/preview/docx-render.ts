@@ -32,11 +32,22 @@ function inertFactory(target: Document) {
   return h;
 }
 
-/** The page around the document: the frame's background shows between its pages. */
+/**
+ * The page around the document: the frame's background shows between its pages. Narrower than
+ * a page, as on a phone, the text reflows to the frame's width instead: each page loses its
+ * fixed size and margins, and pictures and tables shrink to fit.
+ */
 const frameCss = `
 html, body { margin: 0; background: transparent; }
 .docx-wrapper { background: transparent !important; padding: 16px !important; }
 .docx-wrapper > section.docx { box-shadow: 0 1px 3px rgb(0 0 0 / 0.2) !important; margin-bottom: 16px !important; }
+@media (max-width: 720px) {
+  .docx-wrapper { padding: 0 !important; align-items: stretch !important; }
+  .docx-wrapper > section.docx { width: 100% !important; box-sizing: border-box; min-height: 0 !important; padding: 24px 16px !important; margin-bottom: 8px !important; box-shadow: none !important; overflow-wrap: anywhere; }
+  .docx-wrapper > section.docx > header, .docx-wrapper > section.docx > footer { margin: 0 !important; min-height: 0 !important; }
+  .docx-wrapper img, .docx-wrapper svg, .docx-wrapper div:has(> img) { max-width: 100% !important; height: auto !important; }
+  .docx-wrapper table { width: 100% !important; }
+}
 `;
 
 /**

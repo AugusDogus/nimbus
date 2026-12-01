@@ -48,6 +48,12 @@ async function expectDocument(frame: FrameLocator) {
       (element) => element.closest("a")?.getAttribute("href") ?? null,
     ),
   ).toBeNull();
+  // Narrower than a page, as on a phone, the text reflows rather than scrolling sideways.
+  const { width, overflow } = await frame.locator("body").evaluate(() => ({
+    width: innerWidth,
+    overflow: document.documentElement.scrollWidth - innerWidth,
+  }));
+  if (width <= 720) expect(overflow).toBeLessThanOrEqual(0);
 }
 
 test("a Word document previews as text in a frame that runs and fetches nothing", async ({
