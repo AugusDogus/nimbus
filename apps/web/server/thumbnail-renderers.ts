@@ -155,7 +155,8 @@ export const videoFrame = (
       "-protocol_whitelist",
       "file,pipe",
       "-format_whitelist",
-      "mov,matroska,ogg",
+      // AVI, Windows Media, Flash video and Bink: video browsers cannot play, shown by a frame.
+      "mov,matroska,ogg,avi,asf,flv,bink",
       "-probesize",
       "1048576",
       "-analyzeduration",

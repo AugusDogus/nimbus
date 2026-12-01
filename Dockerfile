@@ -1,5 +1,7 @@
 # Video thumbnails need one frame decoded; a trimmed static LGPL FFmpeg does
-# that in ~13 MB instead of Debian's ~450 MB ffmpeg package. AV1 decodes through
+# that in ~13 MB instead of Debian's ~450 MB ffmpeg package. AVI, Windows Media,
+# Flash video and Bink are demuxed and decoded too: browsers cannot play them,
+# so one frame is their preview. AV1 decodes through
 # a static dav1d (BSD-2-Clause), which adds ~2 MB. Bump the versions and
 # checksums for FFmpeg and dav1d security releases.
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS ffmpeg
@@ -24,10 +26,10 @@ RUN curl -fsSLo ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSI
         --disable-autodetect --disable-everything --disable-network --disable-doc --disable-debug \
         --disable-ffplay --disable-ffprobe --enable-ffmpeg --enable-swscale --enable-static --disable-shared \
         --enable-protocol=file,pipe \
-        --enable-demuxer=mov,matroska,ogg,mp3,flac,wav,aac \
+        --enable-demuxer=mov,matroska,ogg,mp3,flac,wav,aac,avi,asf,flv,bink \
         --enable-libdav1d \
-        --enable-decoder=h264,hevc,vp8,vp9,mpeg4,mjpeg,prores,theora,libdav1d \
-        --enable-parser=h264,hevc,vp8,vp9,mpeg4video,av1,mpegaudio,flac,aac \
+        --enable-decoder=h264,hevc,vp8,vp9,mpeg4,mjpeg,prores,theora,libdav1d,mpeg1video,mpeg2video,msmpeg4v1,msmpeg4v2,msmpeg4v3,wmv1,wmv2,wmv3,vc1,flv,h263,vp6,vp6a,vp6f,bink,cinepak,msvideo1 \
+        --enable-parser=h264,hevc,vp8,vp9,mpeg4video,av1,mpegaudio,flac,aac,mpegvideo,vc1,h263 \
         --enable-filter=scale,format,transpose,hflip,vflip,pad,setsar \
         --enable-muxer=rawvideo --enable-encoder=rawvideo \
         --extra-ldflags=-static \

@@ -133,6 +133,10 @@ describe.skipIf(!ffmpeg)("video thumbnails (requires ffmpeg)", () => {
   for (const [name, codec] of [
     ["clip.mp4", "mpeg4"],
     ["short.webm", "libvpx-vp9"],
+    // Formats browsers cannot play, whose frame is their preview.
+    ["clip.avi", "msmpeg4"],
+    ["clip.wmv", "wmv2"],
+    ["clip.flv", "flv"],
   ] as const)
     test(`extracts a frame from ${name}`, async () => {
       const file = path.join(root, name);

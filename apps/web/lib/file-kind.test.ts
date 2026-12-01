@@ -264,10 +264,14 @@ describe("FileKind", () => {
   });
 
   it("offers thumbnails only for raster images, PDFs and videos", () => {
-    for (const extension of thumbnailExtensions())
-      expect(["image", "video", "pdf"]).toContain(
-        FileKind.of(`a.${extension}`).type,
-      );
+    for (const extension of thumbnailExtensions()) {
+      const kind = FileKind.of(`a.${extension}`);
+      expect(kind.type === "unplayable" ? kind.media : kind.type).toBeOneOf([
+        "image",
+        "video",
+        "pdf",
+      ]);
+    }
     expect(hasThumbnail("Photo.JPG")).toBe(true);
     expect(hasThumbnail("a.pdf")).toBe(true);
     expect(hasThumbnail("a.svg")).toBe(false);

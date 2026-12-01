@@ -262,7 +262,9 @@ export function createThumbnailer({
       const render =
         kind === "image" || kind === "pdf" || kind === "video"
           ? renderers[kind]
-          : undefined;
+          : source.kind.type === "unplayable" && source.kind.media === "video"
+            ? renderers.video
+            : undefined;
       if (!render) return { type: "unavailable" };
       const tag = thumbnailTag(source);
       const cached = await readCached(tag);
