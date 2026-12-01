@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { CodeLanguage } from "@/lib/file-kind";
 import { cn } from "@/lib/utils";
+import { layoutJson } from "./json-layout";
 import {
   clearTokens,
   highlightStyles,
@@ -11,15 +12,6 @@ import {
 
 /** Lines painted beyond each edge of the viewport. */
 const OVERSCAN = 120;
-
-const prettyJson = (text: string) => {
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2);
-  } catch {
-    // Invalid or partial JSON is shown exactly as stored.
-    return text;
-  }
-};
 
 /**
  * Highlighted, read-only source. The text is one DOM text node; colors are
@@ -35,9 +27,13 @@ export default function CodeView({
   language: CodeLanguage;
   className?: string;
 }) {
+  // JSON on one line, such as a source map, is laid out: one line megabytes long would paint
+  // every token at once.
   const display = useMemo(
     () =>
-      language === "json" && !text.includes("\n") ? prettyJson(text) : text,
+      language === "json" && !text.trimEnd().includes("\n")
+        ? layoutJson(text)
+        : text,
     [text, language],
   );
   const ref = useRef<HTMLPreElement>(null);
