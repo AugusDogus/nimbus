@@ -209,6 +209,7 @@ const encodings: Record<
   "utf-8": "UTF-8",
   "utf-16": "UTF-16",
   cp437: "Code page 437",
+  "binary-plist": "Binary property list",
   other: "Not UTF-8",
 };
 

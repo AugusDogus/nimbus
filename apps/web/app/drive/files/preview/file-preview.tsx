@@ -367,7 +367,10 @@ function TextPreview({
   ) : kind.type === "table" && mode.type === "view" ? (
     <TableView text={data.text} delimiter={kind.delimiter} />
   ) : kind.type === "code" ? (
-    <CodeView text={data.text} language={kind.language} />
+    <CodeView
+      text={data.text}
+      language={data.encoding === "binary-plist" ? "xml" : kind.language}
+    />
   ) : kind.type === "dos-text" ? (
     // Unwrapped, with lines close enough for box-drawing characters to join.
     <pre className="m-0 w-max min-w-full p-4 font-mono text-sm leading-[1.15] whitespace-pre">

@@ -12,12 +12,13 @@ export type TextContent =
       /** True when only the first `TEXT_LIMIT` bytes were loaded. */
       truncated: boolean;
       /**
-       * `utf-16` when a byte order mark says so; `cp437` for DOS text that is not valid UTF-8.
+       * `utf-16` when a byte order mark says so; `cp437` for DOS text that is not valid UTF-8;
+       * `binary-plist` for a binary property list, shown as the XML property list it stands for.
        * `other` when the bytes are not valid UTF-8: the text then shows replacement characters.
        * Saving writes UTF-8, which would replace the original bytes, so only UTF-8 text can be
        * edited.
        */
-      encoding: "utf-8" | "utf-16" | "cp437" | "other";
+      encoding: "utf-8" | "utf-16" | "cp437" | "binary-plist" | "other";
       etag: string | null;
     }
   | { type: "binary"; size: number }
@@ -34,6 +35,9 @@ const totalSize = (response: Response, loaded: number) => {
 
 /** NUL bytes never occur in UTF-8 text; their presence means a binary file. */
 const looksBinary = (bytes: Uint8Array) => bytes.subarray(0, 8192).includes(0);
+
+const isBinaryPlist = (bytes: Uint8Array) =>
+  new TextDecoder().decode(bytes.subarray(0, 8)) === "bplist00";
 
 /** The UTF-16 byte order a leading byte order mark names, or null. */
 const utf16Order = (bytes: Uint8Array) =>
@@ -90,6 +94,21 @@ export const TextContent = {
     const bytes = new Uint8Array(await response.arrayBuffer());
     const size = totalSize(response, bytes.byteLength);
     const truncated = size > bytes.byteLength;
+    if (isBinaryPlist(bytes)) {
+      const { binaryPlistToXml } = await import("./binary-plist");
+      // Its index is at its end, so only a whole one reads.
+      const xml = truncated ? null : binaryPlistToXml(bytes);
+      return xml === null
+        ? { type: "binary", size }
+        : {
+            type: "text",
+            text: xml,
+            size,
+            truncated,
+            encoding: "binary-plist",
+            etag,
+          };
+    }
     const utf16 = utf16Order(bytes);
     if (utf16)
       return {

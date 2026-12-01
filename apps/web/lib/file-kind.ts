@@ -206,6 +206,7 @@ const byExtension: Record<string, FileKind> = {
   xslt: code("xml"),
   xaml: code("xml"),
   plist: code("xml"),
+  bplist: code("xml"),
   xcprivacy: code("xml"),
   storyboard: code("xml"),
   xib: code("xml"),

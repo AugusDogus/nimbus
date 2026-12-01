@@ -9,6 +9,15 @@ const files = new Map<string, Uint8Array<ArrayBuffer>>([
   ["/bom", new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69])],
   // ╔═╗ and é in code page 437.
   ["/dos", new Uint8Array([0xc9, 0xcd, 0xbb, 0x0a, 0x82])],
+  // { Hello: "Hi Sam" } as a binary property list.
+  [
+    "/bplist",
+    Uint8Array.from(
+      "62706c6973743030d101025548656c6c6f5648692053616d080b110000000000000101000000000000000300000000000000000000000000000018"
+        .match(/../g)
+        ?.map((pair) => parseInt(pair, 16)) ?? [],
+    ),
+  ],
   ["/utf16le", new Uint8Array([0xff, 0xfe, 0x68, 0, 0xe9, 0])],
   ["/utf16be", new Uint8Array([0xfe, 0xff, 0, 0x68, 0, 0xe9])],
 ]);
@@ -88,6 +97,14 @@ describe("TextContent.load", () => {
       text: "café",
       encoding: "utf-8",
     });
+  });
+
+  it("shows a binary property list as XML, read-only", async () => {
+    const content = await load("/bplist");
+    expect(content).toMatchObject({ type: "text", encoding: "binary-plist" });
+    expect(content.type === "text" && content.text).toContain(
+      "<key>Hello</key>\n\t<string>Hi Sam</string>",
+    );
   });
 
   it("keeps a byte order mark, so saving writes it back", async () => {
