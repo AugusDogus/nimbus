@@ -147,3 +147,26 @@ test("a preview-only link shows a Word document, and after its password too", as
     await visitor.close();
   }
 });
+
+test("a Word document that cannot be read says so and can still be downloaded", async ({
+  page,
+  context,
+}) => {
+  const { folder } = await docxFolder(context);
+  await writeFile(
+    path.join(await dataRoot(), folder, "Notes.docx"),
+    "not a document",
+  );
+  await page.goto(`/browse/${folder}`);
+  await page
+    .locator('[data-entry-name="Notes.docx"]')
+    .filter({ visible: true })
+    .click();
+  const preview = page.getByRole("dialog", { name: "Notes.docx", exact: true });
+  await expect(
+    preview.getByText("This document could not be read. It may be damaged."),
+  ).toBeVisible();
+  await expect(
+    preview.getByRole("link", { name: "Download", exact: true }),
+  ).toBeVisible();
+});
