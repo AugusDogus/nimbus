@@ -1,4 +1,5 @@
 import * as z from "zod/mini";
+import { FileKind } from "./file-kind";
 
 /**
  * What the server reads about a file no browser shows by itself: an archive's entries, or a
@@ -122,8 +123,25 @@ async function load(
   return schema.parse(body);
 }
 
+/** The largest entry read out of an archive, for a preview or a download. */
+const maxEntryBytes = 64 * 1024 * 1024;
+
+/**
+ * How an archive's entry named `name` shows in the preview: as text, served as plain text, as
+ * a raster image, or not at all. SVG is markup, so it is never shown from an archive.
+ */
+function entryView(name: string): "text" | "image" | null {
+  const kind = FileKind.of(name);
+  if (FileKind.isText(kind)) return "text";
+  return kind.type === "image" && kind.mime !== "image/svg+xml"
+    ? "image"
+    : null;
+}
+
 export const FileInspection = {
   headSizes,
+  maxEntryBytes,
+  entryView,
   isHeadSize: (value: number): value is HeadSize =>
     headSizes.some((size) => size === value),
   endpoint,

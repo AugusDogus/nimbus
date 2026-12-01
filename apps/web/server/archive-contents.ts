@@ -2,7 +2,11 @@ import { existsSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import type { ArchiveFormat } from "@/lib/file-kind";
-import type { ArchiveItem, ArchiveListing } from "@/lib/file-inspection";
+import {
+  FileInspection,
+  type ArchiveItem,
+  type ArchiveListing,
+} from "@/lib/file-inspection";
 import { FileSignature, type SignatureId } from "@/lib/file-signature";
 import { FileVersion } from "./file-version";
 import { createLimiter } from "./thumbnails";
@@ -36,7 +40,7 @@ export class ArchiveReadFailed extends Error {
 
 const maxEntries = 20_000;
 const listMs = 15_000;
-const maxEntryBytes = 64 * 1024 * 1024;
+const { maxEntryBytes } = FileInspection;
 const entryMs = 30_000;
 /** A line of bsdtar's listing longer than this is not a name anyone can read; it is skipped. */
 const maxLineBytes = 64 * 1024;

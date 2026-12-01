@@ -52,13 +52,14 @@ const json = (status: number, error: string) =>
     { status, headers: { "Cache-Control": "no-store" } },
   );
 
-/** Entries a browser may show inline: text, served as plain text, and raster images. */
+/** The Content-Type an entry is shown inline with, or null when it is only downloaded. */
 function inlineType(name: string) {
   const kind = FileKind.of(name);
-  if (FileKind.isText(kind)) return FileKind.previewContentType(kind);
-  return kind.type === "image" && kind.mime !== "image/svg+xml"
-    ? kind.mime
-    : null;
+  return FileInspection.entryView(name) === null
+    ? null
+    : kind.type === "image"
+      ? kind.mime
+      : FileKind.previewContentType(kind);
 }
 
 const aborted = (error: unknown) =>

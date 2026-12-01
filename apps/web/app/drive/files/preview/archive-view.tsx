@@ -1,14 +1,26 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Download, File, Folder } from "lucide-react";
+import { ArrowLeft, ChevronRight, Download, File, Folder } from "lucide-react";
 import { useMemo, useState } from "react";
+import { lazyComponent } from "@/components/lazy-component";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ByteSize } from "@/lib/byte-size";
 import { FileInspection, type ArchiveListing } from "@/lib/file-inspection";
+import { FileKind } from "@/lib/file-kind";
 import { useLocalTime } from "@/lib/use-local-time";
 import { cn } from "@/lib/utils";
 import { ArchiveTree, type ArchiveNode } from "./archive-tree";
 import BinaryView, { PreviewError } from "./binary-view";
 import { PreviewShape, TextFrameLoading } from "./preview-shape";
+import { TextContent } from "./text-content";
+
+const CodeView = lazyComponent(
+  () => import("./code-view"),
+  <Skeleton
+    aria-label="Loading preview"
+    className="size-full rounded-none motion-reduce:animate-none"
+  />,
+);
 
 /** The date on a phone, where the row is narrow, and the date and time elsewhere. */
 function Modified({ mtime }: { mtime: number }) {
@@ -25,18 +37,27 @@ function Modified({ mtime }: { mtime: number }) {
 /** Rows rendered at first, and added by Show more: a flat archive can hold thousands. */
 const rowStep = 500;
 
-/** One entry's row: a folder opens and closes, a file can be downloaded when allowed. */
+const rowButton =
+  "flex min-w-0 flex-1 items-center gap-1.5 self-stretch text-left outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+/**
+ * One entry's row: a folder opens and closes, text and images open in the preview, and a file
+ * can be downloaded when allowed.
+ */
 function Row({
   node,
   depth,
   open,
   onToggle,
+  onOpen,
   download,
 }: {
   node: ArchiveNode;
   depth: number;
   open: boolean;
   onToggle: () => void;
+  /** Present when the entry can be shown here. */
+  onOpen: (() => void) | null;
   download: string | null;
 }) {
   const folder = node.type === "dir";
@@ -73,7 +94,15 @@ function Row({
           type="button"
           aria-expanded={open}
           onClick={onToggle}
-          className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className={rowButton}
+        >
+          {label}
+        </button>
+      ) : onOpen !== null ? (
+        <button
+          type="button"
+          onClick={onOpen}
+          className={cn(rowButton, "hover:underline")}
         >
           {label}
         </button>
@@ -97,6 +126,109 @@ function Row({
         </Button>
       )}
     </li>
+  );
+}
+
+/** An entry's text, as the text preview shows a file's. */
+function EntryText({ url, name }: { url: string; name: string }) {
+  const content = useQuery({
+    queryKey: ["inspect", "entry", url],
+    queryFn: ({ signal }) => TextContent.load(url, signal),
+    staleTime: 0,
+    gcTime: 0,
+  });
+  if (content.isPending)
+    return (
+      <Skeleton
+        aria-label="Loading preview"
+        className="size-full rounded-none motion-reduce:animate-none"
+      />
+    );
+  if (content.isError)
+    return (
+      <p role="alert" className="p-6 text-center text-sm">
+        {content.error.message}
+      </p>
+    );
+  const data = content.data;
+  if (data.type !== "text")
+    return (
+      <p className="p-6 text-center text-sm text-muted-foreground">
+        This file contains binary data and cannot be shown as text.
+      </p>
+    );
+  const kind = FileKind.of(name);
+  return kind.type === "code" ? (
+    <CodeView text={data.text} language={kind.language} />
+  ) : (
+    <pre className="whitespace-pre-wrap break-words p-4 font-mono text-sm">
+      {data.text}
+    </pre>
+  );
+}
+
+/** One entry of the archive, shown in place of the list, which Back returns to. */
+function EntryView({
+  node,
+  endpoint,
+  downloads,
+  onBack,
+}: {
+  node: ArchiveNode;
+  endpoint: string;
+  downloads: boolean;
+  onBack: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const url = FileInspection.entryUrl(endpoint, node.path);
+  const view = FileInspection.entryView(node.name);
+  const tooLarge =
+    node.size !== null && node.size > FileInspection.maxEntryBytes;
+  return (
+    <>
+      <div className={PreviewShape.frame} data-preview-scroll>
+        {tooLarge || failed ? (
+          <p className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
+            {tooLarge
+              ? `Files over ${ByteSize.format(FileInspection.maxEntryBytes)} cannot be shown from an archive.`
+              : "This image cannot be shown."}
+          </p>
+        ) : view === "image" ? (
+          <img
+            src={url}
+            alt={node.name}
+            decoding="async"
+            onError={() => setFailed(true)}
+            className="size-full object-contain"
+          />
+        ) : (
+          <EntryText url={url} name={node.name} />
+        )}
+      </div>
+      <div className={PreviewShape.actions}>
+        <Button variant="ghost" size="compact" iconLeft onClick={onBack}>
+          <ArrowLeft />
+          Back
+        </Button>
+        <span className="min-w-0 flex-1 truncate">{node.path}</span>
+        {downloads && !tooLarge && (
+          <Button
+            variant="ghost"
+            size="compact"
+            iconLeft
+            render={
+              <a
+                href={FileInspection.entryUrl(endpoint, node.path, true)}
+                download
+              />
+            }
+          >
+            <Download />
+            Download
+          </Button>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -133,6 +265,7 @@ function Entries({
   );
   const [open, setOpen] = useState(() => ArchiveTree.initiallyOpen(tree));
   const [shown, setShown] = useState(rowStep);
+  const [opened, setOpened] = useState<ArchiveNode | null>(null);
   const rows = ArchiveTree.rows(tree, open);
   const toggle = (path: string) =>
     setOpen((current) => {
@@ -140,6 +273,16 @@ function Entries({
       if (!next.delete(path)) next.add(path);
       return next;
     });
+  if (opened !== null)
+    return (
+      <EntryView
+        node={opened}
+        endpoint={endpoint}
+        downloads={downloads}
+        onBack={() => setOpened(null)}
+      />
+    );
+  const entries = listing.type === "entries";
   return (
     <>
       <div className={PreviewShape.frame} data-preview-scroll>
@@ -156,10 +299,15 @@ function Entries({
                 depth={depth}
                 open={open.has(node.path)}
                 onToggle={() => toggle(node.path)}
+                onOpen={
+                  entries &&
+                  node.type === "file" &&
+                  FileInspection.entryView(node.name) !== null
+                    ? () => setOpened(node)
+                    : null
+                }
                 download={
-                  downloads &&
-                  listing.type === "entries" &&
-                  node.type === "file"
+                  downloads && entries && node.type === "file"
                     ? FileInspection.entryUrl(endpoint, node.path, true)
                     : null
                 }
@@ -169,7 +317,7 @@ function Entries({
         )}
       </div>
       <div className={PreviewShape.actions}>
-        {listing.type === "entries" && listing.truncated !== null && (
+        {entries && listing.truncated !== null && (
           <p className="text-pretty">{truncation[listing.truncated]}</p>
         )}
         {rows.length > shown && (
