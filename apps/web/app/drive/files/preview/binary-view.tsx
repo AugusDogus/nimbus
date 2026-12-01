@@ -88,7 +88,8 @@ export default function BinaryView({
   return (
     <>
       <div className={PreviewShape.frame} data-preview-scroll>
-        {media !== undefined ? (
+        {/* Media, or bytes a preview-only link does not send: the details alone, centred. */}
+        {media !== undefined || dump === null ? (
           <div className="flex min-h-full flex-col items-center justify-center gap-3 p-6 text-center">
             {poster !== undefined && !posterFailed && (
               <img
@@ -103,10 +104,12 @@ export default function BinaryView({
               <p className="text-sm font-medium">{kind}</p>
               <Facts size={loaded.size} mtime={loaded.mtime} />
             </div>
-            <p className="max-w-sm text-pretty text-sm text-muted-foreground">
-              Browsers cannot play this {media}. Download it to play it on your
-              device.
-            </p>
+            {media !== undefined && (
+              <p className="max-w-sm text-pretty text-sm text-muted-foreground">
+                Browsers cannot play this {media}. Download it to play it on
+                your device.
+              </p>
+            )}
           </div>
         ) : (
           <>
@@ -114,7 +117,7 @@ export default function BinaryView({
               <p className="text-sm font-medium">{kind}</p>
               <Facts size={loaded.size} mtime={loaded.mtime} />
             </div>
-            {dump === null ? null : dump === "" ? (
+            {dump === "" ? (
               <p className="p-4 text-sm text-muted-foreground">
                 This file is empty
               </p>
