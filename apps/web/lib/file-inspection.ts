@@ -1,4 +1,3 @@
-import * as z from "zod/mini";
 import { FileKind } from "./file-kind";
 
 /**
@@ -49,38 +48,73 @@ export type FileInspection =
       head: string;
     };
 
-const item = z.object({
-  name: z.string(),
-  type: z.enum(["file", "dir", "link"]),
-  size: z.nullable(z.number()),
-  mtime: z.nullable(z.number()),
-});
+/*
+ * Answers are checked by hand rather than with zod: zod's code is shared with pages that load
+ * it at startup, and schema builders used only here would be bundled with it there.
+ */
+type Fields = Record<string, unknown>;
+const isFields = (value: unknown): value is Fields =>
+  typeof value === "object" && value !== null;
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+const isCountOrNull = (value: unknown): value is number | null =>
+  value === null || isCount(value);
 
-const schema = z.discriminatedUnion("type", [
-  z.object({
-    type: z.literal("archive"),
-    listing: z.discriminatedUnion("type", [
-      z.object({
-        type: z.literal("entries"),
-        entries: z.array(item),
-        truncated: z.nullable(z.enum(["entries", "time"])),
-      }),
-      z.object({
-        type: z.literal("compressed"),
-        name: z.string(),
-        size: z.nullable(z.number()),
-      }),
-      z.object({ type: z.literal("unreadable") }),
-    ]),
-    downloads: z.boolean(),
-  }),
-  z.object({
-    type: z.literal("bytes"),
-    size: z.number(),
-    mtime: z.number(),
-    head: z.string(),
-  }),
-]);
+function parseItem(value: unknown): ArchiveItem | null {
+  if (!isFields(value)) return null;
+  const { name, type, size, mtime } = value;
+  return typeof name === "string" &&
+    (type === "file" || type === "dir" || type === "link") &&
+    isCountOrNull(size) &&
+    isCountOrNull(mtime)
+    ? { name, type, size, mtime }
+    : null;
+}
+
+function parseListing(value: unknown): ArchiveListing | null {
+  if (!isFields(value)) return null;
+  if (value.type === "unreadable") return { type: "unreadable" };
+  if (value.type === "compressed")
+    return typeof value.name === "string" && isCountOrNull(value.size)
+      ? { type: "compressed", name: value.name, size: value.size }
+      : null;
+  const { entries, truncated } = value;
+  if (
+    value.type !== "entries" ||
+    !Array.isArray(entries) ||
+    !(truncated === null || truncated === "entries" || truncated === "time")
+  )
+    return null;
+  const items: ArchiveItem[] = [];
+  for (const entry of entries) {
+    const item = parseItem(entry);
+    if (item === null) return null;
+    items.push(item);
+  }
+  return { type: "entries", entries: items, truncated };
+}
+
+/** The inspect endpoint's answer, or an error when it is not one. */
+function parse(body: unknown): FileInspection {
+  if (isFields(body)) {
+    if (body.type === "archive" && typeof body.downloads === "boolean") {
+      const listing = parseListing(body.listing);
+      if (listing !== null)
+        return { type: "archive", listing, downloads: body.downloads };
+    }
+    const { size, mtime, head } = body;
+    if (
+      body.type === "bytes" &&
+      isCount(size) &&
+      isCount(mtime) &&
+      typeof head === "string"
+    )
+      return { type: "bytes", size, mtime, head };
+  }
+  throw new Error(
+    "Nimbus answered with something other than this file's contents. Reload to try again.",
+  );
+}
 
 /** Leading bytes a hex view asks for: a first screenful's worth, then more on request. */
 const headSizes = [64 * 1024, 256 * 1024] as const;
@@ -113,14 +147,13 @@ async function load(
   const response = await fetch(url, { cache: "no-store", signal });
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const error = z.object({ error: z.string() }).safeParse(body);
     throw new Error(
-      error.success
-        ? error.data.error
+      isFields(body) && typeof body.error === "string"
+        ? body.error
         : "Nimbus could not read this file. Download it to open it on your device.",
     );
   }
-  return schema.parse(body);
+  return parse(body);
 }
 
 /** The largest entry read out of an archive, for a preview or a download. */
@@ -146,7 +179,7 @@ export const FileInspection = {
     headSizes.some((size) => size === value),
   endpoint,
   /** An inspect endpoint's answer, checked. */
-  parse: (body: unknown): FileInspection => schema.parse(body),
+  parse,
   /** An archive's entries, from the inspect endpoint `url`. */
   archive: (url: string, signal?: AbortSignal) => load(url, signal),
   /** The first `bytes` of a file, from the inspect endpoint `url`. */
