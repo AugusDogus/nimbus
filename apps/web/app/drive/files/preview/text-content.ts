@@ -1,4 +1,6 @@
 import { EditLimits } from "@/lib/edit-limits";
+import type { FileKind } from "@/lib/file-kind";
+import { decodeCp437 } from "./cp437";
 
 /** The first bytes of a file, decoded for the text viewer and editor. */
 export type TextContent =
@@ -10,11 +12,12 @@ export type TextContent =
       /** True when only the first `TEXT_LIMIT` bytes were loaded. */
       truncated: boolean;
       /**
-       * `utf-16` when a byte order mark says so. `other` when the bytes are not valid UTF-8: the
-       * text then shows replacement characters. Saving writes UTF-8, which would replace the
-       * original bytes, so only UTF-8 text can be edited.
+       * `utf-16` when a byte order mark says so; `cp437` for DOS text that is not valid UTF-8.
+       * `other` when the bytes are not valid UTF-8: the text then shows replacement characters.
+       * Saving writes UTF-8, which would replace the original bytes, so only UTF-8 text can be
+       * edited.
        */
-      encoding: "utf-8" | "utf-16" | "other";
+      encoding: "utf-8" | "utf-16" | "cp437" | "other";
       etag: string | null;
     }
   | { type: "binary"; size: number }
@@ -42,15 +45,16 @@ const utf16Order = (bytes: Uint8Array) =>
 
 export const TextContent = {
   /**
-   * Load the start of the file at `url`. With `sniffed`, for a file whose name says nothing, the
-   * server decides from its first bytes whether it is text: anything not served as text/plain,
-   * including a link's refusal to send bytes it cannot preview, is `not-text`.
+   * Load the start of the file at `url`, decoded as its `kind` needs. For a file whose name says
+   * nothing, the server decides from its first bytes whether it is text: anything not served as
+   * text/plain, including a link's refusal to send bytes it cannot preview, is `not-text`.
    */
   async load(
     url: string,
     signal?: AbortSignal,
-    { sniffed = false }: { sniffed?: boolean } = {},
+    kind?: FileKind,
   ): Promise<TextContent> {
+    const sniffed = kind?.type === "unknown";
     const response = await fetch(url, {
       headers: { Range: `bytes=0-${TEXT_LIMIT - 1}` },
       cache: "no-store",
@@ -114,6 +118,15 @@ export const TextContent = {
         etag,
       };
     } catch {
+      if (kind?.type === "dos-text")
+        return {
+          type: "text",
+          text: decodeCp437(bytes),
+          size,
+          truncated,
+          encoding: "cp437",
+          etag,
+        };
       return {
         type: "text",
         text: decode(false),

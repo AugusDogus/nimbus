@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
+import { FileKind } from "@/lib/file-kind";
 import { TextContent } from "./text-content";
 
 const files = new Map<string, Uint8Array<ArrayBuffer>>([
@@ -6,6 +7,8 @@ const files = new Map<string, Uint8Array<ArrayBuffer>>([
   // "café" in Windows-1252: é is the single byte 0xE9, invalid as UTF-8.
   ["/latin1", new Uint8Array([0x63, 0x61, 0x66, 0xe9])],
   ["/bom", new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69])],
+  // ╔═╗ and é in code page 437.
+  ["/dos", new Uint8Array([0xc9, 0xcd, 0xbb, 0x0a, 0x82])],
   ["/utf16le", new Uint8Array([0xff, 0xfe, 0x68, 0, 0xe9, 0])],
   ["/utf16be", new Uint8Array([0xfe, 0xff, 0, 0x68, 0, 0xe9])],
 ]);
@@ -33,8 +36,9 @@ const server = Bun.serve({
 });
 afterAll(() => server.stop(true));
 
-const load = (name: string, sniffed = false) =>
-  TextContent.load(`${server.url.origin}${name}`, undefined, { sniffed });
+const load = (name: string, kind?: FileKind) =>
+  TextContent.load(`${server.url.origin}${name}`, undefined, kind);
+const unknown = FileKind.of("README");
 
 describe("TextContent.load", () => {
   it("decodes UTF-8 text as editable", async () => {
@@ -63,13 +67,27 @@ describe("TextContent.load", () => {
   });
 
   it("takes the server's word on whether a file its name says nothing about is text", async () => {
-    expect(await load("/utf8", true)).toMatchObject({
+    expect(await load("/utf8", unknown)).toMatchObject({
       type: "text",
       text: "café",
     });
-    expect(await load("/served-as-bytes", true)).toEqual({ type: "not-text" });
-    expect(await load("/refused", true)).toEqual({ type: "not-text" });
-    await expect(load("/missing", true)).rejects.toThrow("no longer exists");
+    expect(await load("/served-as-bytes", unknown)).toEqual({
+      type: "not-text",
+    });
+    expect(await load("/refused", unknown)).toEqual({ type: "not-text" });
+    await expect(load("/missing", unknown)).rejects.toThrow("no longer exists");
+  });
+
+  it("reads DOS text that is not UTF-8 in code page 437", async () => {
+    expect(await load("/dos", FileKind.of("release.nfo"))).toMatchObject({
+      type: "text",
+      text: "╔═╗\né",
+      encoding: "cp437",
+    });
+    expect(await load("/utf8", FileKind.of("release.nfo"))).toMatchObject({
+      text: "café",
+      encoding: "utf-8",
+    });
   });
 
   it("keeps a byte order mark, so saving writes it back", async () => {

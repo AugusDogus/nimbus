@@ -300,8 +300,7 @@ function TextPreview({
   };
   const content = useQuery({
     queryKey,
-    queryFn: ({ signal }) =>
-      TextContent.load(url, signal, { sniffed: kind.type === "unknown" }),
+    queryFn: ({ signal }) => TextContent.load(url, signal, kind),
     staleTime: 0,
     gcTime: 0,
     // The editor works from the text it started with; refetches would only be discarded.
@@ -369,6 +368,11 @@ function TextPreview({
     <TableView text={data.text} delimiter={kind.delimiter} />
   ) : kind.type === "code" ? (
     <CodeView text={data.text} language={kind.language} />
+  ) : kind.type === "dos-text" ? (
+    // Unwrapped, with lines close enough for box-drawing characters to join.
+    <pre className="m-0 w-max min-w-full p-4 font-mono text-sm leading-[1.15] whitespace-pre">
+      {data.text}
+    </pre>
   ) : (
     <pre className="whitespace-pre-wrap break-words p-4 font-mono text-sm">
       {data.text}

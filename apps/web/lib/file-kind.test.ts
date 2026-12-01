@@ -186,6 +186,7 @@ describe("FileKind", () => {
     for (const name of [
       "page.html",
       "image.svg.txt",
+      "release.nfo",
       "data.json",
       "readme.md",
       "table.csv",

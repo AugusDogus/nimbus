@@ -41,6 +41,11 @@ export type FileKind =
   | { type: "table"; delimiter: "," | "\t" }
   | { type: "code"; language: CodeLanguage }
   | { type: "text" }
+  /**
+   * Text from DOS, such as .nfo release notes: in code page 437 unless it is valid UTF-8, and
+   * drawn in fixed columns, as its box-drawing art needs.
+   */
+  | { type: "dos-text" }
   /** The name says nothing about it, so its first bytes decide: see `FileKind.sniff`. */
   | { type: "unknown" }
   | { type: "other" };
@@ -227,6 +232,8 @@ const byExtension: Record<string, FileKind> = {
   env: text,
   srt: text,
   vtt: text,
+  nfo: { type: "dos-text" },
+  diz: { type: "dos-text" },
   sha1: text,
   sha256: text,
   sha512: text,
@@ -350,7 +357,8 @@ export const FileKind = {
       kind.type === "markdown" ||
       kind.type === "table" ||
       kind.type === "code" ||
-      kind.type === "text"
+      kind.type === "text" ||
+      kind.type === "dos-text"
     );
   },
   /** Content-Type for inline previews. Anything unknown downloads as bytes. */
@@ -366,6 +374,7 @@ export const FileKind = {
       case "table":
       case "code":
       case "text":
+      case "dos-text":
         return "text/plain; charset=utf-8";
       // Undecided until the first bytes are read: served as bytes.
       case "unknown":
