@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { FileKind } from "./file-kind";
+import { FileKind, type CodeLanguage } from "./file-kind";
 import { hasThumbnail, thumbnailExtensions } from "./thumbnail-kind";
 
 describe("FileKind", () => {
@@ -30,6 +30,33 @@ describe("FileKind", () => {
       "a.eslintrc",
     ])
       expect(FileKind.of(name)).toEqual({ type: "code", language: "json" });
+  });
+
+  it("highlights source files as their nearest language", () => {
+    const cases: Record<string, CodeLanguage> = {
+      "View.m": "c",
+      "View.mm": "cpp",
+      "Shaders.metal": "cpp",
+      "module.modulemap": "c",
+      "Localizable.strings": "c",
+      "build.gradle": "kotlin",
+      "settings.gradle.kts": "kotlin",
+      "Lib.podspec": "ruby",
+      "app.coffee": "ruby",
+      "lib.js.flow": "typescript",
+      "grammar.pegjs": "javascript",
+      "view.test.ts.snap": "javascript",
+      "page.hbs": "html",
+      "row.jst": "html",
+      "pom.xml": "xml",
+      "lib-1.0.pom": "xml",
+      "App.vcxproj.filters": "xml",
+      "Info.plist": "xml",
+      "PrivacyInfo.xcprivacy": "xml",
+      "downloads.nzb": "xml",
+    };
+    for (const [name, language] of Object.entries(cases))
+      expect(FileKind.of(name)).toEqual({ type: "code", language });
   });
 
   it("treats dotfiles without an extension as unknown unless named", () => {
