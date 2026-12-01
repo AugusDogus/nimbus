@@ -44,8 +44,10 @@ export type FileInspection =
       /** The whole file's size and modification time. */
       size: number;
       mtime: number;
-      /** The first bytes, base64. */
-      head: string;
+      /** What the file most likely is, as the server reads its first bytes. */
+      label: string;
+      /** The first bytes, base64, or null where a preview-only link sends none. */
+      head: string | null;
     };
 
 /*
@@ -102,14 +104,15 @@ function parse(body: unknown): FileInspection {
       if (listing !== null)
         return { type: "archive", listing, downloads: body.downloads };
     }
-    const { size, mtime, head } = body;
+    const { size, mtime, label, head } = body;
     if (
       body.type === "bytes" &&
       isCount(size) &&
       isCount(mtime) &&
-      typeof head === "string"
+      typeof label === "string" &&
+      (head === null || typeof head === "string")
     )
-      return { type: "bytes", size, mtime, head };
+      return { type: "bytes", size, mtime, label, head };
   }
   throw new Error(
     "Nimbus answered with something other than this file's contents. Reload to try again.",

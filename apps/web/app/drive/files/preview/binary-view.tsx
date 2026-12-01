@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button";
 import { ByteSize } from "@/lib/byte-size";
 import { Device } from "@/lib/device";
 import { FileInspection } from "@/lib/file-inspection";
-import { FileSignature } from "@/lib/file-signature";
 import { useLocalTime } from "@/lib/use-local-time";
 import { HexDump } from "./hex-dump";
 import { PreviewShape, TextFrameLoading } from "./preview-shape";
@@ -40,12 +39,10 @@ function Facts({ size, mtime }: { size: number; mtime: number }) {
  * that cannot play shows its poster frame instead of the bytes.
  */
 export default function BinaryView({
-  name,
   url,
   poster,
   media,
 }: {
-  name: string;
   url: string;
   /** A frame of a video, when the server could draw one. */
   poster?: string;
@@ -71,21 +68,23 @@ export default function BinaryView({
   });
   const loaded = head.data?.type === "bytes" ? head.data : null;
   const decoded = useMemo(
-    () => (loaded ? decode(loaded.head) : new Uint8Array()),
+    () =>
+      loaded?.head === null || loaded === null ? null : decode(loaded.head),
     [loaded],
   );
   const dump = useMemo(
     () =>
-      media === undefined
+      media === undefined && decoded !== null
         ? HexDump.lines(decoded, narrow ? 8 : 16).join("\n")
-        : "",
+        : null,
     [decoded, media, narrow],
   );
   if (head.isPending) return <TextFrameLoading />;
   if (head.isError) return <PreviewError message={head.error.message} />;
   if (!loaded) return <PreviewError message="This file cannot be read here." />;
-  const kind = FileSignature.identify(decoded, name).label;
-  const more = loaded.size > decoded.length && bytes === firstBytes;
+  const kind = loaded.label;
+  const shown = decoded?.length ?? 0;
+  const more = dump !== null && loaded.size > shown && bytes === firstBytes;
   return (
     <>
       <div className={PreviewShape.frame} data-preview-scroll>
@@ -115,7 +114,7 @@ export default function BinaryView({
               <p className="text-sm font-medium">{kind}</p>
               <Facts size={loaded.size} mtime={loaded.mtime} />
             </div>
-            {dump === "" ? (
+            {dump === null ? null : dump === "" ? (
               <p className="p-4 text-sm text-muted-foreground">
                 This file is empty
               </p>
@@ -131,12 +130,12 @@ export default function BinaryView({
         )}
       </div>
       <div className={PreviewShape.actions}>
-        {media === undefined && loaded.size > decoded.length && (
+        {dump !== null && loaded.size > shown && (
           <p className="text-pretty">
-            Showing the first {ByteSize.format(decoded.length)}.
+            Showing the first {ByteSize.format(shown)}.
           </p>
         )}
-        {media === undefined && more && (
+        {more && (
           <Button
             className="ml-auto"
             variant="ghost"

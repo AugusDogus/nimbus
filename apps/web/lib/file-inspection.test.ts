@@ -17,8 +17,12 @@ describe("FileInspection", () => {
       type: "bytes",
       size: 2,
       mtime: 1,
+      label: "Windows executable",
       head: "TVo=",
     };
+    expect(FileInspection.parse({ ...bytes, head: null })).toMatchObject({
+      head: null,
+    });
     expect(FileInspection.parse(bytes)).toEqual(bytes);
     expect(
       FileInspection.parse({
@@ -32,7 +36,8 @@ describe("FileInspection", () => {
   it("refuses anything else", () => {
     for (const body of [
       null,
-      { type: "bytes", size: "2", mtime: 1, head: "" },
+      { type: "bytes", size: "2", mtime: 1, label: "", head: "" },
+      { type: "bytes", size: 2, mtime: 1, head: "" },
       {
         type: "archive",
         listing: {

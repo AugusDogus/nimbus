@@ -90,8 +90,10 @@ describe("the inspect endpoint", () => {
     const answer = await ask("&bytes=65536");
     expect(answer.status).toBe(200);
     const body = await inspection(answer);
-    if (body.type !== "bytes") throw new Error("Expected the file's bytes.");
+    if (body.type !== "bytes" || body.head === null)
+      throw new Error("Expected the file's bytes.");
     expect(body.size).toBe(5);
+    expect(body.label).toBe("Windows executable");
     expect(Buffer.from(body.head, "base64")).toEqual(
       Buffer.from([0x4d, 0x5a, 1, 2, 3]),
     );
@@ -113,6 +115,15 @@ describe("the inspect endpoint", () => {
     expect(await count()).toBe(1);
     // Without the proof, the used-up link refuses.
     expect((await ask("&bytes=65536")).status).toBe(404);
+  });
+
+  test("names a file on a preview-only link without sending its bytes", async () => {
+    const { ask } = await inspecting("tool.exe", "view");
+    expect(await inspection(await ask("&bytes=65536"))).toMatchObject({
+      type: "bytes",
+      label: "Windows executable",
+      head: null,
+    });
   });
 
   describe.skipIf(!bsdtar)("with bsdtar", () => {

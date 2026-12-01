@@ -166,13 +166,11 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
     case "office":
       return <DocxView name={name} url={url} />;
     case "archive":
-      return <ArchiveView name={name} url={url} />;
+      return <ArchiveView url={url} />;
     case "binary":
-      return <BinaryView name={name} url={url} />;
+      return <BinaryView url={url} />;
     case "unplayable":
-      return (
-        <BinaryView name={name} url={url} poster={poster} media={kind.media} />
-      );
+      return <BinaryView url={url} poster={poster} media={kind.media} />;
     case "other":
     default:
       return (

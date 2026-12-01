@@ -5,6 +5,7 @@ import { safePath } from "@nimbus/api/file-operations";
 import { ContentDisposition } from "@/server/content-disposition";
 import { FileInspection } from "@/lib/file-inspection";
 import { FileKind } from "@/lib/file-kind";
+import { FileSignature } from "@/lib/file-signature";
 import {
   ArchiveChanged,
   ArchiveContents,
@@ -186,7 +187,13 @@ async function respond(
 ) {
   const headers = { "Cache-Control": "no-store" };
   if (wanted.type === "head") {
-    const buffer = new Uint8Array(Math.min(wanted.bytes, file.stats.size));
+    // Enough to name what the file is, even where the bytes themselves are not sent.
+    const buffer = new Uint8Array(
+      Math.min(
+        Math.max(wanted.bytes, FileSignature.headBytes),
+        file.stats.size,
+      ),
+    );
     const { bytesRead } = await file.handle.read(buffer, 0, buffer.length, 0);
     if (FileVersion.of(file.stats) !== FileVersion.of(await file.handle.stat()))
       throw new ArchiveChanged(
@@ -197,7 +204,15 @@ async function respond(
         type: "bytes",
         size: file.stats.size,
         mtime: file.stats.mtimeMs,
-        head: Buffer.from(buffer.subarray(0, bytesRead)).toString("base64"),
+        label: FileSignature.identify(buffer.subarray(0, bytesRead), name)
+          .label,
+        // A preview-only link previews only what a browser shows; raw bytes are a download.
+        head:
+          mode === "view"
+            ? null
+            : Buffer.from(
+                buffer.subarray(0, Math.min(bytesRead, wanted.bytes)),
+              ).toString("base64"),
       } satisfies FileInspection,
       { headers },
     );

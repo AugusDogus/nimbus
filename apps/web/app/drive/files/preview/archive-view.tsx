@@ -341,13 +341,7 @@ function Entries({
  * An archive's contents as the server lists them: folders that open and close, with each
  * entry's size and time. A file that is not an archive after all shows as bytes.
  */
-export default function ArchiveView({
-  name,
-  url,
-}: {
-  name: string;
-  url: string;
-}) {
+export default function ArchiveView({ url }: { url: string }) {
   const endpoint = FileInspection.endpoint(url);
   const contents = useQuery({
     queryKey: ["inspect", "archive", endpoint],
@@ -367,7 +361,7 @@ export default function ArchiveView({
     data.type !== "archive" ||
     data.listing.type === "unreadable"
   )
-    return <BinaryView name={name} url={url} />;
+    return <BinaryView url={url} />;
   return (
     <Entries
       key={endpoint}
