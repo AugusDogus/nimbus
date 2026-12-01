@@ -58,9 +58,10 @@ RUN if [ -n "$NIMBUS_SEQUENCE" ]; then \
     fi
 
 FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d
-# pdftoppm renders PDF thumbnails; Debian ships its security updates.
+# pdftoppm renders PDF thumbnails, and bsdtar (libarchive, ~3 MB) lists archives for their
+# previews; Debian ships their security updates.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends poppler-utils \
+    && apt-get install -y --no-install-recommends poppler-utils libarchive-tools \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ffmpeg /src/ffmpeg /usr/local/bin/ffmpeg
 COPY --from=ffmpeg /src/LICENSE.md /src/COPYING.LGPLv2.1 /usr/local/share/licenses/ffmpeg/

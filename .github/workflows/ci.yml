@@ -45,10 +45,10 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      # The thumbnail tests decode PDFs and videos with the tools the Docker image ships; without
-      # them those tests are skipped.
+      # The thumbnail and archive tests decode PDFs, videos and archives with the tools the Docker
+      # image ships; without them those tests are skipped.
       - name: Install thumbnail decoders
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils ffmpeg libarchive-tools
       # Ubuntu 24.04 lets AppArmor refuse unprivileged user namespaces, which
       # apps/web/server/nested-mount.test.ts needs to mount a tmpfs and a bind mount inside a
       # data root. Lifting that for this throwaway VM is the least invasive way to run it:
@@ -180,10 +180,10 @@ jobs:
       # With CI=true the test server runs the production build.
       - run: bun run build
       - run: bun playwright install --with-deps chromium
-      # PDF page previews and thumbnails use the decoders the Docker image ships. The step above
-      # has just refreshed the package lists.
+      # PDF page previews, archive previews and thumbnails use the tools the Docker image ships.
+      # The step above has just refreshed the package lists.
       - name: Install thumbnail decoders
-        run: sudo apt-get install -y --no-install-recommends poppler-utils ffmpeg
+        run: sudo apt-get install -y --no-install-recommends poppler-utils ffmpeg libarchive-tools
       - name: Select this shard's spec files
         run: bun scripts/e2e-shards.ts select ${{ matrix.shard }}/${{ strategy.job-total }} "$RUNNER_TEMP/e2e-shard.txt"
       - run: bun run test:e2e --test-list "$RUNNER_TEMP/e2e-shard.txt" --reporter=dot,json
