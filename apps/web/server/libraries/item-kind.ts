@@ -21,6 +21,9 @@ const kindOf: Record<FileKind["type"], LibraryItemKind> = {
   "dos-text": "document",
   // Libraries list by name; a file whose name says nothing is not a document they can offer.
   unknown: "other",
+  archive: "other",
+  binary: "other",
+  unplayable: "other",
   other: "other",
 };
 

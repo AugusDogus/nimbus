@@ -38,6 +38,21 @@ export type OfficeFormat = "docx";
 const officeMime: Record<OfficeFormat, string> = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 };
+/**
+ * How an archive is read: a container of many entries, listed by bsdtar, or one file compressed
+ * on its own (`gzip` to `bzip2`), whose header names what it holds.
+ */
+export type ArchiveFormat =
+  | "zip"
+  | "tar"
+  | "7z"
+  | "rar"
+  | "iso"
+  | "cab"
+  | "gzip"
+  | "zstd"
+  | "xz"
+  | "bzip2";
 
 export type FileKind =
   | { type: "image"; mime: string }
@@ -57,6 +72,11 @@ export type FileKind =
   | { type: "dos-text" }
   /** The name says nothing about it, so its first bytes decide: see `FileKind.sniff`. */
   | { type: "unknown" }
+  | { type: "archive"; format: ArchiveFormat }
+  /** Bytes with no viewer of their own: shown as what they likely are, with a hex view. */
+  | { type: "binary" }
+  /** Video or audio browsers do not play, sent as bytes for download like any unknown file. */
+  | { type: "unplayable"; media: "video" | "audio" }
   | { type: "other" };
 
 const image = (mime: string): FileKind => ({ type: "image", mime });
@@ -65,6 +85,15 @@ const audio = (mime: string): FileKind => ({ type: "audio", mime });
 const font = (mime: string): FileKind => ({ type: "font", mime });
 const code = (language: CodeLanguage): FileKind => ({ type: "code", language });
 const text: FileKind = { type: "text" };
+const archive = (format: ArchiveFormat): FileKind => ({
+  type: "archive",
+  format,
+});
+const binary: FileKind = { type: "binary" };
+const unplayable = (media: "video" | "audio"): FileKind => ({
+  type: "unplayable",
+  media,
+});
 
 const byExtension: Record<string, FileKind> = {
   png: image("image/png"),
@@ -277,7 +306,60 @@ const byExtension: Record<string, FileKind> = {
   yarnrc: text,
   npmrc: text,
   htaccess: text,
+  zip: archive("zip"),
+  jar: archive("zip"),
+  war: archive("zip"),
+  aar: archive("zip"),
+  apk: archive("zip"),
+  tar: archive("tar"),
+  tgz: archive("tar"),
+  tbz2: archive("tar"),
+  txz: archive("tar"),
+  tzst: archive("tar"),
+  "7z": archive("7z"),
+  rar: archive("rar"),
+  iso: archive("iso"),
+  cab: archive("cab"),
+  gz: archive("gzip"),
+  zst: archive("zstd"),
+  xz: archive("xz"),
+  bz2: archive("bzip2"),
+  avi: unplayable("video"),
+  wmv: unplayable("video"),
+  asf: unplayable("video"),
+  flv: unplayable("video"),
+  bik: unplayable("video"),
+  swf: unplayable("video"),
+  wma: unplayable("audio"),
+  bin: binary,
+  exe: binary,
+  dll: binary,
+  so: binary,
+  dylib: binary,
+  node: binary,
+  wasm: binary,
+  class: binary,
+  dex: binary,
+  pyc: binary,
+  metallib: binary,
+  sqlite: binary,
+  sqlite3: binary,
+  db: binary,
+  boltdb: binary,
+  rvz: binary,
+  wbfs: binary,
+  gcm: binary,
+  rpf: binary,
+  iwd: binary,
+  pack: binary,
+  idx: binary,
+  dmg: binary,
+  img: binary,
+  msi: binary,
 };
+
+/** Tarballs named with two extensions, such as `.tar.gz`. */
+const compressedTar = /\.tar\.(?:gz|bz2|xz|zst|lz4|lzma)$/;
 
 const byName: Record<string, FileKind> = {
   dockerfile: code("shell"),
@@ -287,6 +369,7 @@ const byName: Record<string, FileKind> = {
   podfile: code("ruby"),
   rakefile: code("ruby"),
   "cargo.lock": code("toml"),
+  ".ds_store": binary,
   license: text,
 };
 
@@ -350,7 +433,9 @@ export const FileKind = {
   /** What a file is from its name; a copy such as config.json.bak-1 is what its original is. */
   of(name: string): FileKind {
     const lower = name.toLowerCase();
-    const kind = byName[lower] ?? ofExtension(lower);
+    const kind =
+      byName[lower] ??
+      (compressedTar.test(lower) ? archive("tar") : ofExtension(lower));
     if (kind.type !== "unknown") return kind;
     const original = lower.replace(copySuffix, "");
     return original !== lower && original !== "" ? FileKind.of(original) : kind;
@@ -398,6 +483,9 @@ export const FileKind = {
         return "text/plain; charset=utf-8";
       // Undecided until the first bytes are read: served as bytes.
       case "unknown":
+      case "archive":
+      case "binary":
+      case "unplayable":
       case "other":
         return "application/octet-stream";
     }

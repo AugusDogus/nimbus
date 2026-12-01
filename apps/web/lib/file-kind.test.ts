@@ -17,7 +17,39 @@ describe("FileKind", () => {
       type: "code",
       language: "shell",
     });
-    expect(FileKind.of("archive.tar.gz").type).toBe("unknown");
+  });
+
+  it("reads tarballs by their two extensions and other archives by one", () => {
+    expect(FileKind.of("Backup.TAR.GZ")).toEqual({
+      type: "archive",
+      format: "tar",
+    });
+    expect(FileKind.of("site.tar.zst")).toEqual({
+      type: "archive",
+      format: "tar",
+    });
+    expect(FileKind.of("notes.txt.gz")).toEqual({
+      type: "archive",
+      format: "gzip",
+    });
+    expect(FileKind.of("library.jar")).toEqual({
+      type: "archive",
+      format: "zip",
+    });
+    expect(FileKind.of("disc.iso")).toEqual({ type: "archive", format: "iso" });
+  });
+
+  it("names binaries and media browsers cannot play, served as bytes", () => {
+    for (const name of ["tool.exe", "module.wasm", "data.sqlite", ".DS_Store"])
+      expect(FileKind.of(name)).toEqual({ type: "binary" });
+    expect(FileKind.of("clip.avi")).toEqual({
+      type: "unplayable",
+      media: "video",
+    });
+    for (const name of ["clip.avi", "a.zip", "tool.exe"])
+      expect(FileKind.previewContentType(FileKind.of(name))).toBe(
+        "application/octet-stream",
+      );
   });
 
   it("highlights JSON formats as JSON", () => {

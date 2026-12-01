@@ -325,7 +325,10 @@ function kindRows(
   else if (
     kind.type === "other" ||
     kind.type === "unknown" ||
-    kind.type === "office"
+    kind.type === "office" ||
+    kind.type === "archive" ||
+    kind.type === "binary" ||
+    kind.type === "unplayable"
   )
     rows.push({
       label: "SHA-256",
