@@ -54,6 +54,11 @@ describe("FileKind", () => {
       "Info.plist": "xml",
       "PrivacyInfo.xcprivacy": "xml",
       "downloads.nzb": "xml",
+      "fix.patch": "diff",
+      "changes.diff": "diff",
+      "schema.graphql": "graphql",
+      "main.tf": "hcl",
+      "setup.ps1": "powershell",
     };
     for (const [name, language] of Object.entries(cases))
       expect(FileKind.of(name)).toEqual({ type: "code", language });

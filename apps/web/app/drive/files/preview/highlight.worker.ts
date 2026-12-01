@@ -1,6 +1,11 @@
 import { tokenize, type ParseOptions } from "sugar-high/core";
 import type { CodeLanguage } from "@/lib/file-kind";
-import type { HighlightRequest, HighlightResponse } from "./highlight-protocol";
+import { tokenizeDiff } from "./diff-tokens";
+import {
+  DELETED,
+  type HighlightRequest,
+  type HighlightResponse,
+} from "./highlight-protocol";
 
 type Tokenizer = (code: string) => Array<[number, string]>;
 
@@ -29,7 +34,10 @@ const grammars: Record<CodeLanguage, () => Promise<Tokenizer>> = {
   cpp: configured(() => import("sugar-high/lang/cpp")),
   csharp: configured(() => import("sugar-high/lang/csharp")),
   css: configured(() => import("sugar-high/lang/css")),
+  diff: async () => tokenizeDiff,
   go: configured(() => import("sugar-high/lang/go")),
+  graphql: configured(() => import("sugar-high/lang/graphql")),
+  hcl: configured(() => import("sugar-high/lang/hcl")),
   html: custom(() => import("sugar-high/lang/html")),
   java: configured(() => import("sugar-high/lang/java")),
   javascript: custom(() => import("sugar-high/lang/javascript")),
@@ -37,6 +45,7 @@ const grammars: Record<CodeLanguage, () => Promise<Tokenizer>> = {
   kotlin: configured(() => import("sugar-high/lang/kotlin")),
   lua: configured(() => import("sugar-high/lang/lua")),
   php: configured(() => import("sugar-high/lang/php")),
+  powershell: configured(() => import("sugar-high/lang/powershell")),
   python: configured(() => import("sugar-high/lang/python")),
   ruby: configured(() => import("sugar-high/lang/ruby")),
   rust: configured(() => import("sugar-high/lang/rust")),
@@ -50,7 +59,7 @@ const grammars: Record<CodeLanguage, () => Promise<Tokenizer>> = {
 };
 
 // Sugar High token type ids that carry a color; others stay plain text.
-const COLORED = new Set([1, 2, 3, 4, 5, 6, 7, 8]);
+const COLORED = new Set([1, 2, 3, 4, 5, 6, 7, 8, DELETED]);
 
 async function highlight({ id, text, language }: HighlightRequest) {
   let response: HighlightResponse;

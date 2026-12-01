@@ -21,6 +21,9 @@ export type HighlightResponse =
 const mix = (variable: string) =>
   `color-mix(in oklab, var(${variable}) 65%, var(--foreground))`;
 
+/** Not a Sugar High type: lines a patch removes. */
+export const DELETED = 9;
+
 /** Sugar High token type id → highlight name and theme color. */
 export const TOKEN_STYLES: Record<number, { name: string; color: string }> = {
   1: { name: "nimbus-code-keyword", color: "var(--primary)" },
@@ -31,4 +34,5 @@ export const TOKEN_STYLES: Record<number, { name: string; color: string }> = {
   6: { name: "nimbus-code-jsx", color: mix("--chart-3") },
   7: { name: "nimbus-code-sign", color: "var(--muted-foreground)" },
   8: { name: "nimbus-code-comment", color: "var(--muted-foreground)" },
+  [DELETED]: { name: "nimbus-code-deleted", color: mix("--destructive") },
 };

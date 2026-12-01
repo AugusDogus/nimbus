@@ -9,7 +9,10 @@ export type CodeLanguage =
   | "cpp"
   | "csharp"
   | "css"
+  | "diff"
   | "go"
+  | "graphql"
+  | "hcl"
   | "html"
   | "java"
   | "javascript"
@@ -17,6 +20,7 @@ export type CodeLanguage =
   | "kotlin"
   | "lua"
   | "php"
+  | "powershell"
   | "python"
   | "ruby"
   | "rust"
@@ -99,6 +103,13 @@ const byExtension: Record<string, FileKind> = {
   cs: code("csharp"),
   css: code("css"),
   go: code("go"),
+  graphql: code("graphql"),
+  gql: code("graphql"),
+  hcl: code("hcl"),
+  tf: code("hcl"),
+  tfvars: code("hcl"),
+  diff: code("diff"),
+  patch: code("diff"),
   htm: code("html"),
   html: code("html"),
   xhtml: code("html"),
@@ -140,6 +151,9 @@ const byExtension: Record<string, FileKind> = {
   gradle: code("kotlin"),
   lua: code("lua"),
   php: code("php"),
+  ps1: code("powershell"),
+  psm1: code("powershell"),
+  psd1: code("powershell"),
   py: code("python"),
   rb: code("ruby"),
   podspec: code("ruby"),
