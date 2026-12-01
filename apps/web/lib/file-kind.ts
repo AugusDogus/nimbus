@@ -256,7 +256,6 @@ const byExtension: Record<string, FileKind> = {
   bnf: text,
   peg: text,
   nix: text,
-  applescript: text,
   lock: text,
   gitignore: text,
   npmignore: text,

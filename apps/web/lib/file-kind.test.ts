@@ -176,7 +176,6 @@ describe("FileKind", () => {
       "App.sln": { type: "text" },
       "flake.nix": { type: "text" },
       "yarn.lock": { type: "text" },
-      "script.applescript": { type: "text" },
     };
     for (const [name, kind] of Object.entries(cases))
       expect(FileKind.of(name)).toEqual(kind);
