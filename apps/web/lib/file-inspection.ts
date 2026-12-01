@@ -1,0 +1,140 @@
+import * as z from "zod/mini";
+
+/**
+ * What the server reads about a file no browser shows by itself: an archive's entries, or a
+ * file's first bytes for a hex view. Shared by the inspect endpoints and the views that show
+ * them, which load this module only once such a file is opened.
+ */
+export type ArchiveItem = {
+  /** The entry's path inside the archive, `/`-separated, without a leading `./`. */
+  name: string;
+  type: "file" | "dir" | "link";
+  /** Bytes once extracted; null for folders and links. */
+  size: number | null;
+  /** Milliseconds since the epoch, or null when the archive records none. */
+  mtime: number | null;
+};
+
+export type ArchiveListing =
+  | {
+      type: "entries";
+      entries: ArchiveItem[];
+      /** Why the list stops early: too many entries, or too long to read. */
+      truncated: "entries" | "time" | null;
+    }
+  | {
+      type: "compressed";
+      /** The inner file's name, from the header or else the archive's name. */
+      name: string;
+      /** Bytes once decompressed, when the format records it. */
+      size: number | null;
+    }
+  /** Not an archive the server reads, such as a console disc image named `.iso`. */
+  | { type: "unreadable" };
+
+export type FileInspection =
+  | {
+      type: "archive";
+      listing: ArchiveListing;
+      /** Whether this viewer may download an entry, not only preview it. */
+      downloads: boolean;
+    }
+  | {
+      type: "bytes";
+      /** The whole file's size and modification time. */
+      size: number;
+      mtime: number;
+      /** The first bytes, base64. */
+      head: string;
+    };
+
+const item = z.object({
+  name: z.string(),
+  type: z.enum(["file", "dir", "link"]),
+  size: z.nullable(z.number()),
+  mtime: z.nullable(z.number()),
+});
+
+const schema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("archive"),
+    listing: z.discriminatedUnion("type", [
+      z.object({
+        type: z.literal("entries"),
+        entries: z.array(item),
+        truncated: z.nullable(z.enum(["entries", "time"])),
+      }),
+      z.object({
+        type: z.literal("compressed"),
+        name: z.string(),
+        size: z.nullable(z.number()),
+      }),
+      z.object({ type: z.literal("unreadable") }),
+    ]),
+    downloads: z.boolean(),
+  }),
+  z.object({
+    type: z.literal("bytes"),
+    size: z.number(),
+    mtime: z.number(),
+    head: z.string(),
+  }),
+]);
+
+/** Leading bytes a hex view asks for: a first screenful's worth, then more on request. */
+const headSizes = [64 * 1024, 1024 * 1024] as const;
+type HeadSize = (typeof headSizes)[number];
+
+/**
+ * The inspect endpoint for a file's inline preview URL, or null for one it does not know: the
+ * drive's `/api/files/inspect`, or `/inspect` under a public link's own endpoint, which
+ * receives the link's cookies.
+ */
+function endpoint(previewUrl: string): string | null {
+  const url = new URL(previewUrl, "http://nimbus.invalid");
+  const path = url.searchParams.get("path");
+  const share = /^\/api\/share\/([^/]+)$/.exec(url.pathname)?.[1];
+  const base =
+    url.pathname === "/api/files/download"
+      ? "/api/files/inspect"
+      : share === undefined
+        ? null
+        : `/api/share/${share}/inspect`;
+  return base === null || path === null
+    ? null
+    : `${base}?${new URLSearchParams({ path })}`;
+}
+
+async function load(
+  url: string,
+  signal?: AbortSignal,
+): Promise<FileInspection> {
+  const response = await fetch(url, { cache: "no-store", signal });
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = z.object({ error: z.string() }).safeParse(body);
+    throw new Error(
+      error.success
+        ? error.data.error
+        : "Nimbus could not read this file. Download it to open it on your device.",
+    );
+  }
+  return schema.parse(body);
+}
+
+export const FileInspection = {
+  headSizes,
+  isHeadSize: (value: number): value is HeadSize =>
+    headSizes.some((size) => size === value),
+  endpoint,
+  /** An inspect endpoint's answer, checked. */
+  parse: (body: unknown): FileInspection => schema.parse(body),
+  /** An archive's entries, from the inspect endpoint `url`. */
+  archive: (url: string, signal?: AbortSignal) => load(url, signal),
+  /** The first `bytes` of a file, from the inspect endpoint `url`. */
+  head: (url: string, bytes: HeadSize, signal?: AbortSignal) =>
+    load(`${url}&bytes=${bytes}`, signal),
+  /** One entry of an archive, shown inline, or as a download with `download`. */
+  entryUrl: (url: string, entry: string, download = false) =>
+    `${url}&${new URLSearchParams({ entry, ...(download ? { download: "1" } : {}) })}`,
+} as const;

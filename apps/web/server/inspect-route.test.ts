@@ -1,0 +1,169 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { getAccess } from "@nimbus/api/access";
+import type { Share, ShareMode } from "@nimbus/api/drive-store";
+import { createTestDriveStore } from "@nimbus/api/testing";
+import { FileInspection } from "@/lib/file-inspection";
+import { InspectRoute } from "./inspect-route";
+
+const bsdtar = Bun.which("bsdtar") !== null && Bun.which("prlimit") !== null;
+
+describe("the inspect endpoint", () => {
+  let root: string;
+  const previousRoot = process.env.NIMBUS_DATA_ROOT;
+  beforeEach(async () => {
+    process.env.BETTER_AUTH_SECRET ??= "test-secret-test-secret-test-secret";
+    root = await mkdtemp(path.join(os.tmpdir(), "nimbus-inspect-route-"));
+    process.env.NIMBUS_DATA_ROOT = root;
+    await writeFile(
+      path.join(root, "tool.exe"),
+      new Uint8Array([0x4d, 0x5a, 1, 2, 3]),
+    );
+    if (bsdtar) {
+      const source = path.join(root, ".source");
+      await mkdir(path.join(source, "Design"), { recursive: true });
+      await writeFile(path.join(source, "Design", "notes.txt"), "Budget\n");
+      const child = Bun.spawn(
+        [
+          "bsdtar",
+          "-cf",
+          path.join(root, "Design.zip"),
+          "--format",
+          "zip",
+          "Design",
+        ],
+        { cwd: source },
+      );
+      expect(await child.exited).toBe(0);
+    }
+  });
+  afterEach(async () => {
+    if (previousRoot === undefined) delete process.env.NIMBUS_DATA_ROOT;
+    else process.env.NIMBUS_DATA_ROOT = previousRoot;
+    await rm(root, { recursive: true, force: true });
+  });
+
+  /** A request for `query` on a one-download link to `file`, or as its owner without `mode`. */
+  async function inspecting(file: string, mode: ShareMode | null) {
+    const { store } = createTestDriveStore();
+    const created: Share = {
+      id: "link",
+      token: "token",
+      path: file,
+      createdBy: "user-1",
+      createdAt: 0,
+      expiresAt: null,
+      passwordHash: null,
+      downloadCount: 0,
+      maxDownloads: 1,
+      mode: mode ?? "download",
+    };
+    await store.createShare(created);
+    const access = await getAccess(store, "user-1");
+    const ask = (query: string, cookie?: string) =>
+      InspectRoute.serve(
+        new Request(`http://localhost/api/share/token/inspect?path=${query}`, {
+          headers: cookie ? { cookie } : {},
+        }),
+        async () => ({
+          access,
+          relative: file,
+          share: mode === null ? null : created,
+        }),
+        store,
+      );
+    const count = async () =>
+      (await store.getShare("token"))?.downloadCount ?? -1;
+    return { ask, count };
+  }
+
+  const inspection = async (response: Response) =>
+    FileInspection.parse(await response.json());
+
+  const cookieOf = (response: Response) =>
+    (response.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+  test("answers a file's first bytes, its size and time", async () => {
+    const { ask } = await inspecting("tool.exe", null);
+    const answer = await ask("&bytes=65536");
+    expect(answer.status).toBe(200);
+    const body = await inspection(answer);
+    if (body.type !== "bytes") throw new Error("Expected the file's bytes.");
+    expect(body.size).toBe(5);
+    expect(Buffer.from(body.head, "base64")).toEqual(
+      Buffer.from([0x4d, 0x5a, 1, 2, 3]),
+    );
+  });
+
+  test("refuses sizes it does not offer and entries of files that are not archives", async () => {
+    const { ask } = await inspecting("tool.exe", null);
+    expect((await ask("&bytes=999999999")).status).toBe(400);
+    expect((await ask("")).status).toBe(415);
+  });
+
+  test("counts a link's first inspection as its download, and continues it after", async () => {
+    const { ask, count } = await inspecting("tool.exe", "download");
+    const first = await ask("&bytes=65536");
+    expect(first.status).toBe(200);
+    expect(await count()).toBe(1);
+    const more = await ask("&bytes=1048576", cookieOf(first));
+    expect(more.status).toBe(200);
+    expect(await count()).toBe(1);
+    // Without the proof, the used-up link refuses.
+    expect((await ask("&bytes=65536")).status).toBe(404);
+  });
+
+  describe.skipIf(!bsdtar)("with bsdtar", () => {
+    test("lists an archive and opens a text entry inline", async () => {
+      const { ask } = await inspecting("Design.zip", null);
+      const listed = await inspection(await ask(""));
+      expect(listed).toMatchObject({
+        type: "archive",
+        downloads: true,
+        listing: {
+          type: "entries",
+          entries: [{ name: "Design" }, { name: "Design/notes.txt" }],
+        },
+      });
+      const entry = await ask("&entry=Design%2Fnotes.txt");
+      expect(entry.headers.get("content-type")).toBe(
+        "text/plain; charset=utf-8",
+      );
+      expect(entry.headers.get("content-disposition")).toStartWith("inline");
+      expect(entry.headers.get("content-security-policy")).toContain("sandbox");
+      expect(await entry.text()).toBe("Budget\n");
+      const download = await ask("&entry=Design%2Fnotes.txt&download=1");
+      expect(download.headers.get("content-disposition")).toStartWith(
+        "attachment",
+      );
+    });
+
+    test("serves a link's entries only within its counted view", async () => {
+      const { ask, count } = await inspecting("Design.zip", "download");
+      expect((await ask("&entry=Design%2Fnotes.txt")).status).toBe(403);
+      const listed = await ask("");
+      expect(listed.status).toBe(200);
+      expect(await count()).toBe(1);
+      const entry = await ask("&entry=Design%2Fnotes.txt", cookieOf(listed));
+      expect(await entry.text()).toBe("Budget\n");
+      expect(await count()).toBe(1);
+    });
+
+    test("never downloads an entry from a preview-only link", async () => {
+      const { ask } = await inspecting("Design.zip", "view");
+      const listed = await ask("");
+      expect(await inspection(listed.clone())).toMatchObject({
+        downloads: false,
+      });
+      expect(
+        (await ask("&entry=Design%2Fnotes.txt&download=1", cookieOf(listed)))
+          .status,
+      ).toBe(403);
+      expect(
+        (await ask("&entry=Design%2Fnotes.txt", cookieOf(listed))).status,
+      ).toBe(200);
+    });
+  });
+});

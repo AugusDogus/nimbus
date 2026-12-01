@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import type { ArchiveFormat } from "@/lib/file-kind";
+import type { ArchiveItem, ArchiveListing } from "@/lib/file-inspection";
 import { FileSignature, type SignatureId } from "@/lib/file-signature";
 import { FileVersion } from "./file-version";
 import { createLimiter } from "./thumbnails";
@@ -12,32 +13,6 @@ import { createLimiter } from "./thumbnails";
  * Archives are hostile: a listing stops at `maxEntries` or `listMs`, whichever comes first,
  * and says so; an entry read out stops past `maxEntryBytes`.
  */
-export type ArchiveItem = {
-  /** The entry's path inside the archive, `/`-separated, without a leading `./`. */
-  name: string;
-  type: "file" | "dir" | "link";
-  /** Bytes once extracted; null for folders and links. */
-  size: number | null;
-  /** Milliseconds since the epoch, or null when the archive records none. */
-  mtime: number | null;
-};
-
-export type ArchiveListing =
-  | {
-      type: "entries";
-      entries: ArchiveItem[];
-      /** Why the list stops early: too many entries, or too long to read. */
-      truncated: "entries" | "time" | null;
-    }
-  | {
-      type: "compressed";
-      /** The inner file's name, from the header or else the archive's name. */
-      name: string;
-      /** Bytes once decompressed, when the format records it. */
-      size: number | null;
-    }
-  /** Not an archive bsdtar can read, such as a console disc image named `.iso`. */
-  | { type: "unreadable"; signature: SignatureId };
 
 /** Thrown when bsdtar is not installed, so archives cannot be listed at all. */
 export class ArchiveToolUnavailable extends Error {
@@ -432,7 +407,7 @@ async function list(
     await unchanged(file);
     return info;
   }
-  if (!listable.has(signature)) return { type: "unreadable", signature };
+  if (!listable.has(signature)) return { type: "unreadable" };
   try {
     return await listEntries(file, signal);
   } catch (error) {
@@ -442,7 +417,7 @@ async function list(
       error instanceof ArchiveToolUnavailable
     )
       throw error;
-    return { type: "unreadable", signature };
+    return { type: "unreadable" };
   }
 }
 

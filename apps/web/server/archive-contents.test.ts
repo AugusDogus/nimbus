@@ -2,11 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp, open, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-  ArchiveContents,
-  ArchiveEntryRefused,
-  type ArchiveListing,
-} from "./archive-contents";
+import type { ArchiveListing } from "@/lib/file-inspection";
+import { ArchiveContents, ArchiveEntryRefused } from "./archive-contents";
 
 const tools = ["bsdtar", "prlimit", "gzip", "xz", "zstd", "bzip2"];
 const installed = tools.every((tool) => Bun.which(tool) !== null);
@@ -172,12 +169,8 @@ describe.skipIf(!installed)(
     it("never hands bsdtar a file whose bytes are not an archive", async () => {
       expect(await listing("console.iso", "iso")).toEqual({
         type: "unreadable",
-        signature: "unknown",
       });
-      expect(await listing("spec.zip", "zip")).toEqual({
-        type: "unreadable",
-        signature: "unknown",
-      });
+      expect(await listing("spec.zip", "zip")).toEqual({ type: "unreadable" });
     });
 
     it("reads out one entry by its exact name, globs and all", async () => {
