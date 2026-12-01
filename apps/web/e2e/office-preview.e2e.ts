@@ -77,3 +77,42 @@ test("a Word document previews as text in a frame that runs and fetches nothing"
   await expectDocument(frame.contentFrame());
   expect(outside).toEqual([]);
 });
+
+test("a preview-only link shows a Word document, and after its password too", async ({
+  context,
+  browser,
+}) => {
+  const { folder, rpc } = await docxFolder(context);
+  const viewOnly = await rpc.shares.create.mutate({
+    path: `${folder}/Budget.docx`,
+    expiresAt: null,
+    mode: "view",
+  });
+  const locked = await rpc.shares.create.mutate({
+    path: `${folder}/Budget.docx`,
+    expiresAt: null,
+    password: "link-password-42",
+  });
+  const visitor = await browser.newContext({
+    storageState: { cookies: [], origins: [] },
+  });
+  try {
+    const page = await visitor.newPage();
+    const outside = outsideRequests(page);
+    await page.goto(`/s/${viewOnly.token}`);
+    await expect(page.getByText("Preview only", { exact: true })).toBeVisible();
+    await expectDocument(
+      page.locator('iframe[title="Preview of Budget.docx"]').contentFrame(),
+    );
+    expect(outside).toEqual([]);
+
+    await page.goto(`/s/${locked.token}`);
+    await page.getByLabel("Password", { exact: true }).fill("link-password-42");
+    await page.getByRole("button", { name: "Unlock", exact: true }).click();
+    await expectDocument(
+      page.locator('iframe[title="Preview of Budget.docx"]').contentFrame(),
+    );
+  } finally {
+    await visitor.close();
+  }
+});
