@@ -82,6 +82,37 @@ test("serves whole files, single ranges and HEAD with matching lengths", async (
   expect(head.body).toBeNull();
 });
 
+test("previews a file its name says nothing about as text only when its first bytes are text", async () => {
+  const access = await admin();
+  await writeFile(path.join(root, "docs/README"), "Notes for Sam\n");
+  await writeFile(path.join(root, "docs/data"), new Uint8Array([1, 0, 2, 3]));
+  // Text after the sniffed bytes does not make a binary start text.
+  await writeFile(
+    path.join(root, "docs/late.xyz"),
+    new Uint8Array([...new Uint8Array(4096).fill(0x61), 0]),
+  );
+  const served = async (name: string, inline: boolean, range?: string) => {
+    const response = await serveFile(
+      get(range ? { range } : {}),
+      `docs/${name}`,
+      access,
+      inline,
+    );
+    await response.body?.cancel();
+    return [
+      response.headers.get("content-type"),
+      response.headers.get("content-disposition")?.split(";")[0],
+    ];
+  };
+  const text = ["text/plain; charset=utf-8", "inline"];
+  const bytes = ["application/octet-stream", "attachment"];
+  expect(await served("README", true)).toEqual(text);
+  expect(await served("README", true, "bytes=0-3")).toEqual(text);
+  expect(await served("late.xyz", true)).toEqual(text);
+  expect(await served("data", true)).toEqual(bytes);
+  expect(await served("README", false)).toEqual(bytes);
+});
+
 test("ranges it does not serve are ignored, and the whole file is sent", async () => {
   const access = await admin();
   for (const range of ["bytes=9-2", "bytes=0-1,4-5", "bytes=x-", "items=0-1"]) {

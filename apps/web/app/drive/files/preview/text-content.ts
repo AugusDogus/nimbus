@@ -17,7 +17,9 @@ export type TextContent =
       encoding: "utf-8" | "utf-16" | "other";
       etag: string | null;
     }
-  | { type: "binary"; size: number };
+  | { type: "binary"; size: number }
+  /** A file whose name says nothing, which the server found not to be text. */
+  | { type: "not-text" };
 
 /** What a preview loads, which is also the largest file the editor opens. */
 export const TEXT_LIMIT = EditLimits.open;
@@ -39,13 +41,30 @@ const utf16Order = (bytes: Uint8Array) =>
       : null;
 
 export const TextContent = {
-  async load(url: string, signal?: AbortSignal): Promise<TextContent> {
+  /**
+   * Load the start of the file at `url`. With `sniffed`, for a file whose name says nothing, the
+   * server decides from its first bytes whether it is text: anything not served as text/plain,
+   * including a link's refusal to send bytes it cannot preview, is `not-text`.
+   */
+  async load(
+    url: string,
+    signal?: AbortSignal,
+    { sniffed = false }: { sniffed?: boolean } = {},
+  ): Promise<TextContent> {
     const response = await fetch(url, {
       headers: { Range: `bytes=0-${TEXT_LIMIT - 1}` },
       cache: "no-store",
       signal,
     });
     const etag = response.headers.get("etag");
+    if (
+      sniffed &&
+      (response.ok || response.status === 403) &&
+      !response.headers.get("content-type")?.startsWith("text/plain")
+    ) {
+      await response.body?.cancel();
+      return { type: "not-text" };
+    }
     if (
       response.status === 416 &&
       response.headers.get("content-range") === "bytes */0"

@@ -16,6 +16,8 @@ const kindOf: Record<FileKind["type"], LibraryItemKind> = {
   table: "document",
   code: "document",
   text: "document",
+  // Libraries list by name; a file whose name says nothing is not a document they can offer.
+  unknown: "other",
   other: "other",
 };
 

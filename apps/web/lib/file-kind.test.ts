@@ -17,7 +17,7 @@ describe("FileKind", () => {
       type: "code",
       language: "shell",
     });
-    expect(FileKind.of("archive.tar.gz").type).toBe("other");
+    expect(FileKind.of("archive.tar.gz").type).toBe("unknown");
   });
 
   it("highlights JSON formats as JSON", () => {
@@ -64,9 +64,59 @@ describe("FileKind", () => {
       expect(FileKind.of(name)).toEqual({ type: "code", language });
   });
 
-  it("treats dotfiles without an extension as unknown unless named", () => {
-    expect(FileKind.of(".bashrc").type).toBe("other");
+  it("leaves names without a known extension to their content", () => {
+    for (const name of ["README", "notes.xyz", ".bashrc", ".png"])
+      expect(FileKind.of(name).type).toBe("unknown");
     expect(FileKind.of(".gitignore").type).toBe("text");
+  });
+
+  it("reads an unknown file as text from its first bytes", () => {
+    const unknown = FileKind.of("README");
+    const bytes = (...values: number[]) => new Uint8Array(values);
+    const utf8 = new TextEncoder().encode(
+      "Notes for Sam: café ✓\r\n\tindented\n",
+    );
+    expect(FileKind.sniff(unknown, utf8)).toEqual({ type: "text" });
+    expect(FileKind.sniff(unknown, bytes())).toEqual({ type: "text" });
+    // UTF-16 with a byte order mark, either order.
+    expect(FileKind.sniff(unknown, bytes(0xff, 0xfe, 0x68, 0)).type).toBe(
+      "text",
+    );
+    expect(FileKind.sniff(unknown, bytes(0xfe, 0xff, 0, 0x68)).type).toBe(
+      "text",
+    );
+    // A multi-byte character cut off where the sniffed bytes end.
+    expect(FileKind.sniff(unknown, utf8.subarray(0, 19)).type).toBe("text");
+    // A colored log line's escape codes.
+    expect(
+      FileKind.sniff(unknown, bytes(0x1b, 0x5b, 0x33, 0x31, 0x6d)).type,
+    ).toBe("text");
+  });
+
+  it("reads an unknown file as not text from its first bytes", () => {
+    const unknown = FileKind.of("data");
+    const ascii = (text: string) => new TextEncoder().encode(text);
+    // A NUL byte, invalid UTF-8, and too many other control characters.
+    expect(FileKind.sniff(unknown, ascii("ab\0cd"))).toBe(FileKind.notText);
+    expect(FileKind.sniff(unknown, new Uint8Array([0x63, 0xe9, 0x20]))).toBe(
+      FileKind.notText,
+    );
+    expect(FileKind.sniff(unknown, ascii(`${"a".repeat(40)}\x01\x02`))).toBe(
+      FileKind.notText,
+    );
+    expect(FileKind.sniff(unknown, ascii(`${"a".repeat(100)}\x01`))).toEqual({
+      type: "text",
+    });
+    // Only the first bytes count.
+    const late = new Uint8Array(FileKind.sniffBytes + 1).fill(0x61);
+    late[FileKind.sniffBytes] = 0;
+    expect(FileKind.sniff(unknown, late).type).toBe("text");
+  });
+
+  it("keeps the kind a name gives whatever the bytes", () => {
+    expect(FileKind.sniff(FileKind.of("a.png"), new Uint8Array([0]))).toEqual(
+      FileKind.of("a.png"),
+    );
   });
 
   it("reads a dotfile named after a text format as that format", () => {
@@ -84,7 +134,6 @@ describe("FileKind", () => {
     });
     for (const name of [".npmignore", ".gitattributes", ".nvmrc", ".env"])
       expect(FileKind.of(name).type).toBe("text");
-    expect(FileKind.of(".png").type).toBe("other");
   });
 
   it("previews settings, checksums and build files as text", () => {
@@ -133,6 +182,9 @@ describe("FileKind", () => {
       );
     }
     expect(FileKind.previewContentType(FileKind.of("tool.exe"))).toBe(
+      "application/octet-stream",
+    );
+    expect(FileKind.previewContentType(FileKind.of("README"))).toBe(
       "application/octet-stream",
     );
   });

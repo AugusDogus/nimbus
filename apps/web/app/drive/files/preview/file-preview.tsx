@@ -71,6 +71,7 @@ const fillStage = "flex size-full min-w-0 flex-col gap-2";
 
 /** The preview in its stage, which has the same size whatever the file and however it loads. */
 export default function FilePreview(props: FilePreviewProps) {
+  const kind = FileKind.of(props.name);
   return (
     <div
       data-preview-stage
@@ -80,28 +81,22 @@ export default function FilePreview(props: FilePreviewProps) {
           : PreviewShape.stage
       }
     >
-      <StageContent {...props} />
+      <StageContent {...props} kind={kind} />
     </div>
   );
 }
 
-function StageContent({
-  name,
-  url,
-  editPath,
-  onDirtyChange,
-  poster,
-  stage,
-}: FilePreviewProps) {
-  const kind = FileKind.of(name);
+function StageContent(props: FilePreviewProps & { kind: FileKind }) {
+  const { kind, name, url, editPath, onDirtyChange, poster, stage } = props;
   const [failed, setFailed] = useState(false);
-  if (FileKind.isText(kind))
+  if (FileKind.isText(kind) || kind.type === "unknown")
     return (
       <TextPreview
         kind={kind}
         url={url}
         editPath={editPath}
         onDirtyChange={onDirtyChange}
+        notText={<StageContent {...props} kind={FileKind.notText} />}
       />
     );
   if (failed)
@@ -284,11 +279,14 @@ function TextPreview({
   url,
   editPath,
   onDirtyChange,
+  notText,
 }: {
   kind: FileKind;
   url: string;
   editPath?: string;
   onDirtyChange?: (dirty: boolean) => void;
+  /** What shows for a file whose name says nothing when the server finds it is not text. */
+  notText: ReactNode;
 }) {
   const queryClient = useQueryClient();
   const queryKey = ["preview", url];
@@ -302,7 +300,8 @@ function TextPreview({
   };
   const content = useQuery({
     queryKey,
-    queryFn: ({ signal }) => TextContent.load(url, signal),
+    queryFn: ({ signal }) =>
+      TextContent.load(url, signal, { sniffed: kind.type === "unknown" }),
     staleTime: 0,
     gcTime: 0,
     // The editor works from the text it started with; refetches would only be discarded.
@@ -344,6 +343,7 @@ function TextPreview({
       </div>
     );
   const data = content.data;
+  if (data.type === "not-text") return notText;
   if (data.type === "binary")
     return (
       <Unavailable>

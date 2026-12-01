@@ -314,12 +314,15 @@ function kindRows(
       row("Page size", FileFacts.pageSize(media.pageSize)),
       row("Title", media.title),
     );
-  else if (FileKind.isText(kind) && text?.type === "text")
+  else if (
+    (FileKind.isText(kind) || kind.type === "unknown") &&
+    text?.type === "text"
+  )
     rows.push(
       row("Encoding", FileFacts.encoding(text.encoding)),
       row("Line endings", FileFacts.lineEndings(text.text)),
     );
-  else if (kind.type === "other")
+  else if (kind.type === "other" || kind.type === "unknown")
     rows.push({
       label: "SHA-256",
       value: <HashRow path={entry.path} enabled={hashEnabled} />,

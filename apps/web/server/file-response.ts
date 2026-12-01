@@ -160,17 +160,12 @@ async function respond(
         code: "BAD_REQUEST",
         message: "Choose a file to download.",
       });
-    const response = fileResponse(
-      request,
-      absolute,
-      stats,
-      inline,
-      path.basename(absolute),
-      {
-        etag: validators.etag?.(stats),
-        cacheControl: validators.cacheControl,
-      },
-    );
+    const filename = path.basename(absolute);
+    const response = fileResponse(request, absolute, stats, inline, filename, {
+      etag: validators.etag?.(stats),
+      cacheControl: validators.cacheControl,
+      kind: inline ? await servedKind(filename, handle, stats) : undefined,
+    });
     if (response.kind === "headers-only") {
       await handle?.close();
       return new Response(null, response.init);
@@ -360,7 +355,11 @@ export async function serveOpened(
       stats,
       true,
       options.filename,
-      { etag: options.etag, cacheControl: options.cacheControl },
+      {
+        etag: options.etag,
+        cacheControl: options.cacheControl,
+        kind: await servedKind(options.filename, handle, stats),
+      },
     );
     if (
       response.kind === "headers-only" ||
@@ -551,6 +550,23 @@ function byteRange(header: string, size: number) {
   return { start, end: Math.min(last, size - 1) };
 }
 
+/**
+ * What an inline response serves the file as: what its name says, or, when the name says
+ * nothing, what its first bytes are (see FileKind.sniff). A HEAD opens nothing, so it serves
+ * such a file as bytes.
+ */
+async function servedKind(
+  filename: string,
+  handle: FileHandle | null,
+  stats: Stats,
+) {
+  const kind = FileKind.of(filename);
+  if (kind.type !== "unknown" || !handle) return kind;
+  const head = new Uint8Array(Math.min(FileKind.sniffBytes, stats.size));
+  const { bytesRead } = await handle.read(head, 0, head.length, 0);
+  return FileKind.sniff(kind, head.subarray(0, bytesRead));
+}
+
 /** Status and headers for a file response, honouring preconditions and a single byte range. */
 function fileResponse(
   request: Request,
@@ -561,9 +577,14 @@ function fileResponse(
   {
     etag = fileETag(stats),
     cacheControl = "private, no-store",
-  }: { etag?: string | undefined; cacheControl?: string | undefined } = {},
+    kind = FileKind.of(filename),
+  }: {
+    etag?: string | undefined;
+    cacheControl?: string | undefined;
+    kind?: FileKind | undefined;
+  } = {},
 ): FileResponse {
-  const contentType = FileKind.previewContentType(FileKind.of(filename));
+  const contentType = FileKind.previewContentType(kind);
   const validators = {
     ETag: etag,
     "Last-Modified": stats.mtime.toUTCString(),

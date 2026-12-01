@@ -13,15 +13,28 @@ const files = new Map<string, Uint8Array<ArrayBuffer>>([
 const server = Bun.serve({
   port: 0,
   fetch: (request) => {
-    const bytes = files.get(new URL(request.url).pathname);
+    const { pathname } = new URL(request.url);
+    if (pathname === "/served-as-bytes")
+      return new Response(new Uint8Array([0, 1, 2]), {
+        headers: { "Content-Type": "application/octet-stream" },
+      });
+    if (pathname === "/refused")
+      return Response.json({ error: "Previews only." }, { status: 403 });
+    const bytes = files.get(pathname);
     return bytes
-      ? new Response(bytes, { headers: { ETag: '"tag"' } })
+      ? new Response(bytes, {
+          headers: {
+            ETag: '"tag"',
+            "Content-Type": "text/plain; charset=utf-8",
+          },
+        })
       : new Response(null, { status: 404 });
   },
 });
 afterAll(() => server.stop(true));
 
-const load = (name: string) => TextContent.load(`${server.url.origin}${name}`);
+const load = (name: string, sniffed = false) =>
+  TextContent.load(`${server.url.origin}${name}`, undefined, { sniffed });
 
 describe("TextContent.load", () => {
   it("decodes UTF-8 text as editable", async () => {
@@ -47,6 +60,16 @@ describe("TextContent.load", () => {
         text: "hé",
         encoding: "utf-16",
       });
+  });
+
+  it("takes the server's word on whether a file its name says nothing about is text", async () => {
+    expect(await load("/utf8", true)).toMatchObject({
+      type: "text",
+      text: "café",
+    });
+    expect(await load("/served-as-bytes", true)).toEqual({ type: "not-text" });
+    expect(await load("/refused", true)).toEqual({ type: "not-text" });
+    await expect(load("/missing", true)).rejects.toThrow("no longer exists");
   });
 
   it("keeps a byte order mark, so saving writes it back", async () => {

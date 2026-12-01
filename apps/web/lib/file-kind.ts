@@ -1,8 +1,8 @@
 /**
- * What a file is, decided from its name only. Every preview, thumbnail and
- * served Content-Type derives from this table so the client and server agree.
- * Text-like kinds are always served as text/plain: the browser never renders
- * user markup itself.
+ * What a file is, decided from its name, or from its first bytes when the name says nothing.
+ * Every preview, thumbnail and served Content-Type derives from this module so the client and
+ * server agree. Text-like kinds are always served as text/plain: the browser never renders user
+ * markup itself.
  */
 export type CodeLanguage =
   | "c"
@@ -41,6 +41,8 @@ export type FileKind =
   | { type: "table"; delimiter: "," | "\t" }
   | { type: "code"; language: CodeLanguage }
   | { type: "text" }
+  /** The name says nothing about it, so its first bytes decide: see `FileKind.sniff`. */
+  | { type: "unknown" }
   | { type: "other" };
 
 const image = (mime: string): FileKind => ({ type: "image", mime });
@@ -265,6 +267,47 @@ const byName: Record<string, FileKind> = {
 };
 
 const other: FileKind = { type: "other" };
+const unknown: FileKind = { type: "unknown" };
+
+/** What a file whose first bytes are not text is. */
+const notText: FileKind = other;
+
+/** How many leading bytes decide what an unknown file is. */
+const SNIFF_BYTES = 4096;
+
+const isControl = (byte: number) =>
+  (byte < 0x20 &&
+    // Tab, line feed, form feed, carriage return and escape (in colored logs) occur in text.
+    byte !== 0x09 &&
+    byte !== 0x0a &&
+    byte !== 0x0c &&
+    byte !== 0x0d &&
+    byte !== 0x1b) ||
+  byte === 0x7f;
+
+/**
+ * Whether a file's first bytes read as text: UTF-16 with a byte order mark, or valid UTF-8 (a
+ * character cut off at the end is fine) with no NUL and at most one control character in 50.
+ */
+function looksLikeText(head: Uint8Array) {
+  if (
+    (head[0] === 0xff && head[1] === 0xfe) ||
+    (head[0] === 0xfe && head[1] === 0xff)
+  )
+    return true;
+  let controls = 0;
+  for (const byte of head) {
+    if (byte === 0) return false;
+    if (isControl(byte)) controls++;
+  }
+  if (controls * 50 > head.length) return false;
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(head, { stream: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export const FileKind = {
   of(name: string): FileKind {
@@ -272,13 +315,26 @@ export const FileKind = {
     const named = byName[lower];
     if (named) return named;
     const dot = lower.lastIndexOf(".");
-    if (dot < 0) return other;
-    const kind = byExtension[lower.slice(dot + 1)] ?? other;
+    if (dot < 0) return unknown;
+    const kind = byExtension[lower.slice(dot + 1)] ?? unknown;
     // A dotfile such as .eslintrc names its format. Only text formats count: a file named .png
     // is a hidden file, not a picture.
-    if (dot === 0) return FileKind.isText(kind) ? kind : other;
+    if (dot === 0) return FileKind.isText(kind) ? kind : unknown;
     return kind;
   },
+  sniffBytes: SNIFF_BYTES,
+  /**
+   * The kind of a file from its first `sniffBytes` bytes (all of them, for a shorter file), for
+   * one whose name says nothing: plain text, or `notText`. Other kinds are returned as they are.
+   * The server decides this as it serves a preview; the client reads its decision from the
+   * Content-Type.
+   */
+  sniff(kind: FileKind, head: Uint8Array): FileKind {
+    if (kind.type !== "unknown") return kind;
+    return looksLikeText(head.subarray(0, SNIFF_BYTES)) ? text : notText;
+  },
+  /** What a file the server found not to be text is. */
+  notText,
   /** Kinds read as UTF-8 text and shown in the text viewer or editor. */
   isText(kind: FileKind) {
     return (
@@ -302,6 +358,8 @@ export const FileKind = {
       case "code":
       case "text":
         return "text/plain; charset=utf-8";
+      // Undecided until the first bytes are read: served as bytes.
+      case "unknown":
       case "other":
         return "application/octet-stream";
     }
