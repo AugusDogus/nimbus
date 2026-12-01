@@ -69,6 +69,54 @@ describe("FileKind", () => {
     expect(FileKind.of(".gitignore").type).toBe("text");
   });
 
+  it("reads a dotfile named after a text format as that format", () => {
+    expect(FileKind.of(".eslintrc")).toEqual({
+      type: "code",
+      language: "json",
+    });
+    expect(FileKind.of(".editorconfig")).toEqual({
+      type: "code",
+      language: "toml",
+    });
+    expect(FileKind.of(".clang-format")).toEqual({
+      type: "code",
+      language: "yaml",
+    });
+    for (const name of [".npmignore", ".gitattributes", ".nvmrc", ".env"])
+      expect(FileKind.of(name).type).toBe("text");
+    expect(FileKind.of(".png").type).toBe("other");
+  });
+
+  it("previews settings, checksums and build files as text", () => {
+    const cases: Record<string, FileKind> = {
+      "gradle.properties": { type: "code", language: "toml" },
+      "Site.url": { type: "code", language: "toml" },
+      "setup.ini": { type: "code", language: "toml" },
+      "build.bat": { type: "code", language: "shell" },
+      "run.cmd": { type: "code", language: "shell" },
+      "start.command": { type: "code", language: "shell" },
+      "pre-commit.sample": { type: "code", language: "shell" },
+      "deps.cmake": { type: "code", language: "shell" },
+      "CMakeLists.txt": { type: "code", language: "shell" },
+      "rules.mk": { type: "code", language: "shell" },
+      "app.pro": { type: "code", language: "shell" },
+      "binding.gyp": { type: "code", language: "python" },
+      Podfile: { type: "code", language: "ruby" },
+      "files.sha256": { type: "text" },
+      "files.md5": { type: "text" },
+      "release.sfv": { type: "text" },
+      "album.cue": { type: "text" },
+      "start.s": { type: "text" },
+      "exports.def": { type: "text" },
+      "App.sln": { type: "text" },
+      "flake.nix": { type: "text" },
+      "yarn.lock": { type: "text" },
+      "script.applescript": { type: "text" },
+    };
+    for (const [name, kind] of Object.entries(cases))
+      expect(FileKind.of(name)).toEqual(kind);
+  });
+
   it("serves every text-like kind as plain text, never as markup", () => {
     for (const name of [
       "page.html",

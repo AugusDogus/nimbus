@@ -155,6 +155,9 @@ const byExtension: Record<string, FileKind> = {
   psm1: code("powershell"),
   psd1: code("powershell"),
   py: code("python"),
+  // GYP build files are Python literals.
+  gyp: code("python"),
+  gypi: code("python"),
   rb: code("ruby"),
   podspec: code("ruby"),
   gemspec: code("ruby"),
@@ -165,9 +168,25 @@ const byExtension: Record<string, FileKind> = {
   sh: code("shell"),
   bash: code("shell"),
   zsh: code("shell"),
+  command: code("shell"),
+  // Git hook samples.
+  sample: code("shell"),
+  bat: code("shell"),
+  cmd: code("shell"),
+  // Build scripts with shell-like comments, variables and strings.
+  cmake: code("shell"),
+  mk: code("shell"),
+  mak: code("shell"),
+  pro: code("shell"),
+  pri: code("shell"),
   sql: code("sql"),
   swift: code("swift"),
   toml: code("toml"),
+  // Key and value settings read well as TOML.
+  ini: code("toml"),
+  url: code("toml"),
+  properties: code("toml"),
+  editorconfig: code("toml"),
   ts: code("typescript"),
   mts: code("typescript"),
   cts: code("typescript"),
@@ -198,22 +217,50 @@ const byExtension: Record<string, FileKind> = {
   kml: code("xml"),
   yml: code("yaml"),
   yaml: code("yaml"),
+  "clang-format": code("yaml"),
   txt: text,
   log: text,
-  ini: text,
   conf: text,
   cfg: text,
   env: text,
   srt: text,
   vtt: text,
+  sha1: text,
+  sha256: text,
+  sha512: text,
+  md5: text,
+  sfv: text,
+  cue: text,
+  s: text,
+  asm: text,
+  def: text,
+  sln: text,
+  bnf: text,
+  peg: text,
+  nix: text,
+  applescript: text,
+  lock: text,
+  gitignore: text,
+  npmignore: text,
+  eslintignore: text,
+  prettierignore: text,
+  dockerignore: text,
+  gitattributes: text,
+  gitkeep: text,
+  nvmrc: text,
+  yarnrc: text,
+  npmrc: text,
+  htaccess: text,
 };
 
 const byName: Record<string, FileKind> = {
   dockerfile: code("shell"),
   makefile: code("shell"),
-  ".gitignore": text,
-  ".dockerignore": text,
-  ".editorconfig": text,
+  "cmakelists.txt": code("shell"),
+  gemfile: code("ruby"),
+  podfile: code("ruby"),
+  rakefile: code("ruby"),
+  "cargo.lock": code("toml"),
   license: text,
 };
 
@@ -225,8 +272,12 @@ export const FileKind = {
     const named = byName[lower];
     if (named) return named;
     const dot = lower.lastIndexOf(".");
-    if (dot <= 0) return other;
-    return byExtension[lower.slice(dot + 1)] ?? other;
+    if (dot < 0) return other;
+    const kind = byExtension[lower.slice(dot + 1)] ?? other;
+    // A dotfile such as .eslintrc names its format. Only text formats count: a file named .png
+    // is a hidden file, not a picture.
+    if (dot === 0) return FileKind.isText(kind) ? kind : other;
+    return kind;
   },
   /** Kinds read as UTF-8 text and shown in the text viewer or editor. */
   isText(kind: FileKind) {
