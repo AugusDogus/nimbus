@@ -63,8 +63,14 @@ const FontView = lazyComponent(
 );
 const TextEditor = lazyComponent(() => import("./text-editor"), loading);
 const DocxView = lazyComponent(() => import("./docx-view"), pdfLoading);
-const ArchiveView = lazyComponent(() => import("./archive-view"), loading);
-const BinaryView = lazyComponent(() => import("./binary-view"), loading);
+// One chunk for both: archives that are not archives after all show as bytes, and two chunks
+// would split the modules they share with this one into more startup cohorts.
+const inspectViews = () => import("./archive-view");
+const ArchiveView = lazyComponent(inspectViews, loading);
+const BinaryView = lazyComponent(
+  async () => ({ default: (await inspectViews()).BinaryView }),
+  loading,
+);
 const PdfPagesView = lazyComponent(
   () => import("./pdf-pages-view"),
   pdfLoading,

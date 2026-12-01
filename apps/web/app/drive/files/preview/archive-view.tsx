@@ -11,6 +11,8 @@ import { useLocalTime } from "@/lib/use-local-time";
 import { cn } from "@/lib/utils";
 import { ArchiveTree, type ArchiveNode } from "./archive-tree";
 import BinaryView, { PreviewError } from "./binary-view";
+
+export { BinaryView };
 import { PreviewShape, TextFrameLoading } from "./preview-shape";
 import { TextContent } from "./text-content";
 
