@@ -1,0 +1,142 @@
+import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
+import yazl from "yazl";
+import { client, downloadText, test } from "./helpers";
+import { dataRoot } from "./pdf-files";
+
+/** A ZIP of a folder holding a note and a picture's bytes, made in memory. */
+async function zip() {
+  const archive = new yazl.ZipFile();
+  const mtime = new Date("2026-03-04T05:06:07Z");
+  archive.addBuffer(Buffer.from("Budget notes\n"), "Design/notes.txt", {
+    mtime,
+  });
+  archive.addBuffer(Buffer.alloc(5000, 7), "Design/Photos/raw.bin", { mtime });
+  archive.end();
+  const chunks: Buffer[] = [];
+  for await (const chunk of archive.outputStream)
+    chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks);
+}
+
+/** A folder with an archive and a program in it, named uniquely for this test. */
+async function files(context: BrowserContext) {
+  const folder = `archives-${randomUUID()}`;
+  const rpc = await client(context);
+  await rpc.files.createFolder.mutate({ name: folder });
+  const directory = path.join(await dataRoot(), folder);
+  await writeFile(path.join(directory, "Design.zip"), await zip());
+  await writeFile(
+    path.join(directory, "tool.exe"),
+    Buffer.concat([Buffer.from("MZ"), Buffer.alloc(100, 0x41)]),
+  );
+  return { folder, rpc };
+}
+
+async function open(page: Page, folder: string, name: string) {
+  await page.goto(`/browse/${folder}`);
+  await page
+    .locator(`[data-entry-name="${name}"]`)
+    .filter({ visible: true })
+    .click();
+  return page.getByRole("dialog", { name, exact: true });
+}
+
+test("lists an archive's contents and downloads one entry", async ({
+  page,
+  context,
+}) => {
+  const { folder } = await files(context);
+  const preview = await open(page, folder, "Design.zip");
+  const contents = preview.getByRole("list", { name: "Archive contents" });
+  // The lone top folder starts open.
+  await expect(
+    contents.getByRole("button", { name: "Design" }),
+  ).toHaveAttribute("aria-expanded", "true");
+  await expect(contents.getByText("notes.txt")).toBeVisible();
+  await expect(contents.getByText("13 B")).toBeVisible();
+  const photos = contents.getByRole("button", { name: "Photos" });
+  await expect(contents.getByText("raw.bin")).toBeHidden();
+  await photos.click();
+  await expect(contents.getByText("raw.bin")).toBeVisible();
+  await expect(contents.getByText("4.9 KB")).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    contents.getByRole("link", { name: "Download notes.txt" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("notes.txt");
+  expect(await downloadText(download)).toBe("Budget notes\n");
+
+  await contents.getByRole("button", { name: "notes.txt" }).click();
+  await expect(preview.getByText("Budget notes")).toBeVisible();
+  await preview.getByRole("button", { name: "Back" }).click();
+  // The list comes back as it was left, Photos still open.
+  await expect(contents.getByText("raw.bin")).toBeVisible();
+});
+
+test("shows a program as what it is, with a hex view of its first bytes", async ({
+  page,
+  context,
+}) => {
+  const { folder } = await files(context);
+  const preview = await open(page, folder, "tool.exe");
+  await expect(preview.getByText("Windows executable")).toBeVisible();
+  await expect(preview.getByText(/^102 B · Modified /)).toBeVisible();
+  await expect(preview.getByLabel("Hex view")).toContainText("4d 5a 41 41");
+  await expect(preview.getByLabel("Hex view")).toContainText("MZAAAA");
+});
+
+test("public links list archives and show bytes, preview-only links without downloads", async ({
+  browser,
+  context,
+}) => {
+  const { folder, rpc } = await files(context);
+  const visitor = await browser.newContext({
+    storageState: { cookies: [], origins: [] },
+  });
+  try {
+    const page = await visitor.newPage();
+    const viewOnly = await rpc.shares.create.mutate({
+      path: `${folder}/Design.zip`,
+      expiresAt: null,
+      mode: "view",
+    });
+    await page.goto(`/s/${viewOnly.token}`);
+    const contents = page.getByRole("list", { name: "Archive contents" });
+    await expect(contents.getByText("notes.txt")).toBeVisible();
+    await expect(
+      contents.getByRole("link", { name: "Download notes.txt" }),
+    ).toHaveCount(0);
+    await contents.getByRole("button", { name: "notes.txt" }).click();
+    await expect(page.getByText("Budget notes")).toBeVisible();
+
+    // A preview-only link names a program but sends none of its bytes.
+    const named = await rpc.shares.create.mutate({
+      path: `${folder}/tool.exe`,
+      expiresAt: null,
+      mode: "view",
+    });
+    await page.goto(`/s/${named.token}`);
+    await expect(page.getByText("Windows executable")).toBeVisible();
+    await expect(page.getByLabel("Hex view")).toHaveCount(0);
+
+    const program = await rpc.shares.create.mutate({
+      path: `${folder}/tool.exe`,
+      expiresAt: null,
+      maxDownloads: 1,
+    });
+    await page.goto(`/s/${program.token}`);
+    await expect(page.getByText("Windows executable")).toBeVisible();
+    await expect(page.getByLabel("Hex view")).toContainText("4d 5a");
+    // The hex view was the link's one counted view; the file itself continues it.
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("link", { name: "Download" }).first().click(),
+    ]);
+    expect(download.suggestedFilename()).toBe("tool.exe");
+  } finally {
+    await visitor.close();
+  }
+});
