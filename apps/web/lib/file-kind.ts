@@ -37,6 +37,7 @@ export type FileKind =
   | { type: "video"; mime: string }
   | { type: "audio"; mime: string }
   | { type: "pdf" }
+  | { type: "font"; mime: string }
   | { type: "markdown" }
   | { type: "table"; delimiter: "," | "\t" }
   | { type: "code"; language: CodeLanguage }
@@ -53,6 +54,7 @@ export type FileKind =
 const image = (mime: string): FileKind => ({ type: "image", mime });
 const video = (mime: string): FileKind => ({ type: "video", mime });
 const audio = (mime: string): FileKind => ({ type: "audio", mime });
+const font = (mime: string): FileKind => ({ type: "font", mime });
 const code = (language: CodeLanguage): FileKind => ({ type: "code", language });
 const text: FileKind = { type: "text" };
 
@@ -85,6 +87,10 @@ const byExtension: Record<string, FileKind> = {
   opus: audio("audio/ogg"),
   weba: audio("audio/webm"),
   pdf: { type: "pdf" },
+  ttf: font("font/ttf"),
+  otf: font("font/otf"),
+  woff: font("font/woff"),
+  woff2: font("font/woff2"),
   md: { type: "markdown" },
   markdown: { type: "markdown" },
   csv: { type: "table", delimiter: "," },
@@ -368,6 +374,7 @@ export const FileKind = {
       case "image":
       case "video":
       case "audio":
+      case "font":
         return kind.mime;
       case "pdf":
         return "application/pdf";

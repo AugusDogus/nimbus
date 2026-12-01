@@ -57,6 +57,10 @@ const pdfLoading = (
 const MarkdownView = lazyComponent(() => import("./markdown-view"), inFrame);
 const CodeView = lazyComponent(() => import("./code-view"), inFrame);
 const TableView = lazyComponent(() => import("./table-view"), inFrame);
+const FontView = lazyComponent(
+  () => import("./font-view"),
+  <Skeleton aria-label="Loading preview" className={PreviewShape.frame} />,
+);
 const TextEditor = lazyComponent(() => import("./text-editor"), loading);
 const PdfPagesView = lazyComponent(
   () => import("./pdf-pages-view"),
@@ -145,6 +149,8 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
           />
         </div>
       );
+    case "font":
+      return <FontView name={name} url={url} />;
     case "pdf":
       // The full-window viewer offers Open in new tab among its own actions.
       return <PdfPreview name={name} url={url} tabLink={stage !== "fill"} />;

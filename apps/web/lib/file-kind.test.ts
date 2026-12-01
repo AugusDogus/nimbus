@@ -206,6 +206,16 @@ describe("FileKind", () => {
     );
   });
 
+  it("serves fonts as fonts, for the specimen to load", () => {
+    expect(FileKind.of("Sans-Bold.TTF")).toEqual({
+      type: "font",
+      mime: "font/ttf",
+    });
+    expect(FileKind.previewContentType(FileKind.of("a.woff2"))).toBe(
+      "font/woff2",
+    );
+  });
+
   it("offers thumbnails only for raster images, PDFs and videos", () => {
     for (const extension of thumbnailExtensions())
       expect(["image", "video", "pdf"]).toContain(
