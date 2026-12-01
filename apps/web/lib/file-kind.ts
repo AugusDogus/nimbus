@@ -79,6 +79,8 @@ const byExtension: Record<string, FileKind> = {
   ogv: video("video/ogg"),
   mp3: audio("audio/mpeg"),
   m4a: audio("audio/mp4"),
+  // Audiobooks: MPEG-4 audio with chapters.
+  m4b: audio("audio/mp4"),
   aac: audio("audio/aac"),
   flac: audio("audio/flac"),
   wav: audio("audio/wav"),

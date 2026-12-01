@@ -206,6 +206,13 @@ describe("FileKind", () => {
     );
   });
 
+  it("plays audiobooks as MPEG-4 audio", () => {
+    expect(FileKind.of("Chapter One.m4b")).toEqual({
+      type: "audio",
+      mime: "audio/mp4",
+    });
+  });
+
   it("serves fonts as fonts, for the specimen to load", () => {
     expect(FileKind.of("Sans-Bold.TTF")).toEqual({
       type: "font",
