@@ -88,7 +88,7 @@ function BlockView({
         </p>
       );
     case "paragraph":
-      return <p className="text-pretty">{block.text}</p>;
+      return <p className="whitespace-pre-line text-pretty">{block.text}</p>;
     case "item":
       return (
         <p
@@ -183,7 +183,7 @@ function OutlineBody({ outline, slides }: { outline: Ready; slides: boolean }) {
 }
 
 /**
- * Slides (pptx, odp) or an OpenDocument text (odt) as their text and pictures in reading
+ * Slides (pptx, odp), OpenDocument text (odt) or RTF as their text and pictures in reading
  * order, without their layout. Text renders as text, so Find in page works.
  */
 export default function OutlineView({
@@ -198,7 +198,10 @@ export default function OutlineView({
       url={url}
       load={loader(format)}
       render={(outline) => (
-        <OutlineBody outline={outline} slides={format !== "odt"} />
+        <OutlineBody
+          outline={outline}
+          slides={format === "pptx" || format === "odp"}
+        />
       )}
     />
   );

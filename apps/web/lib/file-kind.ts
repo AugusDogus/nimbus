@@ -36,6 +36,7 @@ export type CodeLanguage =
 export type OfficeFormat =
   | "docx"
   | "odt"
+  | "rtf"
   | "xlsx"
   | "xlsm"
   | "xls"
@@ -50,6 +51,7 @@ const officeMime: Record<OfficeFormat, string> = {
   xls: "application/vnd.ms-excel",
   ods: "application/vnd.oasis.opendocument.spreadsheet",
   odt: "application/vnd.oasis.opendocument.text",
+  rtf: "application/rtf",
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   odp: "application/vnd.oasis.opendocument.presentation",
 };
@@ -151,6 +153,7 @@ const byExtension: Record<string, FileKind> = {
   xls: { type: "office", format: "xls" },
   ods: { type: "office", format: "ods" },
   odt: { type: "office", format: "odt" },
+  rtf: { type: "office", format: "rtf" },
   pptx: { type: "office", format: "pptx" },
   odp: { type: "office", format: "odp" },
   md: { type: "markdown" },

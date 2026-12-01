@@ -178,6 +178,7 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
         case "pptx":
         case "odp":
         case "odt":
+        case "rtf":
           return <OutlineView url={url} format={kind.format} />;
       }
     case "archive":

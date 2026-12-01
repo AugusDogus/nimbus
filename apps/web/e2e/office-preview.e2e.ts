@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type FrameLocator, type Page } from "@playwright/test";
 import { client, origin, test } from "./helpers";
-import { docx, odp, odt, pptx, workbook } from "./office-files";
+import { docx, odp, odt, pptx, rtf, workbook } from "./office-files";
 import { dataRoot } from "./pdf-files";
 
 async function docxFolder(context: Parameters<typeof client>[0]) {
@@ -279,6 +279,31 @@ test("slides and OpenDocument text preview as their text and pictures in order",
       ).toBeVisible();
     await page.keyboard.press("Escape");
   }
+});
+
+test("RTF documents preview as their text and pictures", async ({
+  page,
+  context,
+}) => {
+  const { folder } = await docxFolder(context);
+  await writeFile(
+    path.join(await dataRoot(), folder, "Notes.rtf"),
+    await rtf(),
+  );
+  await page.goto(`/browse/${folder}`);
+  await page
+    .locator('[data-entry-name="Notes.rtf"]')
+    .filter({ visible: true })
+    .click();
+  const preview = page.getByRole("dialog", { name: "Notes.rtf", exact: true });
+  await expect(preview.getByText("Quarterly budget review")).toBeVisible();
+  await expect(preview.getByText("Design came in under plan.")).toBeVisible();
+  const picture = preview.locator("img[src^='blob:']");
+  await expect
+    .poll(() =>
+      picture.evaluate((image: HTMLImageElement) => image.naturalWidth),
+    )
+    .toBe(400);
 });
 
 test("a preview-only link shows slides", async ({ context, browser }) => {

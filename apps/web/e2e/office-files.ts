@@ -167,3 +167,13 @@ export async function odp() {
     "Pictures/picture.png": await png(),
   });
 }
+
+/** An RTF document: a heading line, text and a PNG picture. */
+export async function rtf() {
+  const hex = Buffer.from(await png()).toString("hex");
+  return strToU8(
+    String.raw`{\rtf1\ansi{\fonttbl{\f0 Calibri;}}\f0 {\b Quarterly budget review}\par Design came in under plan.\par{\pict\pngblip\picw400\pich200 ` +
+      hex +
+      String.raw`}\par}`,
+  );
+}

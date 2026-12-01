@@ -1,4 +1,5 @@
 import { OfficePackage } from "./office-package";
+import { Rtf } from "./rtf";
 import { XmlTree, type XmlElement } from "./xml-tree";
 
 /**
@@ -14,7 +15,7 @@ export type Block =
 
 export type Section = { title: string | null; blocks: Block[] };
 
-export type OutlineFormat = "pptx" | "odp" | "odt";
+export type OutlineFormat = "pptx" | "odp" | "odt" | "rtf";
 
 export type Outline =
   | {
@@ -234,7 +235,7 @@ function odt(files: Record<string, Uint8Array>): Section[] {
 }
 
 const readers: Record<
-  OutlineFormat,
+  Exclude<OutlineFormat, "rtf">,
   (files: Record<string, Uint8Array>) => Section[]
 > = {
   pptx,
@@ -243,6 +244,17 @@ const readers: Record<
 };
 
 function read(bytes: Uint8Array, format: OutlineFormat): Outline {
+  if (format === "rtf") {
+    const rtf = Rtf.read(bytes);
+    if (rtf.type !== "ready") return rtf;
+    const blocks = rtf.blocks.slice(0, OUTLINE_LIMITS.blocks);
+    return {
+      type: "ready",
+      sections: [{ title: null, blocks }],
+      images: rtf.images,
+      moreSections: rtf.blocks.length > blocks.length,
+    };
+  }
   const unpacked = OfficePackage.read(bytes);
   if (unpacked.type !== "ready") return unpacked;
   try {

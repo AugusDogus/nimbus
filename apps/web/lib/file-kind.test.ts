@@ -287,6 +287,7 @@ describe("FileKind", () => {
     expect(FileKind.previewContentType(FileKind.of("Notes.odt"))).toBe(
       "application/vnd.oasis.opendocument.text",
     );
+    expect(FileKind.of("Notes.rtf")).toEqual({ type: "office", format: "rtf" });
   });
 
   it("offers thumbnails only for raster images, PDFs and videos", () => {
