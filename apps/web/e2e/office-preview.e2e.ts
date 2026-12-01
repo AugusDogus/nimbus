@@ -1,0 +1,79 @@
+import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import { expect, type FrameLocator, type Page } from "@playwright/test";
+import { client, origin, test } from "./helpers";
+import { docx } from "./office-files";
+import { dataRoot } from "./pdf-files";
+
+async function docxFolder(context: Parameters<typeof client>[0]) {
+  const folder = `docx-${randomUUID()}`;
+  const rpc = await client(context);
+  await rpc.files.createFolder.mutate({ name: folder });
+  await writeFile(
+    path.join(await dataRoot(), folder, "Budget.docx"),
+    await docx(),
+  );
+  return { folder, rpc };
+}
+
+/** Every request the page makes that leaves the app: none may. */
+function outsideRequests(page: Page) {
+  const outside: string[] = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    // The app's own blob: and data: URLs stay in the browser.
+    if (/^(https?|wss?|ftp):/.test(url) && !url.startsWith(origin))
+      outside.push(url);
+  });
+  return outside;
+}
+
+/** The document reads as selectable text, shows its picture, and follows nothing outside. */
+async function expectDocument(frame: FrameLocator) {
+  await expect(frame.getByText("Quarterly budget review")).toBeVisible();
+  await expect(frame.getByText("Design", { exact: true })).toBeVisible();
+  const pictures = frame.locator("img");
+  // The linked picture is dropped: only the embedded one shows.
+  await expect(pictures).toHaveCount(1);
+  await expect
+    .poll(() =>
+      pictures.evaluate((image: HTMLImageElement) => image.naturalWidth),
+    )
+    .toBe(400);
+  const link = frame.getByText("Budget notes");
+  await expect(link).toBeVisible();
+  expect(
+    await link.evaluate(
+      (element) => element.closest("a")?.getAttribute("href") ?? null,
+    ),
+  ).toBeNull();
+}
+
+test("a Word document previews as text in a frame that runs and fetches nothing", async ({
+  page,
+  context,
+}) => {
+  const { folder } = await docxFolder(context);
+  const served = await context.request.get(
+    `/api/files/download?preview=1&path=${encodeURIComponent(`${folder}/Budget.docx`)}`,
+  );
+  expect(served.headers()["content-type"]).toBe(
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  );
+  expect(served.headers()["content-security-policy"]).toContain("sandbox");
+  const outside = outsideRequests(page);
+  await page.goto(`/browse/${folder}`);
+  await page
+    .locator('[data-entry-name="Budget.docx"]')
+    .filter({ visible: true })
+    .click();
+  const preview = page.getByRole("dialog", {
+    name: "Budget.docx",
+    exact: true,
+  });
+  const frame = preview.locator('iframe[title="Preview of Budget.docx"]');
+  await expect(frame).toHaveAttribute("sandbox", "");
+  await expectDocument(frame.contentFrame());
+  expect(outside).toEqual([]);
+});

@@ -150,7 +150,14 @@ export default defineConfig(({ command }) => {
   const preloads = preloadPruning();
   return {
     root,
-    resolve: { tsconfigPaths: true },
+    resolve: {
+      tsconfigPaths: true,
+      // docx-preview reads packages through JSZip; previews hand it the files they already
+      // unpacked within limits instead (see office-zip.ts).
+      alias: {
+        jszip: path.join(root, "app/drive/files/preview/office-zip.ts"),
+      },
+    },
     html: { cspNonce: htmlNonce },
     build: {
       outDir: "dist",

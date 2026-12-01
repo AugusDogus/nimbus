@@ -31,7 +31,7 @@ export type FilePreviewProps = {
   stage?: "fixed" | "fill" | "page";
 };
 
-function Unavailable({ children }: { children: ReactNode }) {
+export function Unavailable({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center rounded-md bg-muted p-6">
       <p className="max-w-sm text-pretty text-center text-sm text-muted-foreground">
@@ -62,6 +62,7 @@ const FontView = lazyComponent(
   <Skeleton aria-label="Loading preview" className={PreviewShape.frame} />,
 );
 const TextEditor = lazyComponent(() => import("./text-editor"), loading);
+const DocxView = lazyComponent(() => import("./docx-view"), pdfLoading);
 const PdfPagesView = lazyComponent(
   () => import("./pdf-pages-view"),
   pdfLoading,
@@ -154,6 +155,8 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
     case "pdf":
       // The full-window viewer offers Open in new tab among its own actions.
       return <PdfPreview name={name} url={url} tabLink={stage !== "fill"} />;
+    case "office":
+      return <DocxView name={name} url={url} />;
     case "other":
     default:
       return (
