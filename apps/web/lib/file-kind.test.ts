@@ -222,6 +222,15 @@ describe("FileKind", () => {
     );
   });
 
+  it("serves Word documents inline as themselves, for the browser to draw", () => {
+    const kind = FileKind.of("Budget.DOCX");
+    expect(kind).toEqual({ type: "office", format: "docx" });
+    expect(FileKind.isText(kind)).toBe(false);
+    expect(FileKind.previewContentType(kind)).toBe(
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+  });
+
   it("offers thumbnails only for raster images, PDFs and videos", () => {
     for (const extension of thumbnailExtensions())
       expect(["image", "video", "pdf"]).toContain(

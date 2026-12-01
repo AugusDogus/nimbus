@@ -322,7 +322,11 @@ function kindRows(
       row("Encoding", FileFacts.encoding(text.encoding)),
       row("Line endings", FileFacts.lineEndings(text.text)),
     );
-  else if (kind.type === "other" || kind.type === "unknown")
+  else if (
+    kind.type === "other" ||
+    kind.type === "unknown" ||
+    kind.type === "office"
+  )
     rows.push({
       label: "SHA-256",
       value: <HashRow path={entry.path} enabled={hashEnabled} />,

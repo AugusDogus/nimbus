@@ -13,6 +13,7 @@ const kindOf: Record<FileKind["type"], LibraryItemKind> = {
   image: "image",
   pdf: "document",
   font: "other",
+  office: "document",
   markdown: "document",
   table: "document",
   code: "document",

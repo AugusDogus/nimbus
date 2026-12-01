@@ -32,12 +32,20 @@ export type CodeLanguage =
   | "xml"
   | "yaml";
 
+/** Office documents, read and drawn in the browser from their own bytes. */
+export type OfficeFormat = "docx";
+
+const officeMime: Record<OfficeFormat, string> = {
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+};
+
 export type FileKind =
   | { type: "image"; mime: string }
   | { type: "video"; mime: string }
   | { type: "audio"; mime: string }
   | { type: "pdf" }
   | { type: "font"; mime: string }
+  | { type: "office"; format: OfficeFormat }
   | { type: "markdown" }
   | { type: "table"; delimiter: "," | "\t" }
   | { type: "code"; language: CodeLanguage }
@@ -93,6 +101,7 @@ const byExtension: Record<string, FileKind> = {
   otf: font("font/otf"),
   woff: font("font/woff"),
   woff2: font("font/woff2"),
+  docx: { type: "office", format: "docx" },
   md: { type: "markdown" },
   markdown: { type: "markdown" },
   csv: { type: "table", delimiter: "," },
@@ -379,6 +388,8 @@ export const FileKind = {
         return kind.mime;
       case "pdf":
         return "application/pdf";
+      case "office":
+        return officeMime[kind.format];
       case "markdown":
       case "table":
       case "code":
