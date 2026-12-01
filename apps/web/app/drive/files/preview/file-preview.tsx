@@ -63,6 +63,7 @@ const FontView = lazyComponent(
 );
 const TextEditor = lazyComponent(() => import("./text-editor"), loading);
 const DocxView = lazyComponent(() => import("./docx-view"), pdfLoading);
+const ArchiveView = lazyComponent(() => import("./archive-view"), loading);
 const BinaryView = lazyComponent(() => import("./binary-view"), loading);
 const PdfPagesView = lazyComponent(
   () => import("./pdf-pages-view"),
@@ -158,6 +159,8 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
       return <PdfPreview name={name} url={url} tabLink={stage !== "fill"} />;
     case "office":
       return <DocxView name={name} url={url} />;
+    case "archive":
+      return <ArchiveView name={name} url={url} />;
     case "binary":
       return <BinaryView name={name} url={url} />;
     case "unplayable":
