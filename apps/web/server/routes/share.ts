@@ -119,9 +119,15 @@ export async function GET(request: Request, context: Context) {
         return exhausted();
       return response;
     }
+    // Folders first, then files, each by name, as a folder opens in Nimbus by default; the
+    // disk's own order means nothing to a visitor.
     const entries =
       entry.type === "dir"
-        ? await readDirectory(entry.path, scoped.access)
+        ? (await readDirectory(entry.path, scoped.access)).sort(
+            (a, b) =>
+              Number(b.type === "dir") - Number(a.type === "dir") ||
+              a.name.localeCompare(b.name),
+          )
         : [];
     const relative = (requested: string) =>
       share.path

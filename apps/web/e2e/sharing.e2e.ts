@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
 import { expect } from "@playwright/test";
 import { test } from "./helpers";
+import { dataRoot } from "./pdf-files";
 import {
   action,
   client,
@@ -321,4 +324,32 @@ test("a dead link says why it stopped, without naming what it shared", async ({
   } finally {
     await anonymous.close();
   }
+});
+
+test("a public folder link lists its folders first, then its files, each by name", async ({
+  page,
+  context,
+}) => {
+  const folder = `order-${randomUUID()}`;
+  const rpc = await client(context);
+  await rpc.files.createFolder.mutate({ name: folder });
+  // Made out of order, so the folder's own order on disk cannot pass for the listing's.
+  const root = await dataRoot();
+  await writeFile(path.join(root, folder, "b.txt"), "b");
+  await rpc.files.createFolder.mutate({ path: folder, name: "Zed" });
+  await writeFile(path.join(root, folder, "c.txt"), "c");
+  await writeFile(path.join(root, folder, "a.txt"), "a");
+  await rpc.files.createFolder.mutate({ path: folder, name: "Alpha" });
+  const { token } = await rpc.shares.create.mutate({
+    path: folder,
+    expiresAt: null,
+  });
+  await page.goto(`/s/${token}`);
+  await expect(page.getByRole("main").getByRole("listitem")).toHaveText([
+    "Alpha",
+    "Zed",
+    "a.txt",
+    "b.txt",
+    "c.txt",
+  ]);
 });
