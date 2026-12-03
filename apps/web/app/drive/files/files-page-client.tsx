@@ -417,6 +417,16 @@ export const FolderPane = memo(function FolderPane({
         : [{ title: "", entries: sortedEntries }],
     [foldersFirst, sortedEntries],
   );
+  // Whether the placeholder showed while this folder's listing loaded: grouped by type, it held a
+  // group title's place, which a listing of one type closes instead of jumping up.
+  const [placeheld, setPlaceheld] = useState(false);
+  // Replaced by no listing, it holds no place for one that comes later.
+  if (
+    placeheld &&
+    !listQuery.isLoading &&
+    (listQuery.isError || entries.length === 0)
+  )
+    setPlaceheld(false);
   // While the next folder loads, the previous folder stays on screen. Keep restoring and saving
   // scroll positions for the folder actually shown.
   const [shownPath, setShownPath] = useState(currentPath);
@@ -520,6 +530,7 @@ export const FolderPane = memo(function FolderPane({
           view={view}
           head={foldersFirst ? "title" : "columns"}
           delayMs={150}
+          onShown={setPlaceheld}
         />
       ) : listQuery.isError ? (
         <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive">
@@ -552,6 +563,7 @@ export const FolderPane = memo(function FolderPane({
           other={other}
           compact={pane !== null}
           dragHint={pane === null}
+          closesTitle={placeheld && foldersFirst && sections.length === 1}
         />
       ) : (
         <>

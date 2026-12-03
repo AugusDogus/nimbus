@@ -135,10 +135,13 @@ export function LoadingSkeleton({
   view,
   head,
   delayMs = 0,
+  onShown,
 }: {
   view: "list" | "grid";
   head: ListingHead;
   delayMs?: number;
+  /** Told whether the placeholder shows yet, as that changes. */
+  onShown?: (shown: boolean) => void;
 }) {
   const [due, setDue] = useState(delayMs === 0);
   useEffect(() => {
@@ -146,6 +149,7 @@ export function LoadingSkeleton({
     const timer = setTimeout(() => setDue(true), delayMs);
     return () => clearTimeout(timer);
   }, [due, delayMs]);
+  useEffect(() => onShown?.(due), [due, onShown]);
   return due ? <MeasuredEntrySkeleton view={view} head={head} /> : null;
 }
 

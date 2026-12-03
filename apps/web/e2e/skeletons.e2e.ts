@@ -241,10 +241,27 @@ async function loadInApp(page: Page, href: string, at: readonly number[]) {
   await goInApp(page, href);
   await expect(page.locator("[data-entry-skeleton]")).toBeVisible();
   const placeholder = await shapesAt(page, at);
+  // Where the listing's first row is as it is put on the page.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const tops = [...document.querySelectorAll("[data-entry-row]")].map(
+        (row) => row.getBoundingClientRect().y,
+      );
+      if (tops.length === 0) return;
+      observer.disconnect();
+      Object.assign(window, { firstRowY: Math.min(...tops) });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
   release();
   await expect(page.locator("[data-entry-skeleton]")).toHaveCount(0);
   await listed(page);
-  return { placeholder, loaded: await shapesAt(page, at) };
+  const first = await page.evaluate(() =>
+    "firstRowY" in window && typeof window.firstRowY === "number"
+      ? window.firstRowY
+      : null,
+  );
+  return { placeholder, first, loaded: await shapesAt(page, at) };
 }
 
 /** New on every files page: in the sidebar, or floating where the sidebar is a drawer. */
@@ -469,9 +486,10 @@ test.describe("skeletons", () => {
       expectInPlace(placeholder, loaded);
     });
 
-  // A folder of one type is untitled, so only its title's place sets the entries apart.
+  // A folder of one type is untitled: its entries show where the placeholder's were, then move
+  // up into the title's place, which alone sets them apart.
   for (const holds of ["folders", "files"] as const)
-    test(`a folder of ${holds} only loading in the app moves only by its group title`, async ({
+    test(`a folder of ${holds} only loading in the app closes its placeholder's group title`, async ({
       page,
       isMobile,
     }) => {
@@ -483,11 +501,15 @@ test.describe("skeletons", () => {
         view: "list",
         listGrouping: { files: "group" },
       });
-      const { placeholder, loaded } = await loadInApp(
+      const at = widths(isMobile);
+      const { placeholder, first, loaded } = await loadInApp(
         page,
         `/browse/${name}`,
-        widths(isMobile),
+        at,
       );
+      // It shows where the placeholder's entries were, then closes the title's place.
+      const held = placeholder[at.at(-1) ?? 0]?.["entry-0"]?.y;
+      expect(Math.abs((first ?? 0) - (held ?? 0))).toBeLessThanOrEqual(1);
       const untitled: Record<number, Shapes> = {};
       for (const [width, shapes] of Object.entries(placeholder)) {
         const title = shapes["section-title"];
