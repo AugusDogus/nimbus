@@ -416,10 +416,14 @@ export function createDriveStore(database: Database): DriveStore {
     async listShares(userId) {
       return database.select().from(shares).where(eq(shares.createdBy, userId));
     },
-    async updateShare(link, settings) {
+    async updateShare(link, { password, ...settings }) {
       const [row] = await database
         .update(shares)
-        .set(settings)
+        .set(
+          password.kind === "keep"
+            ? settings
+            : { ...settings, passwordHash: password.hash },
+        )
         .where(matchesShare(link))
         .returning();
       return row ?? null;

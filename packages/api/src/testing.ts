@@ -136,10 +136,14 @@ export function createTestDriveStore() {
       return revokedShares.has(token);
     },
     async pruneRevokedShares() {},
-    async updateShare(link, settings) {
+    async updateShare(link, { password, ...settings }) {
       for (const [token, share] of shares)
         if (matchesShare(share, link)) {
-          const updated = { ...share, ...settings };
+          const updated = {
+            ...share,
+            ...settings,
+            ...(password.kind === "replace" && { passwordHash: password.hash }),
+          };
           shares.set(token, updated);
           return updated;
         }

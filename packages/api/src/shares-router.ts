@@ -192,10 +192,16 @@ export const sharesRouter = router({
     .mutation(async ({ ctx, input }) => {
       requireFutureExpiry(input.expiresAt);
       // A new password changes the unlock signature, so earlier unlocks end.
-      const passwordHash =
-        input.password.kind === "set"
-          ? await Bun.password.hash(input.password.value)
-          : null;
+      const password =
+        input.password.kind === "keep"
+          ? input.password
+          : {
+              kind: "replace" as const,
+              hash:
+                input.password.kind === "set"
+                  ? await Bun.password.hash(input.password.value)
+                  : null,
+            };
       const result = await withManageableShare(
         ctx.drive,
         ctx.access.user.id,
@@ -206,10 +212,7 @@ export const sharesRouter = router({
             expiresAt: input.expiresAt,
             maxDownloads: input.maxDownloads,
             mode: input.mode,
-            passwordHash:
-              input.password.kind === "keep"
-                ? share.passwordHash
-                : passwordHash,
+            password,
           });
           if (!updated)
             throw new TRPCError({

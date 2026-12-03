@@ -40,10 +40,16 @@ export type Share = {
 };
 /** A link as it was checked: a write to it applies only while it still has this path. */
 export type ShareRef = Pick<Share, "id" | "createdBy" | "path">;
+/**
+ * A link's new settings. Its password is kept as stored when saved, never copied from an
+ * earlier read, so a concurrent change to it is not undone.
+ */
 export type ShareSettings = Pick<
   Share,
-  "expiresAt" | "passwordHash" | "maxDownloads" | "mode"
->;
+  "expiresAt" | "maxDownloads" | "mode"
+> & {
+  password: { kind: "keep" } | { kind: "replace"; hash: string | null };
+};
 export type TrashItem = {
   id: string;
   path: string;

@@ -760,6 +760,39 @@ describe("drive workflows", () => {
         maxDownloads: null,
       });
     });
+    it("keeping a link's password keeps the one it has when saved, not the one first read", async () => {
+      const { token } = await caller().shares.create({
+        path: "docs",
+        expiresAt: null,
+      });
+      const [link] = await caller().shares.list();
+      if (!link) throw new Error("Expected the owner's link");
+      let reads = 0;
+      const staleRead = appRouter.createCaller({
+        headers: new Headers(),
+        session: { user: { id: "user-1" } },
+        sessionStillValid: async () => true,
+        drive: {
+          ...memory.store,
+          // Another writer sets a password after each time this edit reads the link.
+          async shareById(id: string) {
+            const share = await memory.store.shareById(id);
+            const read = share && { ...share };
+            if (share) share.passwordHash = `newer-hash-${++reads}`;
+            return read;
+          },
+        },
+        preferences: {
+          getUserPreferences: async () => null,
+          setUserPreferences: async (_id, value) => value,
+        },
+      });
+      await staleRead.shares.update({ id: link.id, ...settings });
+      expect(await memory.store.getShare(token)).toMatchObject({
+        passwordHash: `newer-hash-${reads}`,
+        maxDownloads: 5,
+      });
+    });
     it("a link's creator who lost Admin on its item can still turn it off, but not edit it", async () => {
       await makeManager();
       const { token } = await caller("reader").shares.create({

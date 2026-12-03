@@ -288,9 +288,9 @@ test("a link changes only as it was checked: same creator, still at the same pat
   await store.createShare({ ...share("limited", "docs"), maxDownloads: 2 });
   const settings = {
     expiresAt: 5000,
-    passwordHash: null,
     maxDownloads: null,
     mode: "view" as const,
+    password: { kind: "keep" as const },
   };
   const checked = share("limited", "docs");
   expect(
@@ -301,8 +301,35 @@ test("a link changes only as it was checked: same creator, still at the same pat
   ).toBeNull();
   await store.revokeShare({ ...checked, path: "moved" });
   expect((await store.getShare("token-limited"))?.mode).toBe("download");
-  expect(await store.updateShare(checked, settings)).toMatchObject(settings);
+  expect(await store.updateShare(checked, settings)).toMatchObject({
+    expiresAt: 5000,
+    maxDownloads: null,
+    mode: "view",
+  });
   expect(await store.claimDownload("limited")).toBe(true);
+});
+
+test("a link's password is left as stored when kept, and replaced or removed otherwise", async () => {
+  await store.createShare({ ...share("locked", "docs"), passwordHash: "one" });
+  const checked = share("locked", "docs");
+  const settings = {
+    expiresAt: null,
+    maxDownloads: null,
+    mode: "view" as const,
+  };
+  const hash = async () => (await store.getShare("token-locked"))?.passwordHash;
+  await store.updateShare(checked, { ...settings, password: { kind: "keep" } });
+  expect(await hash()).toBe("one");
+  await store.updateShare(checked, {
+    ...settings,
+    password: { kind: "replace", hash: "two" },
+  });
+  expect(await hash()).toBe("two");
+  await store.updateShare(checked, {
+    ...settings,
+    password: { kind: "replace", hash: null },
+  });
+  expect(await hash()).toBeNull();
 });
 
 test("a link restored from trash keeps its download limit, count and preview-only mode", async () => {
