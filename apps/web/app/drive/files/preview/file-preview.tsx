@@ -184,6 +184,7 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
     case "archive":
       return <ArchiveView url={url} />;
     case "binary":
+    case "database":
       return <BinaryView url={url} />;
     case "unplayable":
       return <BinaryView url={url} poster={poster} media={kind.media} />;

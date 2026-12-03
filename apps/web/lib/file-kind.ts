@@ -92,6 +92,8 @@ export type FileKind =
   | { type: "archive"; format: ArchiveFormat }
   /** Bytes with no viewer of their own: shown as what they likely are, with a hex view. */
   | { type: "binary" }
+  /** A SQLite database, or a file named like one: its tables read on the server when it is. */
+  | { type: "database" }
   /** Video or audio browsers do not play, sent as bytes for download like any unknown file. */
   | { type: "unplayable"; media: "video" | "audio" }
   | { type: "other" };
@@ -107,6 +109,7 @@ const archive = (format: ArchiveFormat): FileKind => ({
   format,
 });
 const binary: FileKind = { type: "binary" };
+const database: FileKind = { type: "database" };
 const unplayable = (media: "video" | "audio"): FileKind => ({
   type: "unplayable",
   media,
@@ -367,9 +370,10 @@ const byExtension: Record<string, FileKind> = {
   dex: binary,
   pyc: binary,
   metallib: binary,
-  sqlite: binary,
-  sqlite3: binary,
-  db: binary,
+  sqlite: database,
+  sqlite3: database,
+  db: database,
+  db3: database,
   boltdb: binary,
   rvz: binary,
   wbfs: binary,
@@ -509,6 +513,7 @@ export const FileKind = {
       case "unknown":
       case "archive":
       case "binary":
+      case "database":
       case "unplayable":
       case "other":
         return "application/octet-stream";

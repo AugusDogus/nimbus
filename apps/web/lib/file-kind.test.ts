@@ -40,13 +40,15 @@ describe("FileKind", () => {
   });
 
   it("names binaries and media browsers cannot play, served as bytes", () => {
-    for (const name of ["tool.exe", "module.wasm", "data.sqlite", ".DS_Store"])
+    for (const name of ["tool.exe", "module.wasm", ".DS_Store"])
       expect(FileKind.of(name)).toEqual({ type: "binary" });
+    for (const name of ["data.sqlite", "app.sqlite3", "cache.db", "a.db3"])
+      expect(FileKind.of(name)).toEqual({ type: "database" });
     expect(FileKind.of("clip.avi")).toEqual({
       type: "unplayable",
       media: "video",
     });
-    for (const name of ["clip.avi", "a.zip", "tool.exe"])
+    for (const name of ["clip.avi", "a.zip", "tool.exe", "data.sqlite"])
       expect(FileKind.previewContentType(FileKind.of(name))).toBe(
         "application/octet-stream",
       );

@@ -328,6 +328,7 @@ function kindRows(
     kind.type === "office" ||
     kind.type === "archive" ||
     kind.type === "binary" ||
+    kind.type === "database" ||
     kind.type === "unplayable"
   )
     rows.push({

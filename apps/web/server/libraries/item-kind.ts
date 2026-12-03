@@ -23,6 +23,7 @@ const kindOf: Record<FileKind["type"], LibraryItemKind> = {
   unknown: "other",
   archive: "other",
   binary: "other",
+  database: "other",
   unplayable: "other",
   other: "other",
 };
