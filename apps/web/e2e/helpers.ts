@@ -26,14 +26,18 @@ const firstAdminState = "test-results/.auth/admin.json";
  * The checks every browser test makes, signed in as the setup project leaves it: only for that
  * project, which creates the first administrator. Every other spec uses `test`.
  */
+/** A client address of its own, as the trusted proxy forwards it, for sign-in limits. */
+function clientAddress() {
+  const id = randomUUID().replaceAll("-", "");
+  return {
+    "x-forwarded-for": `fd00:${id.slice(0, 4)}:${id.slice(4, 8)}:${id.slice(8, 12)}::1`,
+  };
+}
+
 export const firstAdminTest = base.extend<{ browserErrors: void }>({
   extraHTTPHeaders: async ({ extraHTTPHeaders }, provideHeaders) => {
     // Separate clients keep production login limits isolated between tests.
-    const id = randomUUID().replaceAll("-", "");
-    await provideHeaders({
-      ...extraHTTPHeaders,
-      "x-forwarded-for": `fd00:${id.slice(0, 4)}:${id.slice(4, 8)}:${id.slice(8, 12)}::1`,
-    });
+    await provideHeaders({ ...extraHTTPHeaders, ...clientAddress() });
   },
   browserErrors: [
     async ({ page }, use) => {
@@ -95,11 +99,10 @@ export const test = firstAdminTest.extend<{
     },
     { auto: true },
   ],
-  account: async (
-    { playwright, extraHTTPHeaders, testLock },
-    provideAccount,
-  ) => {
+  account: async ({ playwright, testLock }, provideAccount) => {
     void testLock;
+    // From a client address of its own, so this sign-in counts toward no limit the test checks.
+    const extraHTTPHeaders = clientAddress();
     const creator = await playwright.request.newContext({
       baseURL: origin,
       extraHTTPHeaders,
