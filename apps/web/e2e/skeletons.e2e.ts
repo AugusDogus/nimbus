@@ -220,6 +220,33 @@ async function checkServedSkeleton(
   return placeholder;
 }
 
+/** Goes to `href` as the app's own links do, without loading the page again. */
+const goInApp = (page: Page, href: string) =>
+  page.evaluate((to) => {
+    history.pushState(null, "", to);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, href);
+
+/**
+ * The shapes of the folder at `href` while its listing loads in the app, after a page without a
+ * listing, and once it has loaded.
+ */
+async function loadInApp(page: Page, href: string, at: readonly number[]) {
+  await page.setViewportSize({ width: at[0] ?? 1280, height: 1000 });
+  await page.goto("/trash");
+  await expect(page.locator("main h1")).toBeVisible();
+  const release = await holdBack(page, (url) =>
+    url.pathname.includes("files.list"),
+  );
+  await goInApp(page, href);
+  await expect(page.locator("[data-entry-skeleton]")).toBeVisible();
+  const placeholder = await shapesAt(page, at);
+  release();
+  await expect(page.locator("[data-entry-skeleton]")).toHaveCount(0);
+  await listed(page);
+  return { placeholder, loaded: await shapesAt(page, at) };
+}
+
 /** New on every files page: in the sidebar, or floating where the sidebar is a drawer. */
 function expectNewDrawn(placeholder: Record<number, Shapes>) {
   const missing = Object.entries(placeholder)
@@ -419,33 +446,98 @@ test.describe("skeletons", () => {
       if (!path.startsWith("/settings")) expectNewDrawn(placeholder);
     });
 
+  // A folder this page has not listed loads with a placeholder that cannot know what it holds:
+  // grouped by type, it holds the place of both types' groups, as most folders hold.
   for (const view of ["list", "grid"] as const)
-    test(`a folder's listing loading in the app in ${view} view is where the listing will be`, async ({
+    test(`a folder of folders and files loading in the app in ${view} view is where the listing will be`, async ({
       page,
       isMobile,
     }) => {
-      const { rpc, name } = await folderOfEight(page);
+      const { rpc, name } = await folderHolding(page, "both");
       const prefs = await rpc.prefs.get.query();
       restore = () => rpc.prefs.set.mutate(prefs);
-      await rpc.prefs.set.mutate({ ...prefs, view });
-      const at = widths(isMobile);
-      await page.setViewportSize({ width: at[0] ?? 1280, height: 1000 });
-      // From a page without a listing, the folder's shows its placeholder while it loads.
-      await page.goto("/trash");
+      await rpc.prefs.set.mutate({
+        ...prefs,
+        view,
+        listGrouping: { files: "group" },
+      });
+      const { placeholder, loaded } = await loadInApp(
+        page,
+        `/browse/${name}`,
+        widths(isMobile),
+      );
+      expectInPlace(placeholder, loaded);
+    });
+
+  // A folder of one type is untitled, so only its title's place sets the entries apart.
+  for (const holds of ["folders", "files"] as const)
+    test(`a folder of ${holds} only loading in the app moves only by its group title`, async ({
+      page,
+      isMobile,
+    }) => {
+      const { rpc, name } = await folderHolding(page, holds);
+      const prefs = await rpc.prefs.get.query();
+      restore = () => rpc.prefs.set.mutate(prefs);
+      await rpc.prefs.set.mutate({
+        ...prefs,
+        view: "list",
+        listGrouping: { files: "group" },
+      });
+      const { placeholder, loaded } = await loadInApp(
+        page,
+        `/browse/${name}`,
+        widths(isMobile),
+      );
+      const untitled: Record<number, Shapes> = {};
+      for (const [width, shapes] of Object.entries(placeholder)) {
+        const title = shapes["section-title"];
+        expect(
+          title,
+          `The placeholder's group title at ${width} px`,
+        ).toBeDefined();
+        const space = (shapes["entry-0"]?.y ?? 0) - (title?.y ?? 0);
+        untitled[Number(width)] = Object.fromEntries(
+          Object.entries(shapes)
+            .filter(([part]) => part !== "section-title")
+            .map(([part, box]) => [
+              part,
+              /^entry-/.test(part) ? { ...box, y: box.y - space } : box,
+            ]),
+        );
+      }
+      expectInPlace(untitled, loaded);
+    });
+
+  // A folder this page has listed shows that listing while it loads again, not a placeholder.
+  for (const holds of contents)
+    test(`a folder holding ${holds === "both" ? "folders and files" : `${holds} only`} listed before shows its listing while it loads again`, async ({
+      page,
+    }) => {
+      const { rpc, name } = await folderHolding(page, holds);
+      const prefs = await rpc.prefs.get.query();
+      restore = () => rpc.prefs.set.mutate(prefs);
+      await rpc.prefs.set.mutate({
+        ...prefs,
+        view: "list",
+        listGrouping: { files: "group" },
+      });
+      await page.goto(`/browse/${name}`);
+      await listed(page);
+      const before = await page.evaluate(boxes);
+      await goInApp(page, "/trash");
       await expect(page.locator("main h1")).toBeVisible();
       const release = await holdBack(page, (url) =>
         url.pathname.includes("files.list"),
       );
-      await page.evaluate((href) => {
-        history.pushState(null, "", href);
-        dispatchEvent(new PopStateEvent("popstate"));
-      }, `/browse/${name}`);
-      await expect(page.locator("[data-entry-skeleton]")).toBeVisible();
-      const placeholder = await shapesAt(page, at);
-      release();
-      await expect(page.locator("[data-entry-skeleton]")).toHaveCount(0);
+      await goInApp(page, `/browse/${name}`);
       await listed(page);
-      expectInPlace(placeholder, await shapesAt(page, at));
+      await expect(page.locator("[data-entry-skeleton]")).toHaveCount(0);
+      const width = page.viewportSize()?.width ?? 0;
+      expectInPlace(
+        { [width]: before },
+        { [width]: await page.evaluate(boxes) },
+      );
+      release();
     });
 
   // Recent, Starred, Shared and Trash loading in the app, after a folder: their cards stand and
@@ -520,18 +612,22 @@ test.describe("skeletons", () => {
     isMobile,
   }) => {
     test.skip(isMobile, "Phones show one folder at a time.");
-    const { rpc, name } = await folderOfEight(page);
+    const { rpc, name } = await folderHolding(page, "both");
     const prefs = await rpc.prefs.get.query();
     restore = () => rpc.prefs.set.mutate(prefs);
-    await rpc.prefs.set.mutate({ ...prefs, view: "grid" });
+    await rpc.prefs.set.mutate({
+      ...prefs,
+      view: "grid",
+      listGrouping: { files: "group" },
+    });
     await page.setViewportSize({ width: 1680, height: 1000 });
-    await page.goto(`/browse/${name}/Folder%200`);
+    await page.goto(`/browse/${name}/Folder%2000`);
     await expect(page.getByText("This folder is empty")).toBeVisible();
     const release = await holdBack(page, (url) =>
       url.pathname.includes("files.list"),
     );
     await page.goto(
-      `/browse/${name}/Folder%200?right=${encodeURIComponent(name)}`,
+      `/browse/${name}/Folder%2000?right=${encodeURIComponent(name)}`,
     );
     const pane = page.locator('[data-pane="right"]');
     await expect(pane.locator("[data-entry-skeleton]")).toBeVisible();

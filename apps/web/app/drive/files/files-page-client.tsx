@@ -508,8 +508,14 @@ export const FolderPane = memo(function FolderPane({
         }
       />
       {listQuery.isLoading ? (
-        // As the page's own placeholder: a folder of one type, untitled (see `ListSections.byType`).
-        <LoadingSkeleton view={view} head="columns" delayMs={150} />
+        // Only a folder this page has not listed loads here (see `useFileList`), so what it holds
+        // is unknown: grouped by type, the placeholder holds the place of both types' groups, as
+        // most folders hold (see `ListSections.byType`).
+        <LoadingSkeleton
+          view={view}
+          head={foldersFirst ? "title" : "columns"}
+          delayMs={150}
+        />
       ) : listQuery.isError ? (
         <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm text-destructive">
           {listQuery.error instanceof Error
