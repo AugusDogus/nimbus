@@ -34,6 +34,32 @@ function inertFactory(target: Document) {
 }
 
 /**
+ * Makes `parsed`, docx-preview's document, read each picture once: every later reference to
+ * the same picture gets the same data URL, so a logo in a header drawn on every page is one
+ * string in memory rather than one per page. docx-preview types its document loosely, so its
+ * methods are checked before they are wrapped; a version without them reads pictures as before.
+ */
+function shareImages(parsed: unknown) {
+  if (typeof parsed !== "object" || parsed === null) return;
+  const load: unknown = Reflect.get(parsed, "loadDocumentImage");
+  const pathOf: unknown = Reflect.get(parsed, "getPathById");
+  if (typeof load !== "function" || typeof pathOf !== "function") return;
+  const loaded = new Map<string, Promise<unknown>>();
+  Reflect.set(parsed, "loadDocumentImage", (id: unknown, part: unknown) => {
+    const owner: unknown = part ?? Reflect.get(parsed, "documentPart");
+    const path: unknown = Reflect.apply(pathOf, parsed, [owner, id]);
+    const read = (): Promise<unknown> =>
+      Promise.resolve(Reflect.apply(load, parsed, [id, part]));
+    if (typeof path !== "string") return read();
+    const known = loaded.get(path);
+    if (known !== undefined) return known;
+    const reading = read();
+    loaded.set(path, reading);
+    return reading;
+  });
+}
+
+/**
  * The page around the document: the frame's background shows between its pages. Narrower than
  * a page, as on a phone, the text reflows to the frame's width instead: each page loses its
  * fixed size and margins, and pictures and tables shrink to fit.
@@ -68,6 +94,7 @@ async function render(files: Record<string, Uint8Array>): Promise<string> {
     h: inertFactory(target),
   };
   const parsed: unknown = await parseAsync(files, options);
+  shareImages(parsed);
   const nodes = await renderDocument(parsed, options);
   const root = target.createElement("div");
   for (const node of nodes) root.appendChild(node);
@@ -79,4 +106,4 @@ async function render(files: Record<string, Uint8Array>): Promise<string> {
   );
 }
 
-export const DocxRender = { render } as const;
+export const DocxRender = { render, shareImages } as const;
