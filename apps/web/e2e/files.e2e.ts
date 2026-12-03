@@ -192,6 +192,14 @@ test("creates, uploads, previews, downloads, renames, moves and restores files",
     .getByRole("listitem")
     .filter({ hasText: renamed })
     .filter({ hasText: `Files / ${folder} / archive` });
+  // An item's two buttons keep to one line, beside its name or, on a phone, under it.
+  const restore = await trashed
+    .getByRole("button", { name: "Restore", exact: true })
+    .boundingBox();
+  const purge = await trashed
+    .getByRole("button", { name: "Delete permanently", exact: true })
+    .boundingBox();
+  expect(purge?.y).toBe(restore?.y);
   await trashed.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(trashed).toHaveCount(0);
   await page.goto(`/browse/${folder}/archive`);

@@ -15,6 +15,8 @@ export const TrashShape = {
   item: "flex flex-wrap items-center gap-3 p-4",
   /** A container, so the dates choose their lines by its width (see `TrashDates`). */
   itemText: "@container/trash min-w-0 flex-1 basis-60",
+  /** Restore and Delete permanently, which wrap together: beside the text, or under it. */
+  actions: "flex shrink-0 items-center gap-3",
   path: "truncate text-sm font-medium",
   /** Where the item was, after its name. */
   place: "ml-2 text-xs font-normal text-muted-foreground",
@@ -127,8 +129,10 @@ export function TrashSkeleton() {
               )}
             />
           </div>
-          <PendingButton label="Restore" variant="tertiary" />
-          <PendingButton label="Delete permanently" variant="ghost" />
+          <div className={TrashShape.actions}>
+            <PendingButton label="Restore" variant="tertiary" />
+            <PendingButton label="Delete permanently" variant="ghost" />
+          </div>
         </li>
       ))}
     </ul>

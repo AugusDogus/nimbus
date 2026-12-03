@@ -204,26 +204,28 @@ export function TrashPage({
                       expires={new Date(item.expiresAt).toLocaleDateString()}
                     />
                   </div>
-                  <Button
-                    variant="tertiary"
-                    size="compact"
-                    disabled={busy}
-                    onClick={() =>
-                      void perform(() =>
-                        trpcClient.trash.restore.mutate({ id: item.id }),
-                      )
-                    }
-                  >
-                    Restore
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="compact"
-                    disabled={busy}
-                    onClick={() => setDeleting({ kind: "item", id: item.id })}
-                  >
-                    Delete permanently
-                  </Button>
+                  <div className={TrashShape.actions}>
+                    <Button
+                      variant="tertiary"
+                      size="compact"
+                      disabled={busy}
+                      onClick={() =>
+                        void perform(() =>
+                          trpcClient.trash.restore.mutate({ id: item.id }),
+                        )
+                      }
+                    >
+                      Restore
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="compact"
+                      disabled={busy}
+                      onClick={() => setDeleting({ kind: "item", id: item.id })}
+                    >
+                      Delete permanently
+                    </Button>
+                  </div>
                 </li>
               ))}
             </ul>
