@@ -15,9 +15,14 @@ export type XmlRead =
   | { type: "too-large" }
   | { type: "damaged" };
 
-export type XmlLimits = { depth: number; nodes: number };
+/** Nesting depth, elements and text nodes, and the characters inside one tag's brackets. */
+export type XmlLimits = { depth: number; nodes: number; tagLength: number };
 
-export const XML_LIMITS: XmlLimits = { depth: 256, nodes: 2_000_000 };
+export const XML_LIMITS: XmlLimits = {
+  depth: 256,
+  nodes: 2_000_000,
+  tagLength: 1024 * 1024,
+};
 
 const named: Record<string, string> = {
   lt: "<",
@@ -43,7 +48,43 @@ function decode(text: string) {
   );
 }
 
-const attributePattern = /([^\s=/>]+)\s*=\s*("([^"]*)"|'([^']*)')/g;
+const isSpace = (char: string) =>
+  char === " " || char === "\t" || char === "\n" || char === "\r";
+
+/**
+ * A tag's `name="value"` attributes, in one pass: each character is looked at once, so
+ * malformed markup costs no more than well-formed. A name with no value is skipped; a value
+ * with no closing quote ends the attributes.
+ */
+function attributesOf(body: string, from: number) {
+  const attributes: Record<string, string> = {};
+  let at = from;
+  while (at < body.length) {
+    while (at < body.length && isSpace(body.charAt(at))) at += 1;
+    const start = at;
+    while (at < body.length) {
+      const char = body.charAt(at);
+      if (isSpace(char) || char === "=" || char === "/" || char === ">") break;
+      at += 1;
+    }
+    const name = body.slice(start, at);
+    if (name === "") {
+      at += 1;
+      continue;
+    }
+    while (at < body.length && isSpace(body.charAt(at))) at += 1;
+    if (body.charAt(at) !== "=") continue;
+    at += 1;
+    while (at < body.length && isSpace(body.charAt(at))) at += 1;
+    const quote = body.charAt(at);
+    if (quote !== '"' && quote !== "'") continue;
+    const close = body.indexOf(quote, at + 1);
+    if (close === -1) break;
+    attributes[name] = decode(body.slice(at + 1, close));
+    at = close + 1;
+  }
+  return attributes;
+}
 
 function read(text: string, limits: XmlLimits = XML_LIMITS): XmlRead {
   const root: XmlElement = { name: "#document", attributes: {}, children: [] };
@@ -92,18 +133,13 @@ function read(text: string, limits: XmlLimits = XML_LIMITS): XmlRead {
     } else {
       const close = text.indexOf(">", open + 1);
       if (close === -1) return { type: "damaged" };
+      if (close - open > limits.tagLength) return { type: "too-large" };
       const selfClosing = text[close - 1] === "/";
       const body = text.slice(open + 1, selfClosing ? close - 1 : close);
       const space = body.search(/\s/);
       const name = space === -1 ? body : body.slice(0, space);
       if (name === "") return { type: "damaged" };
-      const attributes: Record<string, string> = {};
-      if (space !== -1)
-        for (const match of body.slice(space).matchAll(attributePattern)) {
-          const [, key, , double, single] = match;
-          if (key !== undefined)
-            attributes[key] = decode(double ?? single ?? "");
-        }
+      const attributes = space === -1 ? {} : attributesOf(body, space);
       const element: XmlElement = { name, attributes, children: [] };
       parent.children.push(element);
       nodes += 1;
