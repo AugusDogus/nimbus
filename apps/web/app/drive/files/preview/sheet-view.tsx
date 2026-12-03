@@ -4,30 +4,26 @@ import { OfficeLoad } from "./office-load";
 import { OfficeQuery, type OfficeResult } from "./office-query";
 import { PreviewShape } from "./preview-shape";
 import { SHEET_LIMITS, type Sheet, type Workbook } from "./workbook";
-import type { WorkbookRequest } from "./workbook.worker";
 
 type Ready = Extract<Workbook, { type: "ready" }>;
 
-const loader =
-  (zipped: boolean) =>
-  async (url: string, signal: AbortSignal): Promise<OfficeResult<Ready>> => {
-    const bytes = await OfficeLoad.bytes(url, signal);
-    if (bytes === "too-large") return { type: "too-large" };
-    const request: WorkbookRequest = { bytes, zipped };
-    const book = await OfficeLoad.inWorker<Workbook>(
-      new Worker(new URL("./workbook.worker.ts", import.meta.url), {
-        type: "module",
-      }),
-      request,
-      [bytes.buffer],
-      signal,
-      { type: "too-large" },
-    );
-    return book.type === "ready" ? { type: "ready", value: book } : book;
-  };
-
-const loadZipped = loader(true);
-const loadBinary = loader(false);
+async function load(
+  url: string,
+  signal: AbortSignal,
+): Promise<OfficeResult<Ready>> {
+  const bytes = await OfficeLoad.bytes(url, signal);
+  if (bytes === "too-large") return { type: "too-large" };
+  const book = await OfficeLoad.inWorker<Workbook>(
+    new Worker(new URL("./workbook.worker.ts", import.meta.url), {
+      type: "module",
+    }),
+    bytes,
+    [bytes.buffer],
+    signal,
+    { type: "too-large" },
+  );
+  return book.type === "ready" ? { type: "ready", value: book } : book;
+}
 
 /** A1-style column names: A to Z, then AA, AB and on. */
 function columnName(index: number) {
@@ -140,18 +136,11 @@ function Sheets({ book }: { book: Ready }) {
 }
 
 /** A spreadsheet's sheets as tables of the text their cells show, one button per sheet. */
-export default function SheetView({
-  url,
-  zipped,
-}: {
-  url: string;
-  /** Whether the file is a ZIP package (xlsx, xlsm, ods) rather than an older binary one (xls). */
-  zipped: boolean;
-}) {
+export default function SheetView({ url }: { url: string }) {
   return (
     <OfficeQuery
       url={url}
-      load={zipped ? loadZipped : loadBinary}
+      load={load}
       render={(book) => <Sheets book={book} />}
     />
   );

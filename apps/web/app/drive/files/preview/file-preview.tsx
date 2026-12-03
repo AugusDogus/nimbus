@@ -177,9 +177,8 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
         case "xlsx":
         case "xlsm":
         case "ods":
-          return <SheetView url={url} zipped />;
         case "xls":
-          return <SheetView url={url} zipped={false} />;
+          return <SheetView url={url} />;
         case "pptx":
         case "odp":
         case "odt":
