@@ -46,6 +46,19 @@ describe("emptying trash", () => {
     else process.env.NIMBUS_DATA_ROOT = previousRoot;
   });
 
+  it("lists each item as a folder or a file", async () => {
+    await caller().files.delete({ path: "shared/folder" });
+    await caller().files.delete({ path: "shared/admin.txt" });
+    expect(
+      (await caller().trash.list())
+        .map(({ path, type }) => ({ path, type }))
+        .sort((a, b) => a.path.localeCompare(b.path)),
+    ).toEqual([
+      { path: "shared/admin.txt", type: "file" },
+      { path: "shared/folder", type: "dir" },
+    ]);
+  });
+
   it("permanently deletes only the caller's items for ordinary users", async () => {
     await caller().files.delete({ path: "shared/admin.txt" });
     await caller("reader").files.delete({ path: "shared/reader.txt" });

@@ -20,6 +20,7 @@ import {
   HomeContainerSharing,
 } from "./home-container-sharing";
 import { emptyTrash } from "./trash-empty";
+import { TrashListing } from "./trash-listing";
 import { TopFolder } from "./top-folder";
 
 /** The folders above `path`, the drive root first; none above the root. */
@@ -247,7 +248,10 @@ export const managementRouter = router({
 
 export const trashRouter = router({
   list: protectedProcedure.query(({ ctx }) =>
-    ctx.drive.listTrash(ctx.access.isAdmin ? null : ctx.access.user.id),
+    TrashListing.list(
+      ctx.drive,
+      ctx.access.isAdmin ? null : ctx.access.user.id,
+    ),
   ),
   restore: protectedProcedure
     .input(z.object({ id: z.uuid() }))
