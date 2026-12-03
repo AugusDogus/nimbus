@@ -6,6 +6,7 @@ import {
   type Page,
 } from "@playwright/test";
 import type { UserPreferences } from "@nimbus/api/context";
+import { FileListing } from "@nimbus/api/file-listing";
 import {
   arrived,
   asMember,
@@ -211,5 +212,32 @@ test.describe("files dropped from the computer", () => {
       "Zed.txt",
     );
     await expectShown(page, "Zed.txt");
+  });
+
+  test("onto a folder's row highlight that folder, staying where they are", async ({
+    page,
+    context,
+  }) => {
+    const rpc = await client(context);
+    const folder = `drop-${randomUUID().slice(0, 8)}`;
+    await rpc.files.createFolder.mutate({ name: folder });
+    await rpc.files.createFolder.mutate({ path: folder, name: "Design" });
+    await prefer(context, { view: "list", groupLists: false });
+    await page.goto(`/browse/${folder}`);
+    const row = page
+      .locator('[data-entry-name="Design"]')
+      .filter({ visible: true });
+    await whenCanCreate(page);
+    await watchArrivals(page);
+    await dropFile(row, "Budget.txt");
+    await expect
+      .poll(async () =>
+        FileListing.entries(
+          await rpc.files.list.query({ path: `${folder}/Design` }),
+        ).map((item) => item.name),
+      )
+      .toEqual(["Budget.txt"]);
+    await expectShown(page, "Design");
+    await expect(page).toHaveURL(new RegExp(`/browse/${folder}$`));
   });
 });

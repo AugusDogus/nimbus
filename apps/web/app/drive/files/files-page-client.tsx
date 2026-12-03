@@ -23,6 +23,7 @@ import type { UserPreferences } from "@nimbus/api/context";
 import { trpc } from "@/lib/trpc";
 import { trpcErrorCode } from "@/lib/trpc-error";
 
+import { Arrivals } from "./arrivals";
 import { BreadcrumbTrail } from "./breadcrumb-trail";
 import { FileBreadcrumbs } from "./breadcrumbs";
 import { capabilitiesQueryOptions } from "./capabilities";
@@ -358,7 +359,11 @@ export const FolderPane = memo(function FolderPane({
     uploadInto: (transfer, path) => {
       if (!session) return;
       void collectDrop(transfer).then((collected) =>
-        upload.uploadFiles(collected, { path, userId: session.user.id }),
+        upload.uploadFiles(
+          collected,
+          { path, userId: session.user.id },
+          Arrivals.dropped(path, [currentPath]),
+        ),
       );
     },
   });
