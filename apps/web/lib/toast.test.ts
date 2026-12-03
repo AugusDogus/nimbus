@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { connectToasts, toast, type ToastRequest } from "./toast";
+import { connectToasts, toast, ToastStack, type ToastRequest } from "./toast";
 
 test("toasts asked for before the UI connects show once it does, in order", () => {
   toast("Uploading");
@@ -24,4 +24,16 @@ test("toasts asked for before the UI connects show once it does, in order", () =
   const reconnect = connectToasts((request) => later.push(request));
   expect(later).toEqual([{ title: "Renamed" }]);
   reconnect();
+});
+
+test("the toast stack's place is told to listeners", () => {
+  let told = 0;
+  const stop = ToastStack.subscribe(() => told++);
+  ToastStack.report({ top: 600, left: 900, right: 1256 });
+  expect(ToastStack.area()).toEqual({ top: 600, left: 900, right: 1256 });
+  ToastStack.report(null);
+  stop();
+  ToastStack.report({ top: 600, left: 900, right: 1256 });
+  expect(told).toBe(2);
+  ToastStack.report(null);
 });

@@ -1,10 +1,15 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import {
   Toaster as ToastUI,
   toast as toastManager,
   useToastManager,
 } from "@/components/ui/toast";
-import { connectToasts, type ToastAction } from "@/lib/toast";
+import { connectToasts, ToastStack, type ToastAction } from "@/lib/toast";
 
 /**
  * Whether a modal dialog or drawer covers the page, keeping toasts out of reach: every one is
@@ -82,6 +87,45 @@ function KeepWorkInView() {
   return null;
 }
 
+/** The space between toasts, and how far each older one peeks out above the newest. */
+const gap = 14;
+
+/**
+ * Reports where the toasts shown sit at rest (see `ToastStack`): the newest at the bottom, each
+ * older one peeking out above it, all as tall as the newest while the stack is not hovered.
+ */
+function ReportArea() {
+  const { toasts } = useToastManager();
+  useLayoutEffect(() => {
+    const shown = toasts.filter(
+      (toast) => toast.transitionStatus !== "ending" && !toast.limited,
+    ).length;
+    const measure = () => {
+      const viewport = document.querySelector('[data-slot="toast-viewport"]');
+      if (!viewport || shown === 0) return ToastStack.report(null);
+      // The stack's place, which moving toasts' transforms do not change.
+      const { bottom, left, right } = viewport.getBoundingClientRect();
+      const height = Math.max(
+        0,
+        ...Array.from(
+          viewport.querySelectorAll<HTMLElement>('[data-slot="toast"]'),
+          (toast) => toast.offsetHeight,
+        ),
+      );
+      ToastStack.report({
+        top: bottom - height - (shown - 1) * gap,
+        left,
+        right,
+      });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [toasts]);
+  useEffect(() => () => ToastStack.report(null), []);
+  return null;
+}
+
 /** Connects `toast()` to the UI once its provider listens, which Base UI requires. */
 function ConnectToasts() {
   useEffect(
@@ -121,6 +165,7 @@ export function Toaster() {
       <ToastUI>
         <HoldWhileCovered />
         <KeepWorkInView />
+        <ReportArea />
       </ToastUI>
       {/* After the toaster, so its effect runs once the toaster's provider has subscribed. */}
       <ConnectToasts />

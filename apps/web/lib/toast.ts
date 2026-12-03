@@ -76,3 +76,27 @@ export function connectToasts(
     if (ui === connected) ui = null;
   };
 }
+
+/** Where the toasts shown sit at rest, in window coordinates; `null` while none show. */
+export type ToastArea = { top: number; left: number; right: number };
+
+let area: ToastArea | null = null;
+const areaListeners = new Set<() => void>();
+
+/**
+ * Where the toast stack covers the page, which the toast UI reports as toasts come and go: lists
+ * keep room below their last row for it (see `useVirtualRows`), so no item ends up under a toast.
+ */
+export const ToastStack = {
+  area: (): ToastArea | null => area,
+  subscribe(listener: () => void) {
+    areaListeners.add(listener);
+    return () => {
+      areaListeners.delete(listener);
+    };
+  },
+  report(next: ToastArea | null) {
+    area = next;
+    for (const listener of areaListeners) listener();
+  },
+} as const;
