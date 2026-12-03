@@ -202,3 +202,70 @@ test("a browser's themes saved before syncing move to the account once", async (
     await legacy.close();
   }
 });
+
+test("a theme imported while the page still checks the account's themes is saved once and stays", async ({
+  account,
+  page,
+}) => {
+  // The load's check of the account's themes, and the import's save, each held back.
+  const hold = (procedure: string) => {
+    const held = Promise.withResolvers<void>();
+    const reached = Promise.withResolvers<void>();
+    return {
+      reached: reached.promise,
+      release: held.resolve,
+      route: page.route(
+        (url) => url.pathname.includes(`appearance.${procedure}`),
+        async (route) => {
+          reached.resolve();
+          await held.promise;
+          await route.continue();
+        },
+      ),
+    };
+  };
+  const check = hold("colorThemes");
+  const save = hold("changeColorThemes");
+  await Promise.all([check.route, save.route]);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/settings/appearance");
+  await check.reached;
+  await page.getByRole("button", { name: "Add theme", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page
+    .getByRole("button", { name: "Import VS Code theme", exact: true })
+    .click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "night.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(night)),
+  });
+  await save.reached;
+  // This browser has no themes from before, but the import it holds now: the check brings it
+  // to the account, and only then does the import's own save arrive.
+  const migrated = page.waitForResponse((response) =>
+    response.url().includes("appearance.migrateColorThemes"),
+  );
+  check.release();
+  expect((await migrated).ok()).toBe(true);
+  const saved = page.waitForResponse((response) =>
+    response.url().includes("appearance.changeColorThemes"),
+  );
+  save.release();
+  expect((await saved).ok()).toBe(true);
+  await expect(
+    page.getByRole("button", {
+      name: "Use Sync Night for dark mode",
+      exact: true,
+    }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      (key) => localStorage.getItem(key),
+      themeOwnerStorageKey,
+    ),
+  ).toBe(account.id);
+});

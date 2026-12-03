@@ -71,8 +71,17 @@ function install(
   current: ThemePreferences,
   themes: VsCodeTheme[],
 ): ThemeResult<ThemePreferences> {
-  // Re-imports get separate entries, preserving existing user choices.
-  const next = { ...current, themes: [...current.themes, ...themes] };
+  // Re-imports get separate entries, preserving existing user choices. Themes the account has
+  // already, by id, are the same install arriving again: resent by a page that heard no answer,
+  // or brought first by the browser's copy when it synced. They are not added twice.
+  const installed = new Set(current.themes.map((theme) => theme.id));
+  const next = {
+    ...current,
+    themes: [
+      ...current.themes,
+      ...themes.filter((theme) => !installed.has(theme.id)),
+    ],
+  };
   const result = schema.safeParse(next);
   return result.success
     ? { ok: true, value: result.data }

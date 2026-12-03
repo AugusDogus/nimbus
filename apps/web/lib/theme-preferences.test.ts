@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
-import { ThemePreferences } from "./theme-preferences";
+import { ThemePreferences, type ThemeChange } from "./theme-preferences";
 import { VsCodeTheme } from "./vscode-theme";
 import { themeBootScript } from "./theme-boot-script";
 import { BuiltInThemes } from "./built-in-themes";
@@ -152,6 +152,23 @@ describe("synced themes", () => {
     if (!result.ok) throw new Error(result.error);
     expect(result.value.dark).toBe(night.id);
     expect(result.value.light).toBe(paper.id);
+  });
+
+  test("installing themes the account already has, as a resent or migrated install does, adds none twice", () => {
+    const night = imported("Night", "#112233");
+    const paper = imported("Paper", "#faf4e8");
+    const install: ThemeChange = { kind: "install", themes: [night, paper] };
+    const once = ThemePreferences.apply(ThemePreferences.empty, install);
+    if (!once.ok) throw new Error(once.error);
+    const chosen = ThemePreferences.select(once.value, "dark", null);
+    const twice = ThemePreferences.apply(chosen, install);
+    if (!twice.ok) throw new Error(twice.error);
+    expect(twice.value.themes.map((theme) => theme.id)).toEqual([
+      night.id,
+      paper.id,
+    ]);
+    expect(twice.value.dark).toBe(night.id);
+    expect(twice.value.light).toBe(paper.id);
   });
 
   test("refuses selecting a theme that is not installed", () => {
