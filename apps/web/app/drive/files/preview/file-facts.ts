@@ -148,12 +148,15 @@ function taken(at: { local: string; offset: string | null }) {
   });
 }
 
-/** "MP4" for "Beach day.mp4"; "File" without an extension. */
-function typeOf(name: string) {
+/**
+ * "MP4" for "Beach day.mp4". Without an extension, what its first bytes showed: "Text" once its
+ * preview read it as text (`text`), else "File".
+ */
+function typeOf(name: string, text: TextContent | undefined) {
   const dot = name.lastIndexOf(".");
-  return dot > 0 && dot < name.length - 1
-    ? name.slice(dot + 1).toUpperCase()
-    : "File";
+  if (dot > 0 && dot < name.length - 1)
+    return name.slice(dot + 1).toUpperCase();
+  return text?.type === "text" ? "Text" : "File";
 }
 
 /** What the media itself measures, for the meta line: "1920 × 1080 · 0:24", "6 pages". */
@@ -177,14 +180,18 @@ function measure(media: MediaDetails | undefined) {
   }
 }
 
-/** One line: type, size, and what the media measures. "MP4 · 48.2 MB · 1920 × 1080 · 0:24". */
+/**
+ * One line: type, size, and what the media measures. "MP4 · 48.2 MB · 1920 × 1080 · 0:24". `text`
+ * is what the preview read of a text file, if anything (see `typeOf`).
+ */
 function metaLine(
   name: string,
   size: number | null,
   media: MediaDetails | undefined,
+  text: TextContent | undefined,
 ) {
   return [
-    typeOf(name),
+    typeOf(name, text),
     size === null ? null : ByteSize.format(size),
     measure(media),
   ]

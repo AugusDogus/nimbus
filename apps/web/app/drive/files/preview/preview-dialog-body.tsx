@@ -342,6 +342,7 @@ export default function PreviewDialog({
     entry.name,
     entry.size ?? info.data?.size ?? null,
     media.data,
+    text.data,
   );
   const counter =
     index >= 0 && entries.length > 1 ? (

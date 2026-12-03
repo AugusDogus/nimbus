@@ -53,19 +53,45 @@ test("names a text file's line endings", () => {
 
 test("writes the meta line from what is known", () => {
   expect(
-    FileFacts.metaLine("Beach day.mp4", 48 * 1024 * 1024, {
-      kind: "video",
-      duration: 24,
-      width: 1920,
-      height: 1080,
-      frameRate: 30,
-      videoCodec: "h264",
-      audioCodec: "aac",
-      bitrate: 16_000_000,
-      rotation: null,
-    }),
+    FileFacts.metaLine(
+      "Beach day.mp4",
+      48 * 1024 * 1024,
+      {
+        kind: "video",
+        duration: 24,
+        width: 1920,
+        height: 1080,
+        frameRate: 30,
+        videoCodec: "h264",
+        audioCodec: "aac",
+        bitrate: 16_000_000,
+        rotation: null,
+      },
+      undefined,
+    ),
   ).toBe("MP4 · 48 MB · 1920 × 1080 · 0:24");
-  expect(FileFacts.metaLine("README", null, { kind: "none" })).toBe("File");
+  expect(FileFacts.metaLine("README", null, { kind: "none" }, undefined)).toBe(
+    "File",
+  );
+  // A name without an extension takes the kind its bytes showed: text, once read as text.
+  const text = {
+    type: "text",
+    text: "Two lines.\nOf text.",
+    size: 19,
+    truncated: false,
+    encoding: "utf-8",
+    etag: null,
+  } as const;
+  expect(FileFacts.metaLine("README", 19, { kind: "none" }, text)).toBe(
+    "Text · 19 B",
+  );
+  expect(
+    FileFacts.metaLine("README", 19, { kind: "none" }, { type: "not-text" }),
+  ).toBe("File · 19 B");
+  // An extension still names it.
+  expect(FileFacts.metaLine("notes.md", 19, { kind: "none" }, text)).toBe(
+    "MD · 19 B",
+  );
 });
 
 test("describes events without naming what the reader may not see", () => {

@@ -230,3 +230,26 @@ test("someone who cannot manage sharing sees their own access, not who else has 
       .getByText("You created a view-only link"),
   ).toBeVisible();
 });
+
+test("a file without an extension is named by the kind its bytes show, text once read as text", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const rpc = await client(context);
+  const folder = `sniffed-${randomUUID()}`;
+  await rpc.files.createFolder.mutate({ name: folder });
+  await writeFile(
+    path.join(await dataRoot(), folder, "README"),
+    "Plain words.\n",
+  );
+  await page.goto(`/browse/${folder}`);
+  const { preview } = await openDetails(page, "README", isMobile);
+  await expect(preview.getByText("Plain words.")).toBeVisible();
+  await expect(
+    preview.getByText("Text · 13 B", { exact: true }).filter({ visible: true }),
+  ).toBeVisible();
+  await expect(preview.getByText("File · 13 B", { exact: true })).toHaveCount(
+    0,
+  );
+});
