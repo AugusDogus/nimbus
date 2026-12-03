@@ -67,10 +67,22 @@ export function lazyComponent<P extends object>(
     return <Failed close={closes(props) ? props.onClose : undefined} />;
   }
 
-  return function LazyComponent(props: P) {
+  function LazyComponent(props: P) {
     useState(again);
     return (
       <Suspense fallback={fallback}>{createElement(Loaded, props)}</Suspense>
     );
+  }
+
+  /**
+   * Loads the code ahead of the first render, which then renders at once. A page the server
+   * rendered hydrates its markup in place only when the code is here: a part still loading when
+   * the page above it first updates is drawn again in the browser, fallback first.
+   */
+  LazyComponent.preload = async () => {
+    if (state.kind === "idle") start();
+    if (state.kind === "loading") await state.done;
   };
+
+  return LazyComponent;
 }

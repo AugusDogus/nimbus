@@ -1,5 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useCallback,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { lazyComponent } from "@/components/lazy-component";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -234,6 +240,19 @@ function ImagePreview({
 }) {
   const [posterFit, setPosterFit] = useState<Fit | null>(null);
   const [imageFit, setImageFit] = useState<Fit | null>(null);
+  // Shown decoded, so the thumbnail never gives way to an empty frame.
+  const reveal = useCallback((image: HTMLImageElement) => {
+    const show = () => setImageFit(fit(image));
+    image.decode().then(show, show);
+  }, []);
+  // An image in the page the server sent can load before this code runs, so its load event
+  // has passed.
+  const loaded = useCallback(
+    (image: HTMLImageElement | null) => {
+      if (image?.complete && image.naturalWidth > 0) reveal(image);
+    },
+    [reveal],
+  );
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden rounded-md bg-muted">
       {poster !== undefined && imageFit === null && (
@@ -248,15 +267,11 @@ function ImagePreview({
         />
       )}
       <img
+        ref={loaded}
         src={url}
         alt={name}
         decoding="async"
-        onLoad={(event) => {
-          const image = event.currentTarget;
-          // Shown decoded, so the thumbnail never gives way to an empty frame.
-          const show = () => setImageFit(fit(image));
-          image.decode().then(show, show);
-        }}
+        onLoad={(event) => reveal(event.currentTarget)}
         onError={onError}
         className={cn("absolute inset-0 size-full", imageFit ?? "invisible")}
       />

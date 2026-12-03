@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect } from "@playwright/test";
+import sharp from "sharp";
 import { newestFirst, test } from "./helpers";
 import { dataRoot } from "./pdf-files";
 import {
@@ -374,6 +375,43 @@ test("a public folder link lists its folders first, then its files, each by name
     "b.txt",
     "c.txt",
   ]);
+});
+
+test("a public image link shows the image the page arrived with, downloaded once", async ({
+  page,
+  context,
+}) => {
+  const folder = `image-${randomUUID()}`;
+  const rpc = await client(context);
+  await rpc.files.createFolder.mutate({ name: folder });
+  await sharp({
+    create: { width: 640, height: 320, channels: 3, background: "#4477aa" },
+  })
+    .png()
+    .toFile(path.join(await dataRoot(), folder, "photo.png"));
+  const { token } = await rpc.shares.create.mutate({
+    path: `${folder}/photo.png`,
+    expiresAt: null,
+  });
+  const downloads: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === `/api/share/${token}`)
+      downloads.push(request.url());
+  });
+  // The image the server rendered, marked before any script runs, is the one that shows.
+  await page.addInitScript(() =>
+    document.addEventListener("DOMContentLoaded", () =>
+      document.querySelector("main img")?.setAttribute("data-served", ""),
+    ),
+  );
+  await page.goto(`/s/${token}`);
+  const image = page.getByRole("main").getByRole("img", { name: "photo.png" });
+  await expect(image).toBeVisible();
+  await expect(image).toHaveAttribute("data-served", "");
+  // Shown for a moment, nothing replaces it or asks for it again.
+  await page.waitForTimeout(1000);
+  await expect(image).toHaveAttribute("data-served", "");
+  expect(downloads).toHaveLength(1);
 });
 
 test("a public folder link draws each item's icon by its type, as the app does, from its first paint", async ({
