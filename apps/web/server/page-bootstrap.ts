@@ -1,7 +1,7 @@
 import { createContext } from "@nimbus/api/context";
 import { sessionReader } from "@/lib/auth";
 import { fileHref } from "@/app/drive/files/types";
-import { fileListRequest } from "@/lib/file-list-request";
+import { fileListInput, fileListRequest } from "@/lib/file-list-request";
 import { folderIconsUrl } from "@/lib/folder-icons";
 import { Landing } from "@/lib/landing";
 import { parseSignedIn } from "@/lib/session-query";
@@ -19,7 +19,20 @@ import { createWebCaller } from "./web-router";
  */
 export type PageBootstrap =
   | { kind: "redirect"; location: string }
-  | { kind: "page"; data: Bootstrap; requests: string[]; folder: boolean };
+  | {
+      kind: "page";
+      data: Bootstrap;
+      requests: string[];
+      /** For a folder, what it holds; null for other pages. */
+      folder: FolderHolds | null;
+    };
+
+/**
+ * What a folder holds, as far as its placeholder needs to know: folders and files both, which a
+ * listing grouped by type titles as two groups, or one type only, which it leaves untitled (see
+ * `ListSections.byType`).
+ */
+export type FolderHolds = "both" | "one-type";
 
 const signedInKinds = new Set<PageKind>(["files", "settings", "signed-in"]);
 
@@ -35,6 +48,24 @@ async function forRequest(request: Request) {
     caller: createWebCaller(context),
     session: signedIn(context.session),
   };
+}
+
+/**
+ * What `folder` holds, from the same listing the page requests, with the same access checks, so
+ * it says nothing of a folder the account may not list. Without sizes and dates, that listing is
+ * one read of the folder.
+ */
+async function holds(
+  caller: ReturnType<typeof createWebCaller>,
+  folder: string,
+): Promise<FolderHolds> {
+  try {
+    const { folders } = await caller.files.list(fileListInput(folder, false));
+    return folders.includes(1) && folders.includes(0) ? "both" : "one-type";
+  } catch {
+    // The page's own listing fails too and says why; meanwhile, the common case.
+    return "both";
+  }
 }
 
 /** The signed-in account in the shape the app's session query returns. */
@@ -63,7 +94,7 @@ export const PageBootstrap = {
 
   async load(request: Request, kind: PageKind | null): Promise<PageBootstrap> {
     if (kind === null || !signedInKinds.has(kind))
-      return { kind: "page", data: {}, requests: [], folder: false };
+      return { kind: "page", data: {}, requests: [], folder: null };
     const { caller, session } = await forRequest(request);
     if (!session) {
       const { pathname, search } = new URL(request.url);
@@ -78,16 +109,18 @@ export const PageBootstrap = {
         kind: "page",
         data: { session, me: await caller.access.me() },
         requests: [],
-        folder: false,
+        folder: null,
       };
     if (kind !== "files")
-      return { kind: "page", data: { session }, requests: [], folder: false };
-    const [prefs, me, icons] = await Promise.all([
+      return { kind: "page", data: { session }, requests: [], folder: null };
+    const { pathname, search } = new URL(request.url);
+    const folder = folderOf(pathname);
+    const [prefs, me, icons, contents] = await Promise.all([
       caller.prefs.get(),
       caller.access.me(),
       caller.appearance.icons(),
+      folder === null ? null : holds(caller, folder),
     ]);
-    const { pathname, search } = new URL(request.url);
     // Where an account starts is answered here, so the page never shows the wrong folder first.
     if (pathname === Landing.PATH)
       return {
@@ -99,11 +132,10 @@ export const PageBootstrap = {
     const home = pathname === "/" ? Landing.rootRedirect(me) : null;
     if (home !== null)
       return { kind: "redirect", location: fileHref(home) + search };
-    const folder = folderOf(pathname);
     return {
       kind: "page",
       data: { session, prefs, me, icons },
-      folder: folder !== null,
+      folder: contents,
       // A folder's listing waits for its icons, so the icon set's manifest and the folder's
       // icons load beside it.
       requests: [

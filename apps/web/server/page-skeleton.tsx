@@ -17,6 +17,7 @@ import type { ListingHead } from "@/app/drive/files/loading-skeleton";
 import type { UserPreferences } from "@nimbus/api/context";
 import { AppFrame } from "@/components/app-frame";
 import { PageLayout } from "@/components/page-layout";
+import type { FolderHolds } from "./page-bootstrap";
 import type { PageKind } from "./route-preloads";
 
 /**
@@ -70,6 +71,15 @@ function headOf(
   return grouped ? "title" : "columns";
 }
 
+/**
+ * What heads a folder's listing: its columns, and where it is grouped by type and holds both
+ * types, its first group's title (see `ListSections.byType`).
+ */
+const folderHead = (prefs: UserPreferences, holds: FolderHolds): ListingHead =>
+  ListGrouping.resolve(prefs, "files") === "group" && holds === "both"
+    ? "title"
+    : "columns";
+
 export const PageSkeleton = {
   /**
    * The placeholder a page shows until its code runs, or "" for pages without one. Signed-in
@@ -79,7 +89,8 @@ export const PageSkeleton = {
    */
   markup(
     kind: PageKind | null,
-    page: { folder: boolean; data: Bootstrap },
+    /** For a folder, what it holds (see `FolderHolds`); null for other pages. */
+    page: { folder: FolderHolds | null; data: Bootstrap },
     pathname: string,
     cookie: string | null,
     /** The address's params: the order a page's sort control shows, and what a search is for. */
@@ -98,14 +109,19 @@ export const PageSkeleton = {
         <SettingsSkeleton account={account} path={pathname} />
       ));
     const place = NavPlace.of(pathname);
-    if (page.folder && prefs)
-      return cached(JSON.stringify(["folder", account, place, prefs]), () => (
-        <FilesSkeleton
-          account={account}
-          place={place}
-          page={{ kind: "folder", prefs }}
-        />
-      ));
+    if (page.folder !== null && prefs) {
+      const head = folderHead(prefs, page.folder);
+      return cached(
+        JSON.stringify(["folder", account, place, prefs, head]),
+        () => (
+          <FilesSkeleton
+            account={account}
+            place={place}
+            page={{ kind: "folder", prefs, head }}
+          />
+        ),
+      );
+    }
     const shows = pages.get(pathname);
     // A files page this does not know has no placeholder rather than another page's.
     if (shows === undefined) return "";

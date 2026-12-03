@@ -141,7 +141,12 @@ export function FilesSkeleton({
   account: SkeletonAccount;
   place: NavPlace | null;
   page:
-    | { kind: "folder"; prefs: UserPreferences }
+    | {
+        kind: "folder";
+        prefs: UserPreferences;
+        /** What heads the listing: its first group's title, or its column titles. */
+        head: ListingHead;
+      }
     | {
         kind: "page";
         shows: FilesPageSkeleton;
@@ -216,9 +221,7 @@ export function FilesSkeleton({
                 onSplitPress={nothing}
               />
             }
-            // A folder grouped by type titles its groups only where it holds both, which no
-            // placeholder can know: it holds the place of a folder of one type, untitled.
-            body={<EntrySkeleton view={page.prefs.view} head="columns" />}
+            body={<EntrySkeleton view={page.prefs.view} head={page.head} />}
           />
         ) : page.shows === "trash" ? (
           <FolderCard

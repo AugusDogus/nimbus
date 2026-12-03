@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { expect, type Page } from "@playwright/test";
-import { asMember, client, origin, test } from "./helpers";
+import { asMember, client, origin, port, test } from "./helpers";
 
 // Every loading state takes the boxes of what replaces it, so nothing moves when content
 // arrives. Each check holds a response back, records where the placeholder's parts are, lets the
@@ -151,6 +154,49 @@ async function folderOfEight(page: Page) {
   return { rpc, name };
 }
 
+/** Where the e2e server keeps the drive, to fill folders without a request per item. */
+async function dataRoot() {
+  const manifest: unknown = JSON.parse(
+    await readFile(path.join(os.tmpdir(), `nimbus-e2e-${port}.json`), "utf8"),
+  );
+  if (
+    typeof manifest !== "object" ||
+    manifest === null ||
+    !("dataRoot" in manifest) ||
+    typeof manifest.dataRoot !== "string"
+  )
+    throw new Error(
+      `The e2e server on port ${port} wrote no data root to its manifest; restart it with scripts/e2e-server.ts.`,
+    );
+  return manifest.dataRoot;
+}
+
+/**
+ * What a folder grouped by type holds: folders and files both, which it titles as two groups,
+ * or one type only, which it leaves untitled.
+ */
+const contents = ["both", "folders", "files"] as const;
+type Contents = (typeof contents)[number];
+
+/**
+ * A new folder at the drive's root holding `holds`. With both types it holds more folders than
+ * any placeholder shows, so its second group's title falls below every placeholder entry: the
+ * placeholder holds the first title's place, and the files' title comes after it.
+ */
+async function folderHolding(page: Page, holds: Contents) {
+  const rpc = await client(page.context());
+  const name = `skeleton-${randomUUID()}`;
+  await rpc.files.createFolder.mutate({ name });
+  const root = path.join(await dataRoot(), name);
+  const folders = { both: 20, folders: 8, files: 0 }[holds];
+  const files = { both: 2, folders: 0, files: 8 }[holds];
+  for (let index = 0; index < folders; index++)
+    await mkdir(path.join(root, `Folder ${String(index).padStart(2, "0")}`));
+  for (let index = 0; index < files; index++)
+    await writeFile(path.join(root, `Notes ${index}.txt`), "notes");
+  return { rpc, name };
+}
+
 /** Checks the page the server sends at `path` against the app that replaces it. */
 async function checkServedSkeleton(
   page: Page,
@@ -213,6 +259,36 @@ test.describe("skeletons", () => {
           await settled(loaded);
         },
       );
+    });
+
+  // Grouped by type, as folders are by default: the placeholder titles its first group only
+  // where the folder holds both types, as the listing does.
+  for (const holds of contents)
+    test(`a grouped folder's served skeleton holding ${holds === "both" ? "folders and files" : `${holds} only`} is where the folder will be`, async ({
+      page,
+      isMobile,
+    }) => {
+      const { rpc, name } = await folderHolding(page, holds);
+      const prefs = await rpc.prefs.get.query();
+      restore = () => rpc.prefs.set.mutate(prefs);
+      await rpc.prefs.set.mutate({
+        ...prefs,
+        view: "list",
+        listGrouping: { files: "group" },
+      });
+      const placeholder = await checkServedSkeleton(
+        page,
+        `/browse/${name}`,
+        widths(isMobile),
+        async (loaded) => {
+          await listed(loaded);
+          await settled(loaded);
+        },
+      );
+      const titled = Object.values(placeholder).every(
+        (shapes) => "section-title" in shapes,
+      );
+      expect(titled, "The placeholder's group title").toBe(holds === "both");
     });
 
   test("a folder's served skeleton keeps a closed sidebar closed", async ({

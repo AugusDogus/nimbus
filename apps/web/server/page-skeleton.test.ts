@@ -28,7 +28,7 @@ const prefs = (view: "list" | "grid") =>
 const folder = (data: Bootstrap, path = "/browse/Notes") =>
   PageSkeleton.markup(
     "files",
-    { folder: true, data },
+    { folder: "both", data },
     path,
     null,
     new URLSearchParams(),
@@ -55,7 +55,7 @@ test("the skeleton shows the sidebar as the person left it", () => {
   const at = (cookie: string | null) =>
     PageSkeleton.markup(
       "files",
-      { folder: true, data },
+      { folder: "both", data },
       "/browse/Notes",
       cookie,
       new URLSearchParams(),
@@ -72,7 +72,7 @@ test("the skeleton shows the sidebar as wide as the person dragged it", () => {
   const at = (cookie: string | null) =>
     PageSkeleton.markup(
       "files",
-      { folder: true, data },
+      { folder: "both", data },
       "/browse/Notes",
       cookie,
       new URLSearchParams(),
@@ -86,11 +86,31 @@ test("the skeleton shows the sidebar as wide as the person dragged it", () => {
   expect(at("sidebar_width=wide")).toContain("--sidebar-width:256px");
 });
 
+test("a folder's skeleton titles its first group only where the folder holds both types", () => {
+  const at = (holds: "both" | "one-type", grouping: Bootstrap["prefs"]) =>
+    PageSkeleton.markup(
+      "files",
+      { folder: holds, data: { session, prefs: grouping, me: me(false) } },
+      "/browse/Notes",
+      null,
+      new URLSearchParams(),
+    );
+  const title = 'data-shape="section-title"';
+  const grouped = { ...prefs("list"), listGrouping: {} };
+  expect(at("both", grouped)).toContain(title);
+  expect(at("one-type", grouped)).not.toContain(title);
+  expect(
+    at("both", { ...grouped, listGrouping: { files: "none" } }),
+  ).not.toContain(title);
+  // Column titles head the listing either way.
+  expect(at("one-type", grouped)).toContain('data-shape="columns"');
+});
+
 test("other files pages keep the title's place where they have one", () => {
   const page = (path: string) =>
     PageSkeleton.markup(
       "files",
-      { folder: false, data: { session, prefs: prefs("list"), me: me(false) } },
+      { folder: null, data: { session, prefs: prefs("list"), me: me(false) } },
       path,
       null,
       new URLSearchParams(),
@@ -106,7 +126,7 @@ test("a list's skeleton holds its first group's title while the list is grouped"
   const at = (path: string, grouping: Bootstrap["prefs"]) =>
     PageSkeleton.markup(
       "files",
-      { folder: false, data: { session, prefs: grouping, me: me(false) } },
+      { folder: null, data: { session, prefs: grouping, me: me(false) } },
       path,
       null,
       new URLSearchParams(),
@@ -139,7 +159,7 @@ test("Shared's skeleton shows its tabs and the chosen tab's placeholders, in the
   const at = (view: "list" | "grid", params: Record<string, string>) =>
     PageSkeleton.markup(
       "files",
-      { folder: false, data: { session, prefs: prefs(view), me: me(false) } },
+      { folder: null, data: { session, prefs: prefs(view), me: me(false) } },
       "/shared",
       null,
       new URLSearchParams(params),
@@ -159,7 +179,7 @@ test("settings show the page's name, and Administration only to administrators",
   const settings = (isAdmin: boolean, path: string) =>
     PageSkeleton.markup(
       "settings",
-      { folder: false, data: { session, me: me(isAdmin) } },
+      { folder: null, data: { session, me: me(isAdmin) } },
       path,
       null,
       new URLSearchParams(),
@@ -175,14 +195,14 @@ test("the markup survives the browser's parser: no block inside a paragraph", ()
     folder({ session, prefs: prefs("grid"), me: me(true) }),
     PageSkeleton.markup(
       "files",
-      { folder: false, data: { session, me: me(true) } },
+      { folder: null, data: { session, me: me(true) } },
       "/trash",
       null,
       new URLSearchParams(),
     ),
     PageSkeleton.markup(
       "settings",
-      { folder: false, data: { session, me: me(true) } },
+      { folder: null, data: { session, me: me(true) } },
       "/settings/account",
       null,
       new URLSearchParams(),
@@ -198,7 +218,7 @@ test("pages without a session, and public pages, have no skeleton", () => {
   expect(
     PageSkeleton.markup(
       "public",
-      { folder: false, data: {} },
+      { folder: null, data: {} },
       "/s/x",
       null,
       new URLSearchParams(),
@@ -207,7 +227,7 @@ test("pages without a session, and public pages, have no skeleton", () => {
   expect(
     PageSkeleton.markup(
       null,
-      { folder: false, data: {} },
+      { folder: null, data: {} },
       "/",
       null,
       new URLSearchParams(),
@@ -219,7 +239,7 @@ test("a list page's skeleton shows the account's view and the order its address 
   const at = (path: string, view: "list" | "grid", sort: string | null) =>
     PageSkeleton.markup(
       "files",
-      { folder: false, data: { session, prefs: prefs(view), me: me(false) } },
+      { folder: null, data: { session, prefs: prefs(view), me: me(false) } },
       path,
       null,
       new URLSearchParams(sort === null ? {} : { sort }),
@@ -240,7 +260,7 @@ test("Trash's skeleton shows the order its address names, the most recently dele
   const at = (sort: string | null) =>
     PageSkeleton.markup(
       "files",
-      { folder: false, data: { session, prefs: prefs("list"), me: me(false) } },
+      { folder: null, data: { session, prefs: prefs("list"), me: me(false) } },
       "/trash",
       null,
       new URLSearchParams(sort === null ? {} : { sort }),
@@ -253,7 +273,7 @@ test("a search's skeleton is titled by what it looks for", () => {
   expect(
     PageSkeleton.markup(
       "files",
-      { folder: false, data: { session, prefs: prefs("list"), me: me(false) } },
+      { folder: null, data: { session, prefs: prefs("list"), me: me(false) } },
       "/search",
       null,
       new URLSearchParams({ q: "quarterly <report>" }),
