@@ -5,7 +5,7 @@ import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { unzipSync, strFromU8 } from "fflate";
 import { z } from "zod";
-import { client, test, whenCanCreate } from "./helpers";
+import { asMember, client, test, whenCanCreate } from "./helpers";
 import { FileListing } from "@nimbus/api/file-listing";
 import { Device } from "../lib/device";
 
@@ -716,26 +716,68 @@ test("opening an item's actions leaves the selection as it is, outlines the item
   expect(await remaining()).toEqual(["e.txt"]);
 });
 
+// An administrator's Empty trash deletes every account's trash, so here an administrator only
+// reads the warning and cancels: emptying would delete what tests running beside this one
+// trashed. A member of its own empties its own trash. packages/api/src/trash-empty.test.ts
+// covers an administrator emptying everyone's.
 test("empties trash in one step after confirmation", async ({
+  browser,
   page,
   context,
+  isMobile,
 }) => {
   const rpc = await client(context);
-  const { folder } = await folderWithFiles(["gone-1.txt", "gone-2.txt"]);
-  await rpc.files.delete.mutate({ path: `${folder}/gone-1.txt` });
-  await rpc.files.delete.mutate({ path: `${folder}/gone-2.txt` });
+  const { folder } = await folderWithFiles(["kept-1.txt"]);
+  await rpc.files.delete.mutate({ path: `${folder}/kept-1.txt` });
   await page.goto("/trash");
+  const kept = page
+    .locator("[data-trash-item]")
+    .filter({ hasText: `Files / ${folder}` });
+  await expect(kept).toBeVisible();
   await page.getByRole("button", { name: "Empty trash", exact: true }).click();
-  const dialog = page.getByRole("alertdialog", { name: "Empty trash?" });
-  await expect(dialog).toContainText("including items other people deleted");
-  await dialog.getByRole("button", { name: "Empty trash" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Trash is empty", exact: true }),
-  ).toBeVisible();
-  expect(await rpc.trash.list.query()).toEqual([]);
-  await expect(
-    page.getByRole("button", { name: "Empty trash", exact: true }),
-  ).toBeDisabled();
+  const warning = page.getByRole("alertdialog", { name: "Empty trash?" });
+  await expect(warning).toContainText("including items other people deleted");
+  await warning.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(warning).toBeHidden();
+  await expect(kept).toBeVisible();
+
+  const { member, memberContext, home } = await asMember(
+    browser,
+    context,
+    page,
+    isMobile,
+    [],
+  );
+  try {
+    const own = await client(memberContext);
+    const gone = `gone-${randomUUID()}`;
+    const directory = path.join(await dataRoot(), home, gone);
+    await mkdir(directory);
+    for (const name of ["gone-1.txt", "gone-2.txt"]) {
+      await writeFile(path.join(directory, name), `Contents of ${name}`);
+      await own.files.delete.mutate({ path: `${home}/${gone}/${name}` });
+    }
+    await member.goto("/trash");
+    await member
+      .getByRole("button", { name: "Empty trash", exact: true })
+      .click();
+    const dialog = member.getByRole("alertdialog", { name: "Empty trash?" });
+    await expect(dialog).toContainText("2 items");
+    await expect(dialog).not.toContainText("other people");
+    await dialog.getByRole("button", { name: "Empty trash" }).click();
+    await expect(
+      member.getByRole("heading", { name: "Trash is empty", exact: true }),
+    ).toBeVisible();
+    expect(await own.trash.list.query()).toEqual([]);
+    await expect(
+      member.getByRole("button", { name: "Empty trash", exact: true }),
+    ).toBeDisabled();
+  } finally {
+    await memberContext.close();
+  }
+  expect((await rpc.trash.list.query()).map((item) => item.path)).toContain(
+    `${folder}/kept-1.txt`,
+  );
 });
 
 test("Tab reaches an entry on screen after scrolling a long folder", async ({
