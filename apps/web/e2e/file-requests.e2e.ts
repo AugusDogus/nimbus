@@ -30,6 +30,15 @@ test("file requests accept anonymous uploads into one folder without exposing it
   await sharing
     .getByLabel("New password", { exact: true })
     .fill("upload-password-42");
+  // Each limit's field shows its largest value whole, on a phone too.
+  for (const label of ["Files", "Each, MB", "Total, MB"]) {
+    const field = sharing.getByLabel(label, { exact: true });
+    await field.fill("100000");
+    expect(
+      await field.evaluate((input) => input.scrollWidth <= input.clientWidth),
+    ).toBe(true);
+    await field.fill("");
+  }
   await sharing.getByLabel("Files", { exact: true }).fill("2");
   await sharing
     .getByRole("button", { name: "Create and copy", exact: true })

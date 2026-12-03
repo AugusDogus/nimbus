@@ -113,7 +113,8 @@ export function UploadLinkFields({
           onChange={(expiry) => onChange({ ...value, expiry })}
         />
       </div>
-      <div className="grid grid-cols-3 gap-3">
+      {/* Three across only where each field can show its largest value whole. */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         {limit("maxFiles", "Files")}
         {limit("maxFileMegabytes", "Each, MB")}
         {limit("maxTotalMegabytes", "Total, MB")}
