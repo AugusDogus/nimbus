@@ -7,7 +7,11 @@ import {
   type RecordedActivity,
 } from "@nimbus/api/file-activity";
 import type { Database } from "./db";
-import { GroupCommit, type Transaction } from "./db/group-commit";
+import {
+  GroupCommit,
+  type Synchronous,
+  type Transaction,
+} from "./db/group-commit";
 import { atOrUnder, relocated } from "./db/path-prefix";
 import { fileActivity, fileIdentities } from "./db/schema";
 
@@ -52,7 +56,7 @@ function write(client: SQLite, events: readonly RecordedActivity[]) {
  */
 async function withQueued<T>(
   database: Database,
-  body: (tx: Transaction) => T,
+  body: (tx: Transaction) => Synchronous<T>,
 ): Promise<T> {
   // Taken when the transaction runs, not before, so every event recorded until then is written.
   let queued: RecordedActivity[] = [];

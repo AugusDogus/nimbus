@@ -15,12 +15,37 @@ export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
  * A write that throws rolls back only its savepoint and rejects only its caller. If the
  * transaction itself fails, nothing in it was kept and every write in it is rejected. Writes run
  * until `budgetMs` has passed, then the rest wait for the next turn of the event loop, so a large
- * group never blocks the thread for long. Each write must be synchronous, like any transaction
- * callback here.
+ * group never blocks the thread for long.
+ *
+ * Each write must be synchronous, like any transaction callback here: its savepoint is released
+ * as soon as it returns, so work a returned promise does later would land outside it, kept even
+ * if it then failed. The type refuses a write returning a promise, and one returning any
+ * thenable is rolled back and rejected. A write whose constraints SQLite checks only at commit
+ * (deferred foreign keys) must not use a group either: its violation fails the whole
+ * transaction, and every other write in it with it.
  */
 export type GroupCommit = {
-  run<T>(write: (tx: Transaction) => T): Promise<T>;
+  run<T>(write: (tx: Transaction) => Synchronous<T>): Promise<T>;
 };
+
+/** What a synchronous write returns: never a promise. */
+export type Synchronous<T> = T extends PromiseLike<unknown> ? never : T;
+
+/** Thrown for a write that returned a thenable: what it does after returning is not part of it. */
+export class AsynchronousWrite extends Error {
+  override name = "AsynchronousWrite";
+  constructor() {
+    super(
+      "A grouped database write returned a promise, so its later work would have run outside its savepoint. Its changes were rolled back. Make the write synchronous, or use its own transaction.",
+    );
+  }
+}
+
+const isThenable = (value: unknown) =>
+  (typeof value === "object" || typeof value === "function") &&
+  value !== null &&
+  "then" in value &&
+  typeof value.then === "function";
 
 type Queued = {
   /** Run the write in a savepoint; returns how to settle its caller once the transaction commits. */
@@ -72,12 +97,20 @@ function create(
   }
 
   return {
-    run<T>(write: (tx: Transaction) => T) {
+    run<T>(write: (tx: Transaction) => Synchronous<T>) {
       const { promise, resolve, reject } = Promise.withResolvers<T>();
       queue.push({
         apply(tx) {
           try {
-            const value = tx.transaction((savepoint) => write(savepoint));
+            const value = tx.transaction((savepoint) => {
+              const written = write(savepoint);
+              if (isThenable(written)) {
+                // Its own later failure is answered by the rejection below, not left unhandled.
+                Promise.resolve(written).catch(() => {});
+                throw new AsynchronousWrite();
+              }
+              return written;
+            });
             return () => resolve(value);
           } catch (error) {
             return () => reject(error);

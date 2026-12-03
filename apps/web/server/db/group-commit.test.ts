@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type { Database as SQLite } from "bun:sqlite";
 import { eq } from "drizzle-orm";
 import type { Database } from "./connection";
-import { GroupCommit } from "./group-commit";
+import { GroupCommit, type Transaction } from "./group-commit";
 import { groupMembers, homeContainers } from "./schema";
 import { createTestDatabase } from "./testing";
 
@@ -67,6 +67,26 @@ test("a write that throws rolls back only its own changes and rejects only its o
   // The later write in the same transaction no longer sees the rolled-back row.
   expect(alsoKept).toEqual({ status: "fulfilled", value: 0 });
   expect(stored()).toEqual(["a", "b"]);
+});
+
+test("a write that returns a promise is rolled back and refused, not committed half done", async () => {
+  const group = GroupCommit.create(database);
+  let settled = false;
+  const later = async (tx: Transaction) => {
+    add("lost")(tx);
+    await Promise.resolve();
+    settled = true;
+    throw new Error("failed after writing");
+  };
+  // @ts-expect-error A write must be synchronous; the type refuses one returning a promise.
+  const refused = group.run(later);
+  const kept = group.run(add("a"));
+  await expect(refused).rejects.toThrow("synchronous");
+  await kept;
+  expect(stored()).toEqual(["a"]);
+  // Its own failure, after the savepoint, surfaces nowhere unhandled.
+  await Promise.resolve();
+  expect(settled).toBe(true);
 });
 
 test("a long group commits in parts, letting the event loop run between them", async () => {
