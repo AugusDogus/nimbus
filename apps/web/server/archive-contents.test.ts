@@ -71,6 +71,32 @@ describe("ArchiveContents.parseLine", () => {
   });
 });
 
+describe("ArchiveContents.collector", () => {
+  const line = (name: string) => `./${name} type=file size=1`;
+
+  it("keeps entries up to the count limit, then is full", () => {
+    const collect = ArchiveContents.collector({ entries: 2, nameBytes: 1000 });
+    for (const name of ["a", "b", "c"]) collect.take(line(name));
+    expect(collect.entries.map((entry) => entry.name)).toEqual(["a", "b"]);
+    expect(collect.full()).toBe(true);
+  });
+
+  it("keeps names up to their total size in bytes, then is full", () => {
+    const collect = ArchiveContents.collector({ entries: 100, nameBytes: 10 });
+    // Four bytes each in UTF-8, though two characters long.
+    for (const name of ["éé", "éé", "éé"]) collect.take(line(name));
+    expect(collect.entries).toHaveLength(2);
+    expect(collect.full()).toBe(true);
+  });
+
+  it("is not full while names fit", () => {
+    const collect = ArchiveContents.collector({ entries: 3, nameBytes: 3 });
+    for (const name of ["a", "b", "c"]) collect.take(line(name));
+    expect(collect.entries).toHaveLength(3);
+    expect(collect.full()).toBe(false);
+  });
+});
+
 describe.skipIf(!installed)(
   `ArchiveContents (requires ${tools.join(", ")})`,
   () => {

@@ -17,8 +17,8 @@ export type CompressedFile = Extract<ArchiveListing, { type: "compressed" }>;
 /**
  * What an archive holds, read on the server: its entries, listed by bsdtar (libarchive) in a
  * bounded process, or for a file compressed on its own, the name and size its header gives.
- * Archives are hostile: a listing stops at `maxEntries` or `listMs`, whichever comes first,
- * and says so; an entry read out stops past `maxEntryBytes`.
+ * Archives are hostile: a listing stops at `maxEntries`, `maxNameBytes` of names or `listMs`,
+ * whichever comes first, and says so; an entry read out stops past `maxEntryBytes`.
  */
 
 /** Thrown when bsdtar or bsdcat is not installed, so archives cannot be read at all. */
@@ -42,6 +42,8 @@ export class ArchiveReadFailed extends Error {
 }
 
 const maxEntries = 20_000;
+/** Entries' names, in UTF-8 bytes, a listing keeps in all before it stops. */
+const maxNameBytes = 4 * 1024 * 1024;
 const listMs = 15_000;
 const { maxEntryBytes } = FileInspection;
 const entryMs = 30_000;
@@ -245,18 +247,42 @@ async function run(
   return { outcome: "exited", code };
 }
 
-async function listEntries(file: OpenedArchive, signal: AbortSignal) {
+/**
+ * The entries of listing lines, kept up to `limits.entries` of them and `limits.nameBytes` of
+ * their names in all; full once one more was refused.
+ */
+function collector(limits: { entries: number; nameBytes: number }) {
   const entries: ArchiveItem[] = [];
+  let nameBytes = 0;
+  let full = false;
+  return {
+    entries,
+    full: () => full,
+    take(line: string) {
+      if (full || line.length > maxLineBytes) return;
+      const item = parseLine(line);
+      if (!item) return;
+      const bytes = Buffer.byteLength(item.name);
+      if (
+        entries.length >= limits.entries ||
+        nameBytes + bytes > limits.nameBytes
+      )
+        full = true;
+      else {
+        entries.push(item);
+        nameBytes += bytes;
+      }
+    },
+  };
+}
+
+async function listEntries(file: OpenedArchive, signal: AbortSignal) {
+  const { entries, full, take } = collector({
+    entries: maxEntries,
+    nameBytes: maxNameBytes,
+  });
   const decoder = new TextDecoder();
   let pending = "";
-  let full = false;
-  const take = (line: string) => {
-    if (line.length > maxLineBytes) return;
-    const item = parseLine(line);
-    if (!item) return;
-    if (entries.length >= maxEntries) full = true;
-    else entries.push(item);
-  };
   const result = await limit(
     () =>
       run(
@@ -280,7 +306,7 @@ async function listEntries(file: OpenedArchive, signal: AbortSignal) {
           pending = lines.pop() ?? "";
           if (pending.length > maxLineBytes) pending = "";
           for (const line of lines) take(line);
-          return full ? "stop" : "more";
+          return full() ? "stop" : "more";
         },
       ),
     signal,
@@ -575,6 +601,7 @@ export const ArchiveContents = {
   maxEntries,
   maxEntryBytes,
   parseLine,
+  collector,
   /** Whether this server can list archives at all. */
   available: () => installed() !== null,
   list,
