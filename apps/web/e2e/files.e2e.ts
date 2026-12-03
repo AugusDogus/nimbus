@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
-import { test as base, chooseView, signInAsNewAdmin } from "./helpers";
+import { chooseView, test } from "./helpers";
 import {
   action,
   client,
@@ -10,15 +10,6 @@ import {
   upload,
 } from "./helpers";
 import { FileListing } from "@nimbus/api/file-listing";
-
-// Each test signs in as an administrator of its own, so the folder and file links it looks for
-// are named as its own preferences show them, whatever other tests choose meanwhile.
-const test = base.extend({
-  context: async ({ context }, provideContext) => {
-    await signInAsNewAdmin(context);
-    await provideContext(context);
-  },
-});
 
 test("opens folders and downloads files with spaces in their names", async ({
   page,

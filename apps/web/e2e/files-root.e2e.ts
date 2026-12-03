@@ -1,14 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
-import {
-  adminEmail,
-  asMember,
-  client,
-  login,
-  navigate,
-  password,
-  test,
-} from "./helpers";
+import { asMember, client, login, navigate, password, test } from "./helpers";
 
 const homeAddress = (home: string) => `/browse/${home}`;
 
@@ -75,6 +67,7 @@ test("a member with something shared outside their home starts in it, while File
 });
 
 test("the administrator starts at the drive root, and a link followed through sign-in wins", async ({
+  account,
   browser,
   context,
   page,
@@ -87,7 +80,7 @@ test("the administrator starts at the drive root, and a link followed through si
   });
   try {
     const admin = await fresh.newPage();
-    await login(admin, adminEmail);
+    await login(admin, account.email);
     await expect(admin).toHaveURL("/");
     await admin
       .getByRole("button", { name: "Account menu", exact: true })
@@ -98,7 +91,7 @@ test("the administrator starts at the drive root, and a link followed through si
     await expect(admin).toHaveURL(/\/login$/);
     await admin.goto(`/browse/${folder}`);
     await expect(admin).toHaveURL(/\/login\?callbackURL=/);
-    await admin.getByLabel("Email", { exact: true }).fill(adminEmail);
+    await admin.getByLabel("Email", { exact: true }).fill(account.email);
     await admin.getByLabel("Password", { exact: true }).fill(password);
     await admin.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(admin).toHaveURL(`/browse/${folder}`);

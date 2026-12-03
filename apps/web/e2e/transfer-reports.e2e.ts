@@ -608,13 +608,14 @@ test("asks before signing out while an Undo runs", async ({
 });
 
 test("asks before stopping impersonation while a move runs", async ({
+  account,
   browser,
   isMobile,
 }) => {
   test.skip(isMobile, "Covered on desktop; the banner is the same on phones.");
-  // Its own administrator session, so ending impersonation touches no other test.
+  // A session of its own, so ending impersonation signs no other page out of it.
   const admin = await browser.newContext({
-    storageState: "test-results/.auth/admin.json",
+    storageState: account.storageState,
   });
   try {
     const adminPage = await admin.newPage();

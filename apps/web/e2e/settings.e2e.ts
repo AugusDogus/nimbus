@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
-import { adminEmail, client, createFolder, password, test } from "./helpers";
+import { client, createFolder, password, test } from "./helpers";
 import { FileListing } from "@nimbus/api/file-listing";
 
 test("settings replaces the drive shell and keeps its sections independently navigable", async ({
@@ -85,7 +85,7 @@ test("settings replaces the drive shell and keeps its sections independently nav
   ).toBeVisible();
 });
 
-test("direct settings links require sign-in", async ({ browser }) => {
+test("direct settings links require sign-in", async ({ account, browser }) => {
   const context = await browser.newContext({
     storageState: { cookies: [], origins: [] },
   });
@@ -96,7 +96,7 @@ test("direct settings links require sign-in", async ({ browser }) => {
       "/login?callbackURL=%2Fsettings%2Faccount%3Ftab%3D1",
     );
     // Signing in returns to the page that was asked for.
-    await page.getByLabel("Email", { exact: true }).fill(adminEmail);
+    await page.getByLabel("Email", { exact: true }).fill(account.email);
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page).toHaveURL("/settings/account?tab=1");

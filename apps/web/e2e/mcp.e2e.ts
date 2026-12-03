@@ -17,7 +17,7 @@ import {
 } from "@modelcontextprotocol/client";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { z } from "zod";
-import { adminEmail, client, origin, password, test } from "./helpers";
+import { client, origin, password, test } from "./helpers";
 
 /** An HTTP server on a free loopback port. */
 async function listen(
@@ -243,6 +243,7 @@ const errorText = (result: unknown) => {
 };
 
 test("an MCP client connects through OAuth, works with files, and is cut off when disconnected", async ({
+  account,
   page,
   isMobile,
 }) => {
@@ -255,7 +256,7 @@ test("an MCP client connects through OAuth, works with files, and is cut off whe
     await expect(
       current.getByRole("heading", { name: `Connect ${name}?` }),
     ).toBeVisible();
-    await expect(current.getByText(adminEmail)).toBeVisible();
+    await expect(current.getByText(account.email)).toBeVisible();
     await consent(current).click();
   });
 
@@ -515,6 +516,7 @@ test("an MCP client uploads a folder of files through one folder link", async ({
 });
 
 test("a signed-out user signs in, then connects a client with view access only", async ({
+  account,
   browser,
   isMobile,
 }) => {
@@ -528,7 +530,7 @@ test("a signed-out user signs in, then connects a client with view access only",
     `Viewer ${randomUUID().slice(0, 8)}`,
     async (current) => {
       await expect(current).toHaveURL(/\/login\?callbackURL=/);
-      await current.getByLabel("Email", { exact: true }).fill(adminEmail);
+      await current.getByLabel("Email", { exact: true }).fill(account.email);
       await current.getByLabel("Password", { exact: true }).fill(password);
       await current
         .getByRole("button", { name: "Sign in", exact: true })
@@ -574,6 +576,7 @@ const cookieNames = (cookies: string) =>
     .sort();
 
 test("approving returns to a client whose callback redirects to another origin", async ({
+  account,
   browser,
   isMobile,
 }) => {
@@ -591,7 +594,7 @@ test("approving returns to a client whose callback redirects to another origin",
     );
     await page.goto(`${callback.origin}/session`);
     await page.goto(authorization.url);
-    await page.getByLabel("Email", { exact: true }).fill(adminEmail);
+    await page.getByLabel("Email", { exact: true }).fill(account.email);
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await consent(page).click();
@@ -646,13 +649,14 @@ test("cancelling returns to a client whose callback redirects to another origin"
 });
 
 test("approving returns to a localhost callback with JavaScript disabled", async ({
+  account,
   browser,
   isMobile,
 }) => {
   test.skip(isMobile, "Protocol flow; covered on desktop.");
   const callback = await forwardingCallback("localhost");
   const context = await browser.newContext({
-    storageState: "test-results/.auth/admin.json",
+    storageState: account.storageState,
     javaScriptEnabled: false,
   });
   const page = await context.newPage();

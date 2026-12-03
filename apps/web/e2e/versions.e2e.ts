@@ -1,15 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
-import {
-  action,
-  adminEmail,
-  client,
-  downloadText,
-  origin,
-  test,
-} from "./helpers";
+import { action, client, downloadText, origin, test } from "./helpers";
 
 test("replacing a file over WebDAV keeps versions that follow moves and can be restored", async ({
+  account,
   page,
   context,
   request,
@@ -21,7 +15,7 @@ test("replacing a file over WebDAV keeps versions that follow moves and can be r
     name: `Versions ${randomUUID()}`,
   });
   const headers = {
-    Authorization: `Basic ${Buffer.from(`${adminEmail}:${token}`).toString("base64")}`,
+    Authorization: `Basic ${Buffer.from(`${account.email}:${token}`).toString("base64")}`,
   };
   expect(
     (

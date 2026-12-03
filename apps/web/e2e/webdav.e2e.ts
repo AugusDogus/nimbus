@@ -5,7 +5,7 @@ import path from "node:path";
 import { expect } from "@playwright/test";
 import { z } from "zod";
 import { test } from "./helpers";
-import { adminEmail, client, origin, password, port } from "./helpers";
+import { client, origin, password, port } from "./helpers";
 
 async function dataRoot() {
   const manifest: unknown = JSON.parse(
@@ -17,6 +17,7 @@ async function dataRoot() {
 }
 
 test("WebDAV app passwords support file operations and stop working after revocation", async ({
+  account,
   page,
   context,
   request,
@@ -30,7 +31,7 @@ test("WebDAV app passwords support file operations and stop working after revoca
   ).toHaveValue(`${origin}/dav/`);
   await expect(
     page.getByRole("textbox", { name: "Username", exact: true }),
-  ).toHaveValue(adminEmail);
+  ).toHaveValue(account.email);
   await page
     .getByRole("button", { name: "Copy server address", exact: true })
     .click();
@@ -56,7 +57,7 @@ test("WebDAV app passwords support file operations and stop working after revoca
   await page.keyboard.press("Escape");
   await expect(token).toBeVisible();
   const headers = {
-    Authorization: `Basic ${Buffer.from(`${adminEmail}:${await token.inputValue()}`).toString("base64")}`,
+    Authorization: `Basic ${Buffer.from(`${account.email}:${await token.inputValue()}`).toString("base64")}`,
   };
   await page.getByRole("button", { name: "I’ve saved it" }).click();
   expect((await request.get("/dav/alpha.txt")).status()).toBe(401);
@@ -202,6 +203,7 @@ test("WebDAV app passwords support file operations and stop working after revoca
 });
 
 test("WebDAV MKCOL and LOCK never revive the public links of content removed outside Nimbus", async ({
+  account,
   context,
   request,
 }) => {
@@ -210,7 +212,7 @@ test("WebDAV MKCOL and LOCK never revive the public links of content removed out
     name: `Vacant ${randomUUID()}`,
   });
   const headers = {
-    Authorization: `Basic ${Buffer.from(`${adminEmail}:${token}`).toString("base64")}`,
+    Authorization: `Basic ${Buffer.from(`${account.email}:${token}`).toString("base64")}`,
   };
   const folder = `vacant-${randomUUID()}`;
   await rpc.files.createFolder.mutate({ name: folder });

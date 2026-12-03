@@ -5,16 +5,16 @@ import {
   type APIRequestContext,
   type BrowserContext,
 } from "@playwright/test";
-import { adminEmail, client, login, origin, password, test } from "./helpers";
+import { client, login, origin, password, test } from "./helpers";
 
-async function davHeaders(context: BrowserContext) {
+async function davHeaders(context: BrowserContext, email: string) {
   const { token } = await (
     await client(context)
   ).appPasswords.create.mutate({
     name: `Bytes ${randomUUID()}`,
   });
   return {
-    Authorization: `Basic ${Buffer.from(`${adminEmail}:${token}`).toString("base64")}`,
+    Authorization: `Basic ${Buffer.from(`${email}:${token}`).toString("base64")}`,
   };
 }
 
@@ -44,10 +44,11 @@ const exists = async (
 ) => (await request.get(path, { headers })).status() === 200;
 
 test("WebDAV refuses a request target with an unencoded ? instead of acting on the parent", async ({
+  account,
   context,
   request,
 }) => {
-  const headers = await davHeaders(context);
+  const headers = await davHeaders(context, account.email);
   const folder = await davFolder(request, headers);
   for (const method of [
     "DELETE",
@@ -68,10 +69,11 @@ test("WebDAV refuses a request target with an unencoded ? instead of acting on t
 });
 
 test("WebDAV refuses a Destination or If resource with # or ? instead of replacing the parent", async ({
+  account,
   context,
   request,
 }) => {
-  const headers = await davHeaders(context);
+  const headers = await davHeaders(context, account.email);
   const folder = await davFolder(request, headers);
   await request.put(`/dav/${folder}/report.txt`, { headers, data: "report" });
   await request.fetch(`/dav/${folder}/sub`, { method: "MKCOL", headers });
@@ -250,10 +252,11 @@ test("a link's download limit counts ranges that do not continue a counted downl
 });
 
 test("a LOCK refused by the per-user lock limit leaves no empty file behind", async ({
+  account,
   context,
   request,
 }) => {
-  const headers = await davHeaders(context);
+  const headers = await davHeaders(context, account.email);
   const folder = await davFolder(request, headers);
   const lockBody = `<?xml version="1.0"?><D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>`;
   const lock = (name: string) =>
@@ -301,6 +304,7 @@ test("a LOCK refused by the per-user lock limit leaves no empty file behind", as
 });
 
 test("WebDAV GET and HEAD do not reveal whether a path the user cannot read exists", async ({
+  account,
   context,
   request,
   browser,
@@ -318,7 +322,7 @@ test("WebDAV GET and HEAD do not reveal whether a path the user cannot read exis
   expect(
     (
       await request.put(`/dav/${home}/${secret}`, {
-        headers: await davHeaders(context),
+        headers: await davHeaders(context, account.email),
         data: "private",
       })
     ).status(),

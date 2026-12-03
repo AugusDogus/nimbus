@@ -1,15 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
-import {
-  action,
-  adminEmail,
-  createFolder,
-  origin,
-  password,
-  test,
-} from "./helpers";
+import { action, createFolder, origin, password, test } from "./helpers";
 
 test("an administrator signs in as a member, acts as them, and returns to their own account", async ({
+  account,
   page,
   isMobile,
 }) => {
@@ -79,12 +73,12 @@ test("an administrator signs in as a member, acts as them, and returns to their 
     .filter({ hasText: "Moved to trash" })
     .filter({ hasText: folder });
   await expect(trashed).toContainText(
-    `Done by ${adminEmail} while signed in as ${email}`,
+    `Done by ${account.email} while signed in as ${email}`,
   );
   await expect(
     events
       .getByRole("listitem")
       .filter({ hasText: "Started signing in as this account" })
       .filter({ hasText: email }),
-  ).toContainText(adminEmail);
+  ).toContainText(account.email);
 });

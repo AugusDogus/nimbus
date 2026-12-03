@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { test } from "./helpers";
+import { firstAdminTest as test } from "./helpers";
 import { adminEmail, client, login, password } from "./helpers";
 
 test("first account becomes administrator and can sign out and back in", async ({

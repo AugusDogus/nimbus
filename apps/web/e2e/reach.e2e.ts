@@ -26,8 +26,8 @@ import { client, login, origin, password, port, test } from "./helpers";
  * `FileAction.unavailable` declares with its reason; an undeclared gap fails, and so does a
  * declared one that turns out reachable.
  *
- * The seed is made once. Each view loads once per size, and its surfaces are opened and closed
- * in place rather than reloaded.
+ * Each test seeds the items of its own account, which stars and opens them. Each view loads once
+ * per size, and its surfaces are opened and closed in place rather than reloaded.
  */
 
 const sizes = {
@@ -52,86 +52,77 @@ type Seed = {
   memberState: Awaited<ReturnType<BrowserContext["storageState"]>>;
 };
 
-let seed: Seed | null = null;
-
-async function makeSeed(browser: Browser): Promise<Seed> {
+/** Items of the test's own account, `admin`, seen everywhere the reach check looks. */
+async function makeSeed(
+  browser: Browser,
+  admin: BrowserContext,
+): Promise<Seed> {
   const id = randomUUID().slice(0, 8);
   const top = `reach-${id}`;
   const folder = `maps-${id}`;
   const files = [`trail-notes-${id}.txt`, `packing-list-${id}.txt`] as const;
-  const admin = await browser.newContext({
+  const rpc = await client(admin);
+  await rpc.files.createFolder.mutate({ name: top });
+  await rpc.files.createFolder.mutate({ path: top, name: folder });
+  const { dataRoot } = z
+    .object({ dataRoot: z.string() })
+    .parse(
+      JSON.parse(
+        await readFile(
+          path.join(os.tmpdir(), `nimbus-e2e-${port}.json`),
+          "utf8",
+        ),
+      ),
+    );
+  for (const name of files)
+    await writeFile(path.join(dataRoot, top, name), `Notes for ${name}`);
+  await rpc.files.createFolder.mutate({ path: top, name: `old-${id}` });
+  await rpc.files.delete.mutate({ path: `${top}/old-${id}` });
+  const items = [`${top}/${folder}`, ...files.map((file) => `${top}/${file}`)];
+  for (const item of items) {
+    await rpc.catalog.bookmark.mutate({ path: item, starred: true });
+    await rpc.catalog.bookmark.mutate({ path: item });
+  }
+  // Shared with me lists what other accounts share: a member is given the same three items.
+  const email = `reach-${id}@nimbus.test`;
+  const created = await admin.request.post("/api/auth/admin/create-user", {
+    headers: { Origin: origin },
+    data: { name: "Reach Member", email, password, role: "user" },
+  });
+  expect(created.ok()).toBe(true);
+  const body: unknown = await created.json();
+  const memberId =
+    typeof body === "object" &&
+    body !== null &&
+    "user" in body &&
+    typeof body.user === "object" &&
+    body.user !== null &&
+    "id" in body.user &&
+    typeof body.user.id === "string"
+      ? body.user.id
+      : null;
+  if (!memberId) throw new Error("Creating the reach member returned no id.");
+  for (const item of items)
+    await rpc.access.grant.mutate({
+      path: item,
+      subject: { type: "user", id: memberId },
+      permission: "admin",
+    });
+  const member = await browser.newContext({
     baseURL: origin,
-    storageState: "test-results/.auth/admin.json",
+    storageState: { cookies: [], origins: [] },
   });
   try {
-    const rpc = await client(admin);
-    await rpc.files.createFolder.mutate({ name: top });
-    await rpc.files.createFolder.mutate({ path: top, name: folder });
-    const { dataRoot } = z
-      .object({ dataRoot: z.string() })
-      .parse(
-        JSON.parse(
-          await readFile(
-            path.join(os.tmpdir(), `nimbus-e2e-${port}.json`),
-            "utf8",
-          ),
-        ),
-      );
-    for (const name of files)
-      await writeFile(path.join(dataRoot, top, name), `Notes for ${name}`);
-    await rpc.files.createFolder.mutate({ path: top, name: `old-${id}` });
-    await rpc.files.delete.mutate({ path: `${top}/old-${id}` });
-    const items = [
-      `${top}/${folder}`,
-      ...files.map((file) => `${top}/${file}`),
-    ];
-    for (const item of items) {
-      await rpc.catalog.bookmark.mutate({ path: item, starred: true });
-      await rpc.catalog.bookmark.mutate({ path: item });
-    }
-    // Shared with me lists what other accounts share: a member is given the same three items.
-    const email = `reach-${id}@nimbus.test`;
-    const created = await admin.request.post("/api/auth/admin/create-user", {
-      headers: { Origin: origin },
-      data: { name: "Reach Member", email, password, role: "user" },
-    });
-    expect(created.ok()).toBe(true);
-    const body: unknown = await created.json();
-    const memberId =
-      typeof body === "object" &&
-      body !== null &&
-      "user" in body &&
-      typeof body.user === "object" &&
-      body.user !== null &&
-      "id" in body.user &&
-      typeof body.user.id === "string"
-        ? body.user.id
-        : null;
-    if (!memberId) throw new Error("Creating the reach member returned no id.");
-    for (const item of items)
-      await rpc.access.grant.mutate({
-        path: item,
-        subject: { type: "user", id: memberId },
-        permission: "admin",
-      });
-    const member = await browser.newContext({
-      baseURL: origin,
-      storageState: { cookies: [], origins: [] },
-    });
-    try {
-      await login(await member.newPage(), email);
-      return {
-        id,
-        top,
-        folder,
-        files,
-        memberState: await member.storageState(),
-      };
-    } finally {
-      await member.close();
-    }
+    await login(await member.newPage(), email);
+    return {
+      id,
+      top,
+      folder,
+      files,
+      memberState: await member.storageState(),
+    };
   } finally {
-    await admin.close();
+    await member.close();
   }
 }
 
@@ -346,10 +337,6 @@ function reached(
   return null;
 }
 
-test.beforeAll(async ({ browser }) => {
-  seed = await makeSeed(browser);
-});
-
 for (const view of FileAction.views)
   test(`every action is reachable in ${view}`, async ({
     browser,
@@ -357,9 +344,7 @@ for (const view of FileAction.views)
     hasTouch,
     isMobile,
   }, testInfo) => {
-    if (!seed)
-      throw new Error("The reach seed was not made before the tests ran.");
-    const s = seed;
+    const s = await makeSeed(browser, page.context());
     const rpc = await client(page.context());
     await rpc.prefs.set.mutate({
       view: view === "files grid" ? "grid" : "list",
@@ -435,11 +420,10 @@ const onScreen = (element: Locator) =>
  * `FileAction.unavailableInSplit`.
  */
 test("every split view action is reachable where the split rule offers it", async ({
+  browser,
   page,
 }, testInfo) => {
-  if (!seed)
-    throw new Error("The reach seed was not made before the tests ran.");
-  const s = seed;
+  const s = await makeSeed(browser, page.context());
   await (
     await client(page.context())
   ).prefs.set.mutate({

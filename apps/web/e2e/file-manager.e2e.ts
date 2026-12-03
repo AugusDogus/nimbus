@@ -543,6 +543,7 @@ test("the selection bar names its actions in labels where it has room, and in to
 });
 
 test("on a touch tablet, a long-press selects without opening the item menu, and the ⋯ button opens the drawer", async ({
+  account,
   browser,
   isMobile,
 }, testInfo) => {
@@ -551,7 +552,7 @@ test("on a touch tablet, a long-press selects without opening the item menu, and
   // A tablet 820 px wide: wider than a phone, with a finger for a pointer.
   const context = await browser.newContext({
     baseURL: testInfo.project.use.baseURL,
-    storageState: "test-results/.auth/admin.json",
+    storageState: account.storageState,
     viewport: { width: 820, height: 1180 },
     hasTouch: true,
     isMobile: true,

@@ -4,6 +4,7 @@ import { createTRPCClient, httpBatchLink } from "@trpc/client";
 import {
   expect,
   test as base,
+  type APIRequestContext,
   type Browser,
   type BrowserContext,
   type Download,
@@ -17,7 +18,14 @@ export const origin = `http://localhost:${port}`;
 export const adminEmail = "admin@nimbus.test";
 export const password = "Nimbus-test-password-42";
 
-export const test = base.extend<{ browserErrors: void }>({
+/** Where the setup project keeps the first administrator's sign-in, which creates the others. */
+const firstAdminState = "test-results/.auth/admin.json";
+
+/**
+ * The checks every browser test makes, signed in as the setup project leaves it: only for that
+ * project, which creates the first administrator. Every other spec uses `test`.
+ */
+export const firstAdminTest = base.extend<{ browserErrors: void }>({
   extraHTTPHeaders: async ({ extraHTTPHeaders }, provideHeaders) => {
     // Separate clients keep production login limits isolated between tests.
     const id = randomUUID().replaceAll("-", "");
@@ -44,6 +52,55 @@ export const test = base.extend<{ browserErrors: void }>({
   ],
 });
 
+/** The account a test runs as: an administrator of its own, created for that test alone. */
+export type Account = {
+  readonly email: string;
+  readonly id: string;
+  /** The account's home folder, relative to the data root. */
+  readonly home: string;
+  /** Its sign-in, for a browser context or request context of the test's own. */
+  readonly storageState: Awaited<ReturnType<APIRequestContext["storageState"]>>;
+};
+
+/**
+ * Every test signs in as a new administrator of its own: `page`, `context`, `request` and
+ * contexts from `browser.newContext()` all start signed in as `account`. So no other test, in
+ * any order, worker or repeat, changes its preferences, Starred, Recent, shares or home. What
+ * administrators share (the drive root and everyone's trash) is not isolated this way: scope
+ * assertions there to the test's own items, and never empty trash as an administrator.
+ */
+export const test = firstAdminTest.extend<{ account: Account }>({
+  account: async ({ playwright, extraHTTPHeaders }, provideAccount) => {
+    const creator = await playwright.request.newContext({
+      baseURL: origin,
+      extraHTTPHeaders,
+      storageState: firstAdminState,
+    });
+    const created = await createAccount(creator, "admin");
+    await creator.dispose();
+    const own = await playwright.request.newContext({
+      baseURL: origin,
+      extraHTTPHeaders,
+    });
+    const signedIn = await own.post("/api/auth/sign-in/email", {
+      headers: { Origin: origin },
+      data: { email: created.email, password },
+    });
+    expect(signedIn.ok()).toBe(true);
+    const storageState = await own.storageState();
+    await own.dispose();
+    const { home } = await rpcAs(storageState.cookies).access.me.query();
+    if (home === null)
+      throw new Error(
+        `The test's own administrator ${created.email} got no home folder. Something shares the folder that holds homes while tests create accounts; the e2e server log names what.`,
+      );
+    await provideAccount({ ...created, home, storageState });
+  },
+  storageState: async ({ account }, provideState) => {
+    await provideState(account.storageState);
+  },
+});
+
 export async function login(page: Page, email = adminEmail) {
   await page.goto("/login");
   await page.getByLabel("Email", { exact: true }).fill(email);
@@ -55,7 +112,10 @@ export async function login(page: Page, email = adminEmail) {
 }
 
 export async function client(context: BrowserContext) {
-  const cookies = await context.cookies(origin);
+  return rpcAs(await context.cookies(origin));
+}
+
+function rpcAs(cookies: readonly { name: string; value: string }[]) {
   return createTRPCClient<AppRouter>({
     links: [
       httpBatchLink({
@@ -165,7 +225,7 @@ export async function asMember(
   isMobile: boolean,
   grants: { path: string; permission: Permission }[],
 ) {
-  const { email, id } = await createAccount(context, "user");
+  const { email, id } = await createAccount(context.request, "user");
   const rpc = await client(context);
   for (const { path, permission } of grants)
     await rpc.access.grant.mutate({
@@ -186,11 +246,14 @@ export async function asMember(
   return { member, memberContext, email, home };
 }
 
-/** A new account, created by the administrator signed in on `context`. */
-async function createAccount(context: BrowserContext, role: "user" | "admin") {
+/** A new account, created by the administrator `request` is signed in as. */
+async function createAccount(
+  request: APIRequestContext,
+  role: "user" | "admin",
+) {
   const email = `${role === "admin" ? "admin" : "member"}-${randomUUID()}@nimbus.test`;
   const name = role === "admin" ? "Drive Admin" : "Folder Member";
-  const created = await context.request.post("/api/auth/admin/create-user", {
+  const created = await request.post("/api/auth/admin/create-user", {
     headers: { Origin: origin },
     data: { name, email, password, role },
   });
@@ -209,20 +272,6 @@ async function createAccount(context: BrowserContext, role: "user" | "admin") {
   if (!id)
     throw new Error(`Creating the account ${email} returned no user id.`);
   return { email, id };
-}
-
-/**
- * Signs `context` in as a new administrator of its own, in place of the shared one, for a test
- * that relies on its account's preferences: tests running beside it change the shared
- * administrator's.
- */
-export async function signInAsNewAdmin(context: BrowserContext) {
-  const { email } = await createAccount(context, "admin");
-  const signedIn = await context.request.post("/api/auth/sign-in/email", {
-    headers: { Origin: origin },
-    data: { email, password },
-  });
-  expect(signedIn.ok()).toBe(true);
 }
 
 /**
