@@ -13,8 +13,12 @@ export const TrashShape = {
   tools: "flex shrink-0 items-center gap-2",
   list: "divide-y rounded-lg border",
   item: "flex flex-wrap items-center gap-3 p-4",
+  /** The item's icon and text, which stay side by side when its actions wrap under them. */
+  itemMain: "flex min-w-0 flex-1 basis-60 items-center gap-3",
+  /** The icon's box, as a list row's (see `EntryShape.listIcon`). */
+  icon: "flex size-5 shrink-0 items-center justify-center",
   /** A container, so the dates choose their lines by its width (see `TrashDates`). */
-  itemText: "@container/trash min-w-0 flex-1 basis-60",
+  itemText: "@container/trash min-w-0 flex-1",
   /** Restore and Delete permanently, which wrap together: beside the text, or under it. */
   actions: "flex shrink-0 items-center gap-3",
   path: "truncate text-sm font-medium",
@@ -116,18 +120,23 @@ export function TrashSkeleton() {
     <ul aria-hidden className={TrashShape.list}>
       {Array.from({ length: 3 }, (_, index) => (
         <li key={index} data-trash-placeholder className={TrashShape.item}>
-          <div className={TrashShape.itemText}>
-            <div className="flex h-5 items-center">
-              <Skeleton className={cn("h-3.5 w-48 max-w-full", bar)} />
+          <div className={TrashShape.itemMain}>
+            <span className={TrashShape.icon}>
+              <Skeleton className={cn("size-5 rounded", bar)} />
+            </span>
+            <div className={TrashShape.itemText}>
+              <div className="flex h-5 items-center">
+                <Skeleton className={cn("h-3.5 w-48 max-w-full", bar)} />
+              </div>
+              <TrashDates
+                deleted="00/00/0000"
+                expires="00/00/0000"
+                placeholder={cn(
+                  "animate-pulse rounded bg-accent text-transparent",
+                  bar,
+                )}
+              />
             </div>
-            <TrashDates
-              deleted="00/00/0000"
-              expires="00/00/0000"
-              placeholder={cn(
-                "animate-pulse rounded bg-accent text-transparent",
-                bar,
-              )}
-            />
           </div>
           <div className={TrashShape.actions}>
             <PendingButton label="Restore" variant="tertiary" />

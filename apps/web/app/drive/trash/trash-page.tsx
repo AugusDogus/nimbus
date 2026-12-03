@@ -9,6 +9,7 @@ import { PageLayout } from "@/components/page-layout";
 import { FiltersRow } from "../files/filters-row";
 import { pageTitles, useAddressSort } from "../list-filters";
 import { EmptyListing } from "../files/empty-listing";
+import { EntryIcon } from "../files/file-icons";
 import { FolderCard, useBackOnly } from "../files/folder-card";
 import { TrashOrder } from "./trash-order";
 import {
@@ -185,24 +186,33 @@ export function TrashPage({
             <ul className={TrashShape.list}>
               {TrashOrder.apply(trash.data ?? [], order).map((item) => (
                 <li key={item.id} data-trash-item className={TrashShape.item}>
-                  <div className={TrashShape.itemText}>
-                    {/* The name first, so a long location never hides which item it is. */}
-                    <p className={TrashShape.path}>
-                      {DriveRoot.nameOf(item.path)}
-                      <span className={TrashShape.place}>
-                        {BreadcrumbTrail.spell(
-                          item.path.slice(
-                            0,
-                            Math.max(item.path.lastIndexOf("/"), 0),
-                          ),
-                          top,
-                        )}
-                      </span>
-                    </p>
-                    <TrashDates
-                      deleted={new Date(item.deletedAt).toLocaleDateString()}
-                      expires={new Date(item.expiresAt).toLocaleDateString()}
-                    />
+                  <div className={TrashShape.itemMain}>
+                    <span className={TrashShape.icon}>
+                      <EntryIcon
+                        type={item.type}
+                        name={DriveRoot.nameOf(item.path)}
+                        className="size-5 text-muted-foreground"
+                      />
+                    </span>
+                    <div className={TrashShape.itemText}>
+                      {/* The name first, so a long location never hides which item it is. */}
+                      <p className={TrashShape.path}>
+                        {DriveRoot.nameOf(item.path)}
+                        <span className={TrashShape.place}>
+                          {BreadcrumbTrail.spell(
+                            item.path.slice(
+                              0,
+                              Math.max(item.path.lastIndexOf("/"), 0),
+                            ),
+                            top,
+                          )}
+                        </span>
+                      </p>
+                      <TrashDates
+                        deleted={new Date(item.deletedAt).toLocaleDateString()}
+                        expires={new Date(item.expiresAt).toLocaleDateString()}
+                      />
+                    </div>
                   </div>
                   <div className={TrashShape.actions}>
                     <Button

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
-import { chooseView, client, test } from "./helpers";
+import { chooseView, client, test, upload } from "./helpers";
 
 // Recent, Starred, Shared, search results and Trash order and show their items as folders do:
 // the folder's sort control with each page's own orders, its default in the address as nothing,
@@ -243,6 +243,38 @@ test("a Trash item's height does not turn on its dates' digits", async ({
         );
       return row.getBoundingClientRect().height;
     }),
+  );
+  expect(heights[0]).toBe(heights[1]);
+});
+
+test("Trash draws each item's icon, a folder's or its file type's, as other lists do", async ({
+  page,
+}) => {
+  const rpc = await client(page.context());
+  const top = `trashicons-${randomUUID()}`;
+  await rpc.files.createFolder.mutate({ name: top });
+  await rpc.files.createFolder.mutate({ path: top, name: "Design" });
+  await page.goto(`/browse/${top}`);
+  await upload(page, "Budget.xlsx", "sums");
+  for (const name of ["Design", "Budget.xlsx"])
+    await rpc.files.delete.mutate({ path: `${top}/${name}` });
+  await page.goto("/trash");
+  const item = (name: string) =>
+    page
+      .locator("[data-trash-item]")
+      .filter({ hasText: `Files / ${top}` })
+      .filter({ hasText: name });
+  const icon = (name: string) => item(name).locator("svg, img").first();
+  for (const name of ["Design", "Budget.xlsx"])
+    await expect(icon(name)).toBeVisible();
+  const drawn = (name: string) =>
+    icon(name).evaluate((element) => element.outerHTML);
+  expect(await drawn("Design")).not.toBe(await drawn("Budget.xlsx"));
+  // Rows keep one height, whatever their icon.
+  const heights = await Promise.all(
+    ["Design", "Budget.xlsx"].map((name) =>
+      item(name).evaluate((row) => row.getBoundingClientRect().height),
+    ),
   );
   expect(heights[0]).toBe(heights[1]);
 });
