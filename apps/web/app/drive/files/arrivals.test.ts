@@ -61,3 +61,32 @@ describe("Arrivals.batch", () => {
     expect(calls).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe("Arrivals.dropped", () => {
+  it("shows each item as it lands in a folder shown", () => {
+    const arrive = Arrivals.dropped("Docs", ["Photos", "Docs"]);
+    arrive?.(["Docs/a.txt"]);
+    expect(Arrivals.toShow(order("Docs/Budget.xlsx", "Docs/a.txt"))).toBe(1);
+    Arrivals.shown();
+  });
+
+  it("shows the folder dropped on in the listing shown", () => {
+    const arrive = Arrivals.dropped("Docs/Design", ["Docs"]);
+    arrive?.(["Docs/Design/a.txt"]);
+    expect(Arrivals.toShow(order("Docs/Budget.xlsx", "Docs/Design"))).toBe(1);
+    Arrivals.shown();
+    expect(Arrivals.has("Docs/Design")).toBe(true);
+    expect(Arrivals.has("Docs/Design/a.txt")).toBe(false);
+  });
+
+  it("shows the drive's top folder dropped on, from the drive root", () => {
+    const arrive = Arrivals.dropped("Design", [""]);
+    arrive?.(["Design/a.txt"]);
+    expect(Arrivals.toShow(order("Design"))).toBe(0);
+    Arrivals.shown();
+  });
+
+  it("shows nothing for a folder not shown, such as one above on the breadcrumbs", () => {
+    expect(Arrivals.dropped("Docs", ["Docs/Design/Sam"])).toBeUndefined();
+  });
+});

@@ -4,9 +4,9 @@ const freshMs = 1700;
 const arrived = new Map<string, number>();
 
 /**
- * Items New made, which the listing showing them scrolls to once. `waiting` until a listing shows
- * one of them, then `shown`; `dropped` when the person scrolls first, so the page stays where they
- * put it. Items a batch adds later, such as the rest of an upload, are only highlighted.
+ * Items New made or the person dropped, which the listing showing them scrolls to once. `waiting`
+ * until a listing shows one of them, then `shown`; `dropped` when the person scrolls first, so the
+ * page stays where they put it. Items a batch adds later, such as the rest of an upload, are only highlighted.
  */
 type Batch = { paths: Set<string>; state: "waiting" | "shown" | "dropped" };
 
@@ -63,7 +63,7 @@ const settle = (batch: Batch, state: "shown" | "dropped") => {
 /**
  * Items a transfer, upload or New just put in a folder, by path, so their rows there are
  * highlighted once as the listing shows them: the person sees where what arrived landed. What
- * New made is also scrolled to (see `show`).
+ * New made or the person dropped is also scrolled to (see `batch`).
  */
 export const Arrivals = {
   record(paths: readonly string[]) {
@@ -86,7 +86,7 @@ export const Arrivals = {
   /**
    * A batch of items to show as they arrive: each call with what has landed highlights it, and
    * the first listing to show any of it scrolls to the first of them in its order, unless the
-   * person scrolls before then. One per New folder or upload.
+   * person scrolls before then. One per New folder, upload or drop.
    */
   batch(): (paths: readonly string[]) => void {
     const batch: Batch = { paths: new Set(), state: "waiting" };
@@ -99,6 +99,21 @@ export const Arrivals = {
       }
       Arrivals.record(paths);
     };
+  },
+  /**
+   * A batch for files dropped from the computer into `destination`, with the folders listings
+   * show: in one of them, each item as it lands; dropped on a folder's row there, that folder.
+   * Elsewhere, such as on a breadcrumb above, nothing is shown.
+   */
+  dropped(
+    destination: string,
+    shown: readonly string[],
+  ): ((paths: readonly string[]) => void) | undefined {
+    if (shown.includes(destination)) return Arrivals.batch();
+    const parent = destination.split("/").slice(0, -1).join("/");
+    if (!shown.includes(parent)) return undefined;
+    const arrive = Arrivals.batch();
+    return () => arrive([destination]);
   },
   /** Changes whenever what to highlight or scroll to does; for `useSyncExternalStore`. */
   subscribe(listener: () => void) {
