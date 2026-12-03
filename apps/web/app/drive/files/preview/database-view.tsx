@@ -120,7 +120,13 @@ function Tables({
   tables: DatabaseTable[];
   moreTables: boolean;
 }) {
-  const [active, setActive] = useState(0);
+  // The first table with rows opens first: tables are listed by name, and empty ones are common.
+  const [active, setActive] = useState(() =>
+    Math.max(
+      0,
+      tables.findIndex((table) => table.rows !== 0),
+    ),
+  );
   const table = tables[active];
   return (
     <>
@@ -154,7 +160,7 @@ function Tables({
                 >
                   {each.name}
                   {count !== null && (
-                    <span className="text-muted-foreground tabular-nums">
+                    <span className="ml-1.5 text-muted-foreground tabular-nums">
                       {count}
                     </span>
                   )}
