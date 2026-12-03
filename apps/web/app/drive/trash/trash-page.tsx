@@ -216,6 +216,10 @@ export function TrashPage({
                       }
                     >
                       Restore
+                      <span className="sr-only">
+                        {" "}
+                        {DriveRoot.nameOf(item.path)}
+                      </span>
                     </Button>
                     <Button
                       variant="ghost"
@@ -224,6 +228,10 @@ export function TrashPage({
                       onClick={() => setDeleting({ kind: "item", id: item.id })}
                     >
                       Delete permanently
+                      <span className="sr-only">
+                        {" "}
+                        {DriveRoot.nameOf(item.path)}
+                      </span>
                     </Button>
                   </div>
                 </li>
