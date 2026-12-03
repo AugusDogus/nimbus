@@ -10,7 +10,7 @@ async function load(
   const bytes = await OfficeLoad.bytes(url, signal);
   if (bytes === "too-large") return { type: "too-large" };
   const unpacked = await OfficeLoad.inWorker<OfficePackage>(
-    new Worker(new URL("./office-package.worker.ts", import.meta.url), {
+    new Worker(new URL("./docx-package.worker.ts", import.meta.url), {
       type: "module",
     }),
     bytes,
