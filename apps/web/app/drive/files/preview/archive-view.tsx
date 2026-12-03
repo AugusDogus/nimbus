@@ -13,6 +13,7 @@ import { ArchiveTree, type ArchiveNode } from "./archive-tree";
 import BinaryView, { PreviewError } from "./binary-view";
 
 export { BinaryView };
+export { default as DatabaseView } from "./database-view";
 import { PreviewShape, TextFrameLoading } from "./preview-shape";
 import { TEXT_LIMIT, TextContent } from "./text-content";
 
