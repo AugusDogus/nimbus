@@ -308,3 +308,59 @@ test("without groups, items say where they are: a Location column on a computer,
     await close();
   }
 });
+
+test("grouped lists on a computer show the columns ungrouped ones do, under one sortable header", async ({
+  page: admin,
+  browser,
+  context,
+  isMobile,
+}) => {
+  const { page, tag, home, budget, close } = await opened(
+    browser,
+    context,
+    admin,
+    isMobile,
+  );
+  try {
+    await page.goto("/starred");
+    await expect(row(page, budget)).toBeVisible();
+    await expect(titles(page).first()).toBeVisible();
+    const columns = page.locator('[data-shape="columns"]');
+    if (isMobile) {
+      // A phone's grouped rows are as they were: the name alone.
+      await expect(columns).toBeHidden();
+      await expect(row(page, budget)).toHaveText(budget, {
+        useInnerText: true,
+      });
+      return;
+    }
+    await expect(columns).toBeVisible();
+    // The column the list is sorted by says so after its title.
+    for (const title of ["Name", "Location", "Modified", "Size"])
+      await expect(
+        columns.getByRole("button", { name: new RegExp(`^${title}`) }),
+      ).toBeVisible();
+    await expect(row(page, budget)).toContainText(`${tag}-Design`);
+    await expect(row(page, budget)).toContainText("4 B");
+    // The header sorts the groups' items, and the groups stay.
+    await columns.getByRole("button", { name: "Size", exact: true }).click();
+    await expect(page).toHaveURL(/sort=size-desc/);
+    await expect(titles(page).first()).toBeVisible();
+    // Recent's when is when each item was opened; a folder by type shows when it changed.
+    await page.goto("/recent");
+    await expect(
+      columns.getByRole("button", { name: /^Opened/ }),
+    ).toBeVisible();
+    await expect(titles(page).first()).toHaveText("Today");
+    await page.goto(`/browse/${home}`);
+    await expect(titles(page).first()).toBeVisible();
+    await expect(
+      columns.getByRole("button", { name: /^Modified/ }),
+    ).toBeVisible();
+    await expect(
+      columns.getByRole("button", { name: "Location", exact: true }),
+    ).toHaveCount(0);
+  } finally {
+    await close();
+  }
+});

@@ -33,14 +33,14 @@ import { ListSections } from "./list-sections";
 import { EntryColumns } from "./entry-columns";
 
 /**
- * A folder's columns without groups: when each item changed, and its size; on a phone, when.
- * Names in one folder never repeat, so no row names its folder.
+ * A folder's columns: when each item changed, and its size; on a phone, when, unless the folder
+ * is grouped. Names in one folder never repeat, so no row names its folder.
  */
-const folderColumns: EntryColumns = {
+const folderColumns = (grouped: boolean): EntryColumns => ({
   location: null,
   when: { kind: "modified" },
-  phone: true,
-};
+  phone: !grouped,
+});
 import { FolderError } from "./folder-error";
 import { FolderForbidden } from "./folder-forbidden";
 import { FiltersRow, folderFilters } from "./filters-row";
@@ -396,19 +396,13 @@ export const FolderPane = memo(function FolderPane({
     [entries, prefs],
   );
   const foldersFirst = folderOrder(prefs).foldersFirst;
-  // Without groups, a list view shows each item's columns.
+  // A list view shows each item's columns, grouped or not.
   const [now] = useState(() => Date.now());
   const filters = folderFilters(prefs, updatePreferences);
+  const columns = useMemo(() => folderColumns(foldersFirst), [foldersFirst]);
   const details = useMemo(
-    () =>
-      foldersFirst
-        ? null
-        : EntryColumns.details(folderColumns, {
-            top,
-            repeated: new Set(),
-            now,
-          }),
-    [foldersFirst, top, now],
+    () => EntryColumns.details(columns, { top, repeated: new Set(), now }),
+    [columns, top, now],
   );
 
   const sections = useMemo(
@@ -529,17 +523,12 @@ export const FolderPane = memo(function FolderPane({
         <EntriesView
           view={view}
           sections={sections}
-          listColumns={
-            details && {
-              header: (
-                <EntryColumns.Header
-                  columns={folderColumns}
-                  sort={filters.sort}
-                />
-              ),
-              details,
-            }
-          }
+          listColumns={{
+            header: (
+              <EntryColumns.Header columns={columns} sort={filters.sort} />
+            ),
+            details,
+          }}
           actions={actions}
           drag={drag}
           moveUp={moveUp}

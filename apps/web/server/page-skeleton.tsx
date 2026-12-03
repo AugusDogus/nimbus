@@ -56,8 +56,9 @@ function cached(key: string, render: () => ReactNode) {
 }
 
 /**
- * What heads a page's listing: lists are grouped unless the account says otherwise, and show
- * their columns when not; search results never are; Trash has its own placeholder.
+ * What heads a page's listing: its columns, and its first group's title where it is grouped, as
+ * lists are unless the account says otherwise; search results never are; Trash has its own
+ * placeholder.
  */
 function headOf(
   shows: FilesPageSkeleton,

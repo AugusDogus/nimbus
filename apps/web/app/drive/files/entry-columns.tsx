@@ -8,10 +8,10 @@ import type { FileEntry } from "./types";
 import { When } from "./when";
 
 /**
- * What a list shows beside each name while it is not grouped. On a computer: sortable columns,
- * with the folder each item is in where the list gathers items from many (Recent, Starred,
- * Shared, search results). On a phone: one line, when at the right, and an item's folder only
- * where another item in the list has the same name.
+ * What a list shows beside each name. On a computer: sortable columns, grouped or not, with the
+ * folder each item is in where the list gathers items from many (Recent, Starred, Shared, search
+ * results). On a phone: one line, when at the right, and an item's folder only where another
+ * item in the list has the same name.
  */
 export type EntryColumns = {
   /**

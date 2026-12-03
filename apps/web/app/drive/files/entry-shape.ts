@@ -7,8 +7,8 @@ export const EntryShape = {
   /** A section's title, such as "Folders", in its row of `entryGeometry.header.height`. */
   title: "px-3 text-balance text-xs font-medium text-muted-foreground",
   /**
-   * The row of column titles above a list without groups, from 768 px (see `EntryColumns`); its
-   * rows line up under it, sharing its left and right padding.
+   * The row of column titles above a list, from 768 px (see `EntryColumns`); its rows line up
+   * under it, sharing its left and right padding.
    */
   columns:
     // reach: below 768 px the Sort menu orders by the same fields

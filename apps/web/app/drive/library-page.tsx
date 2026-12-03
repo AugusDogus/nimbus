@@ -98,7 +98,8 @@ export function LibraryPage({
       : ListSections.byFolder(entries, top);
   }, [kind, shared.data, bookmarks.data, order, grouped, top, now]);
   const empty = sections.every((section) => section.entries.length === 0);
-  // Without groups, a list view shows each item's columns: its folder, when, and size.
+  // A list view shows each item's columns on a computer: its folder, when, and size, grouped or
+  // not. A phone's row shows when beside the name only without groups, which say when or where.
   const columns = useMemo((): EntryColumns => {
     const opened = new Map(
       (bookmarks.data ?? []).map((entry) => [entry.path, entry.accessedAt]),
@@ -109,19 +110,17 @@ export function LibraryPage({
         kind === "recent"
           ? { kind: "opened", at: (entry) => opened.get(entry.path) ?? null }
           : { kind: "modified" },
-      phone: true,
+      phone: !grouped,
     };
-  }, [kind, bookmarks.data]);
+  }, [kind, bookmarks.data, grouped]);
   const details = useMemo(
     () =>
-      grouped
-        ? null
-        : EntryColumns.details(columns, {
-            top,
-            repeated: EntryColumns.repeatedNames(sections[0]?.entries ?? []),
-            now,
-          }),
-    [grouped, columns, top, sections, now],
+      EntryColumns.details(columns, {
+        top,
+        repeated: EntryColumns.repeatedNames(sections[0]?.entries ?? []),
+        now,
+      }),
+    [columns, top, sections, now],
   );
   const clashHandoff = useClashHandoff();
   const actions = useFileActions({
@@ -174,14 +173,12 @@ export function LibraryPage({
         <EntriesView
           view={view}
           sections={sections}
-          listColumns={
-            details && {
-              header: (
-                <EntryColumns.Header columns={columns} sort={filters.sort} />
-              ),
-              details,
-            }
-          }
+          listColumns={{
+            header: (
+              <EntryColumns.Header columns={columns} sort={filters.sort} />
+            ),
+            details,
+          }}
           actions={actions}
           drag={drag}
           restoreKey={`${kind}:${view}`}

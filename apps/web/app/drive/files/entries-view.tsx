@@ -66,7 +66,7 @@ type Props = {
   renderName?: (entry: FileEntry, view: "list" | "grid") => ReactNode;
   /**
    * In list view, columns after each name: their titles above the rows, and each row's cells
-   * (`details`, kept stable as `renderName` is). None where the list is grouped.
+   * (`details`, kept stable as `renderName` is). A grouped list's titles head its groups too.
    */
   listColumns?: {
     header: ReactNode;

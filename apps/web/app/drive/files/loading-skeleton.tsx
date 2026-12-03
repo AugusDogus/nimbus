@@ -34,8 +34,9 @@ const card: CSSProperties = {
 };
 
 /**
- * What heads a listing: its first group's title where it is grouped, its column titles where it
- * is not (a list view from 768 px; nothing in grid view), or nothing.
+ * What heads a listing: where it is grouped, its column titles and then its first group's title;
+ * where it is not, its column titles alone; or nothing. Column titles show in a list view from
+ * 768 px, never in grid view.
  */
 export type ListingHead = "title" | "columns" | "none";
 
@@ -57,7 +58,7 @@ export function EntrySkeleton({
 }) {
   return (
     <div aria-hidden data-entry-skeleton={view}>
-      {head === "columns" && view === "list" && (
+      {head !== "none" && view === "list" && (
         <div data-shape="columns" className={EntryShape.columns} />
       )}
       {head === "title" && (
