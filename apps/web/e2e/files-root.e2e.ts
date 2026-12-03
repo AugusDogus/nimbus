@@ -183,6 +183,7 @@ test("the breadcrumb shows the real ancestry for the administrator and for a mem
 });
 
 test("the server answers the start and home addresses with redirects, signed in or not", async ({
+  account,
   page,
   browser,
 }) => {
@@ -197,7 +198,7 @@ test("the server answers the start and home addresses with redirects, signed in 
   expect(signedIn.headers().location).toBe("/");
   const home = await load(page.request, "/home");
   expect(home.status()).toBe(307);
-  expect(home.headers().location).toBe("/browse/users/admin");
+  expect(home.headers().location).toBe(`/browse/${account.home}`);
   const visitor = await browser.newContext({
     storageState: { cookies: [], origins: [] },
   });

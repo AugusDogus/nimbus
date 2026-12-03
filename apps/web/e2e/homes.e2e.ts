@@ -1,17 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
-import { client, origin, password, test } from "./helpers";
+import { client, newestFirst, origin, password, test } from "./helpers";
 
 test("/home opens the account's own home folder, which cannot be moved or deleted", async ({
+  account,
   page,
   context,
 }) => {
   await page.goto("/home");
-  await expect(page).toHaveURL("/browse/users/admin");
+  await expect(page).toHaveURL(`/browse/${account.home}`);
   const rpc = await client(context);
-  expect((await rpc.access.me.query()).home).toBe("users/admin");
+  // A home is named after the email address's local part.
+  expect(account.home).toBe(`users/${account.email.split("@")[0]}`);
+  expect((await rpc.access.me.query()).home).toBe(account.home);
   await expect(
-    rpc.files.rename.mutate({ path: "users/admin", newName: "elsewhere" }),
+    rpc.files.rename.mutate({ path: account.home, newName: "elsewhere" }),
   ).rejects.toMatchObject({ data: { code: "BAD_REQUEST" } });
   await expect(
     rpc.files.delete.mutate({ path: "users" }),
@@ -19,9 +22,14 @@ test("/home opens the account's own home folder, which cannot be moved or delete
 });
 
 test("menus offer no rename, move or trash on home folders and the folder holding them", async ({
+  account,
   page,
+  context,
   isMobile,
 }) => {
+  const home = account.home.split("/").at(-1) ?? account.home;
+  // Making this test's account changed users, and made its home, just now.
+  await newestFirst(context);
   const entry = (name: string) =>
     page.locator(`[data-entry-name="${name}"]`).filter({ visible: true });
   const menuItems = async (name: string) => {
@@ -39,13 +47,14 @@ test("menus offer no rename, move or trash on home folders and the folder holdin
   for (const label of ["Rename", "Move to…", "Move to trash"])
     expect(await menuItems("users")).not.toContain(label);
   await page.goto("/browse/users");
-  await expect(entry("admin")).toBeVisible();
+  await expect(entry(home)).toBeVisible();
   for (const label of ["Rename", "Move to…", "Move to trash"])
-    expect(await menuItems("admin")).not.toContain(label);
-  expect(await entry("admin").getAttribute("draggable")).not.toBe("true");
+    expect(await menuItems(home)).not.toContain(label);
+  expect(await entry(home).getAttribute("draggable")).not.toBe("true");
 });
 
 test("the sidebar marks Files on every folder view and each library page on its own", async ({
+  account,
   page,
   context,
   isMobile,
@@ -63,7 +72,7 @@ test("the sidebar marks Files on every folder view and each library page on its 
   expect(created.ok()).toBe(true);
   const nested = `nested-${randomUUID()}`;
   const rpc = await client(context);
-  await rpc.files.createFolder.mutate({ path: "users/admin", name: nested });
+  await rpc.files.createFolder.mutate({ path: account.home, name: nested });
   const current = async () => {
     if (isMobile)
       await page
@@ -97,13 +106,13 @@ test("the sidebar marks Files on every folder view and each library page on its 
   };
 
   await page.goto("/home");
-  await expect(page).toHaveURL("/browse/users/admin");
+  await expect(page).toHaveURL(`/browse/${account.home}`);
   await expect(
     page.locator(`[data-entry-name="${nested}"]`).first(),
   ).toBeVisible();
   expect(await current()).toEqual(["Files"]);
   for (const [address, item] of [
-    [`/browse/users/admin/${nested}`, "Files"],
+    [`/browse/${account.home}/${nested}`, "Files"],
     ["/", "Files"],
     ["/browse/users", "Files"],
     [`/browse/users/${other}`, "Files"],
