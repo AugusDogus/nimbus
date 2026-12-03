@@ -302,7 +302,7 @@ test("the access epoch keeps a single row, in the migrations and the schema", ()
   ).toEqual(["nimbus_access_epoch_single_row"]);
 });
 
-test("the session epoch keeps a single row, and moves when a session or an account changes or goes", () => {
+test("the session epoch keeps a single row, and moves when a session or an account is written or goes", () => {
   migrateDatabase(client);
   expect(() =>
     client.run("INSERT INTO nimbus_session_epoch (id, value) VALUES (1, 0)"),
@@ -325,15 +325,20 @@ test("the session epoch keeps a single row, and moves when a session or an accou
     "INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at) VALUES ('s1', 't1', 'sam', ?, ?, ?), ('s2', 't2', 'sam', ?, ?, ?)",
     [now + 60_000, now, now, now + 60_000, now, now],
   );
-  // A new session or account has nothing a server could have remembered.
-  expect(epoch()).toBe(0);
+  // Each inserted row counts, so a REPLACE, which deletes without delete triggers, does too.
+  expect(epoch()).toBe(4);
   client.run("UPDATE session SET expires_at = ? WHERE id = 's1'", [now]);
-  expect(epoch()).toBe(1);
+  expect(epoch()).toBe(5);
   client.run("DELETE FROM session WHERE id = 's1'");
-  expect(epoch()).toBe(2);
+  expect(epoch()).toBe(6);
   client.run("UPDATE user SET role = 'admin' WHERE id = 'sam'");
-  expect(epoch()).toBe(3);
+  expect(epoch()).toBe(7);
+  client.run(
+    "REPLACE INTO session (id, token, user_id, expires_at, created_at, updated_at) VALUES ('s2', 't2', 'sam', ?, ?, ?)",
+    [now, now, now],
+  );
+  expect(epoch()).toBe(8);
   // The account and, through its foreign key, its remaining session.
   client.run("DELETE FROM user WHERE id = 'sam'");
-  expect(epoch()).toBeGreaterThan(3);
+  expect(epoch()).toBeGreaterThan(8);
 });

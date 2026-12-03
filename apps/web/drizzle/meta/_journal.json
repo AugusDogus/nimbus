@@ -218,6 +218,13 @@
       "when": 1796319903759,
       "tag": "0030_session_epoch",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1796334580991,
+      "tag": "0031_session_epoch_inserts",
+      "breakpoints": true
     }
   ]
 }

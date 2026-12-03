@@ -14,6 +14,7 @@
     "0026_synced_color_themes",
     "0027_file_activity",
     "0028_activity_backfill",
-    "0030_session_epoch"
+    "0030_session_epoch",
+    "0031_session_epoch_inserts"
   ]
 }

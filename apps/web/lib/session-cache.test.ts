@@ -131,4 +131,36 @@ describe("SessionCache.epochOf", () => {
     expect(epoch()).toBe(7);
     sqlite.close();
   });
+
+  test("a session row replaced in place ends a remembered answer", async () => {
+    const { sqlite } = createTestDatabase();
+    const now = Date.now();
+    sqlite.run(
+      "INSERT INTO user (id, name, email, role, created_at, updated_at) VALUES ('sam', 'Sam', 'sam@example.test', 'user', ?, ?)",
+      [now, now],
+    );
+    const writeSession = (verb: "INSERT" | "REPLACE", expiresAt: number) =>
+      sqlite.run(
+        `${verb} INTO session (id, token, user_id, expires_at, created_at, updated_at) VALUES ('s1', 't1', 'sam', ?, ?, ?)`,
+        [expiresAt, now, now],
+      );
+    writeSession("INSERT", now + 60_000);
+    let lookups = 0;
+    const cache = SessionCache.create<Found>({
+      lookup: async () => {
+        lookups += 1;
+        return signedIn();
+      },
+      epoch: SessionCache.epochOf(sqlite),
+      now: () => 1_000_000,
+    });
+    await cache.get(as("a=1"));
+    await cache.get(as("a=1"));
+    expect(lookups).toBe(1);
+    // REPLACE deletes the old row without firing delete triggers, then inserts.
+    writeSession("REPLACE", now);
+    await cache.get(as("a=1"));
+    expect(lookups).toBe(2);
+    sqlite.close();
+  });
 });

@@ -54,8 +54,8 @@ export const session = sqliteTable(
 );
 
 /**
- * One row (id 0) whose value triggers from migration 0030 bump whenever a session or an account
- * changes or goes, by whatever writer: every server process reads it to know whether a session it
+ * One row (id 0) whose value triggers from migrations 0030 and 0031 bump whenever a session or
+ * an account is written or goes, by whatever writer: every server process reads it to know whether a session it
  * looked up before still stands (see SessionCache).
  */
 export const sessionEpoch = sqliteTable(
