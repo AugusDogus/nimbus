@@ -46,6 +46,14 @@ describe("the inspect endpoint", () => {
         Bun.gzipSync(Buffer.from("a,b\n")),
       );
       await writeFile(
+        path.join(root, "README.gz"),
+        Bun.gzipSync(Buffer.from("Read me\n")),
+      );
+      await writeFile(
+        path.join(root, "data.gz"),
+        Bun.gzipSync(new Uint8Array([0, 1, 2, 3])),
+      );
+      await writeFile(
         path.join(root, "log.txt.gz"),
         Bun.gzipSync(Buffer.alloc(EditLimits.open + 10, "x")),
       );
@@ -219,6 +227,20 @@ describe("the inspect endpoint", () => {
       expect((await download.arrayBuffer()).byteLength).toBe(
         EditLimits.open + 10,
       );
+    });
+
+    test("shows a file whose name says nothing as text only when its bytes are", async () => {
+      const text = await (await inspecting("README.gz", null)).ask("&entry=x");
+      expect(text.headers.get("content-type")).toBe(
+        "text/plain; charset=utf-8",
+      );
+      expect(await text.text()).toBe("Read me\n");
+      const bytes = await (await inspecting("data.gz", null)).ask("&entry=x");
+      expect(bytes.status).toBe(415);
+      expect(
+        (await (await inspecting("data.gz", null)).ask("&entry=x&download=1"))
+          .status,
+      ).toBe(200);
     });
   });
 });

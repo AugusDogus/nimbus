@@ -72,7 +72,8 @@ export const TextContent = {
     const etag = response.headers.get("etag");
     if (
       sniffed &&
-      (response.ok || response.status === 403) &&
+      // 403: a link refuses bytes it cannot preview. 415: an archive's entry is not text.
+      (response.ok || response.status === 403 || response.status === 415) &&
       !response.headers.get("content-type")?.startsWith("text/plain")
     ) {
       await response.body?.cancel();

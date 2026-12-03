@@ -38,6 +38,8 @@ const server = Bun.serve({
           "Content-Type": "text/plain; charset=utf-8",
         },
       });
+    if (pathname === "/not-text-entry")
+      return Response.json({ error: "Not text." }, { status: 415 });
     if (pathname === "/refused")
       return Response.json({ error: "Previews only." }, { status: 403 });
     const bytes = files.get(pathname);
@@ -101,6 +103,9 @@ describe("TextContent.load", () => {
       type: "not-text",
     });
     expect(await load("/refused", unknown)).toEqual({ type: "not-text" });
+    expect(await load("/not-text-entry", unknown)).toEqual({
+      type: "not-text",
+    });
     await expect(load("/missing", unknown)).rejects.toThrow("no longer exists");
   });
 

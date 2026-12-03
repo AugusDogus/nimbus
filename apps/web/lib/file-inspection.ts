@@ -164,11 +164,12 @@ const maxEntryBytes = 64 * 1024 * 1024;
 
 /**
  * How an archive's entry named `name` shows in the preview: as text, served as plain text, as
- * a raster image, or not at all. SVG is markup, so it is never shown from an archive.
+ * a raster image, or not at all. SVG is markup, so it is never shown from an archive. An entry
+ * whose name says nothing is text when its first bytes are.
  */
 function entryView(name: string): "text" | "image" | null {
   const kind = FileKind.of(name);
-  if (FileKind.isText(kind)) return "text";
+  if (FileKind.isText(kind) || kind.type === "unknown") return "text";
   return kind.type === "image" && kind.mime !== "image/svg+xml"
     ? "image"
     : null;

@@ -55,14 +55,19 @@ const json = (status: number, error: string) =>
     { status, headers: { "Cache-Control": "no-store" } },
   );
 
-/** The Content-Type an entry is shown inline with, or null when it is only downloaded. */
+/**
+ * The Content-Type an entry is shown inline with, or null when it is only downloaded. One whose
+ * name says nothing shows as text, once its first bytes are found to be text.
+ */
 function inlineType(name: string) {
   const kind = FileKind.of(name);
   return FileInspection.entryView(name) === null
     ? null
     : kind.type === "image"
       ? kind.mime
-      : FileKind.previewContentType(kind);
+      : FileKind.previewContentType(
+          kind.type === "unknown" ? { type: "text" } : kind,
+        );
 }
 
 const aborted = (error: unknown) =>
@@ -255,6 +260,14 @@ async function respond(
           firstBytes,
         )
       : await ArchiveContents.decompress(file, request.signal, firstBytes);
+  if (
+    inline !== null &&
+    FileKind.sniff(FileKind.of(entryName), bytes) === FileKind.notText
+  )
+    return json(
+      415,
+      "This file is not text, so it cannot be shown here. Download it to open it on your device.",
+    );
   return new Response(new Uint8Array(bytes), {
     // More follows that was not read: its whole size is unknown.
     status: complete ? 200 : 206,

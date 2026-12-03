@@ -135,7 +135,7 @@ function Row({
 function EntryText({ url, name }: { url: string; name: string }) {
   const content = useQuery({
     queryKey: ["inspect", "entry", url],
-    queryFn: ({ signal }) => TextContent.load(url, signal),
+    queryFn: ({ signal }) => TextContent.load(url, signal, FileKind.of(name)),
     staleTime: 0,
     gcTime: 0,
   });
