@@ -3,7 +3,11 @@ import path from "node:path";
 import sharp from "sharp";
 import { DriveFile } from "@nimbus/api/drive-file";
 import { getConfigRoot } from "./storage-paths";
-import { pdfRenderer, videoRenderer } from "./thumbnail-renderers";
+import {
+  officeRenderer,
+  pdfRenderer,
+  videoRenderer,
+} from "./thumbnail-renderers";
 import {
   createThumbnailer,
   imageRenderer,
@@ -45,18 +49,22 @@ export function thumbnailer() {
     // that kind keep their generic icon.
     const pdftoppm = Bun.which("pdftoppm");
     const ffmpeg = Bun.which("ffmpeg");
+    const bsdtar = Bun.which("bsdtar");
     const limited = Bun.which("prlimit") !== null;
     const renderers: Partial<
-      Record<"image" | "pdf" | "video", ThumbnailRenderer>
+      Record<"image" | "pdf" | "video" | "office", ThumbnailRenderer>
     > = { image: fromVerifiedFile(imageRenderer) };
     if (limited && pdftoppm)
       renderers.pdf = fromVerifiedFile(pdfRenderer(pdftoppm));
     if (limited && ffmpeg)
       renderers.video = fromVerifiedFile(videoRenderer(ffmpeg));
+    if (limited && bsdtar)
+      renderers.office = fromVerifiedFile(officeRenderer(bsdtar));
     const missing = [
       !limited && "prlimit (util-linux)",
       !pdftoppm && "pdftoppm (poppler-utils) for PDFs",
       !ffmpeg && "ffmpeg for videos",
+      !bsdtar && "bsdtar (libarchive-tools) for office documents",
     ].filter(Boolean);
     if (missing.length)
       console.warn(

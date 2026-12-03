@@ -1,6 +1,7 @@
 /**
  * Names the server can make thumbnails for: raster images, PDFs and videos, including video
- * browsers cannot play, whose frame stands in for a player.
+ * browsers cannot play, whose frame stands in for a player, and office documents, which may keep
+ * a picture of their first page.
  * Kept apart from FileKind so the file grid does not ship the full type table.
  */
 const THUMBNAIL_EXTENSIONS = new Set([
@@ -25,6 +26,13 @@ const THUMBNAIL_EXTENSIONS = new Set([
   "asf",
   "flv",
   "bik",
+  "docx",
+  "xlsx",
+  "xlsm",
+  "pptx",
+  "odt",
+  "ods",
+  "odp",
 ]);
 
 /** The square thumbnails fit inside, in pixels. They are never larger than their image. */

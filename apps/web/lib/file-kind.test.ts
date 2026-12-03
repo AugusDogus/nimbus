@@ -297,15 +297,20 @@ describe("FileKind", () => {
     );
   });
 
-  it("offers thumbnails only for raster images, PDFs and videos", () => {
+  it("offers thumbnails only for raster images, PDFs, videos and office packages", () => {
     for (const extension of thumbnailExtensions()) {
       const kind = FileKind.of(`a.${extension}`);
       expect(kind.type === "unplayable" ? kind.media : kind.type).toBeOneOf([
         "image",
         "video",
         "pdf",
+        "office",
       ]);
     }
+    // Only ZIP packages keep a picture the server reads.
+    expect(hasThumbnail("Budget.docx")).toBe(true);
+    expect(hasThumbnail("Budget.doc")).toBe(false);
+    expect(hasThumbnail("Notes.rtf")).toBe(false);
     expect(hasThumbnail("Photo.JPG")).toBe(true);
     expect(hasThumbnail("a.pdf")).toBe(true);
     expect(hasThumbnail("a.svg")).toBe(false);

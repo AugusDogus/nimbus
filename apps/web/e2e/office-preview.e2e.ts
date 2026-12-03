@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type FrameLocator, type Page } from "@playwright/test";
-import { client, origin, test } from "./helpers";
+import { zipSync } from "fflate";
+import sharp from "sharp";
+import { chooseView, client, origin, test } from "./helpers";
 import { doc, docx, odp, odt, ppt, pptx, rtf, workbook } from "./office-files";
 import { dataRoot } from "./pdf-files";
 
@@ -394,4 +396,48 @@ test("a preview-only link shows slides", async ({ context, browser }) => {
   } finally {
     await visitor.close();
   }
+});
+
+test("office packages show their own thumbnail in the grid, and an icon without one", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const { folder } = await docxFolder(context);
+  const thumbnail = await sharp({
+    create: { width: 160, height: 120, channels: 3, background: "#3366cc" },
+  })
+    .jpeg()
+    .toBuffer();
+  await writeFile(
+    path.join(await dataRoot(), folder, "Deck.pptx"),
+    zipSync({
+      "[Content_Types].xml": new TextEncoder().encode("<Types/>"),
+      "docProps/thumbnail.jpeg": new Uint8Array(thumbnail),
+    }),
+  );
+  const url = (name: string) =>
+    `/api/files/thumbnail?path=${encodeURIComponent(`${folder}/${name}`)}`;
+  const drawn = await context.request.get(url("Deck.pptx"));
+  expect(drawn.headers()["content-type"]).toBe("image/webp");
+  expect((await context.request.get(url("Budget.docx"))).status()).toBe(404);
+
+  await page.goto(`/browse/${folder}`);
+  await chooseView(page, "Grid view", isMobile);
+  const card = (name: string) =>
+    page.locator(`[data-entry-name="${name}"]`).filter({ visible: true });
+  await expect
+    .poll(() =>
+      card("Deck.pptx")
+        .locator('img[src*="/thumbnail?"]')
+        .evaluate(
+          (element) =>
+            element instanceof HTMLImageElement && element.naturalWidth,
+        ),
+    )
+    .toBe(160);
+  await expect(
+    card("Budget.docx").locator('img[src*="/thumbnail?"]'),
+  ).toHaveCount(0);
+  await chooseView(page, "List view", isMobile);
 });
