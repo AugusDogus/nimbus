@@ -1,6 +1,7 @@
 import { strToU8, zipSync } from "fflate";
 import { utils, write } from "xlsx";
 import sharp from "sharp";
+import { compoundFile } from "../app/drive/files/preview/compound-file.testing";
 
 const namespaces = [
   'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"',
@@ -176,4 +177,134 @@ export async function rtf() {
       hex +
       String.raw`}\par}`,
   );
+}
+
+/**
+ * A Word 97 document whose main text is `text`, in one piece: one byte per character when
+ * `compressed`, else UTF-16. Its FIB has the usual 14 words, 22 longs and 93 pairs.
+ */
+export function doc(
+  text: string,
+  { compressed = true, encrypted = false } = {},
+) {
+  // Past the FIB, which takes 32 + 2 + 14 * 2 + 2 + 22 * 4 + 2 + 93 * 8 bytes.
+  const textAt = 1024;
+  const encoded = compressed
+    ? Uint8Array.from(text, (char) => char.charCodeAt(0))
+    : new Uint8Array(Buffer.from(text, "utf16le"));
+  const document = new Uint8Array(Math.max(4096, textAt + encoded.length));
+  const fib = new DataView(document.buffer);
+  fib.setUint16(0, 0xa5ec, true);
+  fib.setUint16(2, 0xc1, true);
+  fib.setUint16(0x0a, 0x0200 | (encrypted ? 0x0100 : 0), true);
+  fib.setUint16(32, 14, true);
+  const rgLw = 34 + 14 * 2;
+  fib.setUint16(rgLw, 22, true);
+  fib.setInt32(rgLw + 2 + 3 * 4, text.length, true);
+  const rgFcLcb = rgLw + 2 + 22 * 4;
+  fib.setUint16(rgFcLcb, 93, true);
+  document.set(encoded, textAt);
+
+  // The table stream: a CLX of one Pcdt, whose PlcPcd holds one piece.
+  const table = new Uint8Array(64);
+  const clx = new DataView(table.buffer);
+  clx.setUint8(0, 0x02);
+  clx.setUint32(1, 4 * 2 + 8, true);
+  clx.setUint32(5, 0, true);
+  clx.setUint32(9, text.length, true);
+  clx.setUint32(13 + 2, compressed ? (textAt * 2) | 0x40000000 : textAt, true);
+  fib.setUint32(rgFcLcb + 2 + 33 * 8, 0, true);
+  fib.setUint32(rgFcLcb + 2 + 33 * 8 + 4, 5 + 16, true);
+  return compoundFile({ WordDocument: document, "1Table": table });
+}
+
+/** A record: a container when its body is records, else an atom. */
+function pptRecord(
+  type: number,
+  body: Uint8Array,
+  container = false,
+  instance = 0,
+) {
+  const out = new Uint8Array(8 + body.length);
+  const view = new DataView(out.buffer);
+  view.setUint16(0, (instance << 4) | (container ? 0x0f : 0), true);
+  view.setUint16(2, type, true);
+  view.setUint32(4, body.length, true);
+  out.set(body, 8);
+  return out;
+}
+const joined = (...parts: Uint8Array[]) => {
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+};
+const words = (...values: number[]) => {
+  const out = new Uint8Array(values.length * 4);
+  values.forEach((value, index) =>
+    new DataView(out.buffer).setUint32(index * 4, value, true),
+  );
+  return out;
+};
+const latin1 = (text: string) =>
+  Uint8Array.from(text, (char) => char.charCodeAt(0));
+const utf16 = (text: string) => new Uint8Array(Buffer.from(text, "utf16le"));
+const textHeader = (textType: number) => pptRecord(0x0f9f, words(textType));
+
+/**
+ * A presentation of one slide titled "Budget" with body text in its slide list and a text box
+ * of its own, and a master whose text is left out.
+ */
+export function ppt({ encrypted = false, currentUser = true } = {}) {
+  const document = pptRecord(
+    0x03e8,
+    pptRecord(
+      0x0ff0,
+      joined(
+        pptRecord(0x03f3, words(2, 0, 0, 0, 0)),
+        textHeader(0),
+        pptRecord(0x0fa8, latin1("Budget")),
+        textHeader(1),
+        pptRecord(0x0fa0, utf16("Notes\rfor Sam")),
+      ),
+      true,
+    ),
+    true,
+  );
+  const slide = pptRecord(
+    0x03ee,
+    pptRecord(
+      0xf00d,
+      joined(textHeader(4), pptRecord(0x0fa8, latin1("Box text"))),
+      true,
+    ),
+    true,
+  );
+  const master = pptRecord(
+    0x03f8,
+    pptRecord(
+      0xf00d,
+      joined(textHeader(0), pptRecord(0x0fa8, latin1("Master title"))),
+      true,
+    ),
+    true,
+  );
+  const slideAt = document.length;
+  const masterAt = slideAt + slide.length;
+  const directoryAt = masterAt + master.length;
+  const directory = pptRecord(0x1772, words((2 << 20) | 1, 0, slideAt));
+  const editAt = directoryAt + directory.length;
+  const edit = pptRecord(0x0ff5, words(0, 0, 0, directoryAt, 1, 0, 0));
+  const stream = joined(document, slide, master, directory, edit);
+  const user = joined(
+    pptRecord(0x0ff6, new Uint8Array(0)).subarray(0, 8),
+    words(20, encrypted ? 0xf3d1c4df : 0xe391c05f, editAt),
+  );
+  return compoundFile({
+    "PowerPoint Document": stream,
+    ...(currentUser ? { "Current User": user } : {}),
+  });
 }
