@@ -152,6 +152,7 @@ export function WebDavSettings({ email }: { email: string }) {
                   }}
                 >
                   Revoke
+                  <span className="sr-only"> {password.name}</span>
                 </Button>
               </li>
             ))}

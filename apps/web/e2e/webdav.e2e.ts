@@ -169,7 +169,10 @@ test("WebDAV app passwords support file operations and stop working after revoca
     .getByRole("list", { name: "App passwords", exact: true })
     .getByRole("listitem")
     .filter({ hasText: device });
-  await deviceRow.getByRole("button", { name: "Revoke", exact: true }).click();
+  // The button names the password it revokes.
+  await deviceRow
+    .getByRole("button", { name: `Revoke ${device}`, exact: true })
+    .click();
   expect(
     await page
       .getByRole("alertdialog")

@@ -261,7 +261,10 @@ test("administrators create groups and members receive only their granted read o
     await memberContext.close();
   }
   await page.goto("/admin");
-  await groupRow.getByRole("button", { name: "Edit", exact: true }).click();
+  // Each button names its group.
+  await groupRow
+    .getByRole("button", { name: `Edit ${group}`, exact: true })
+    .click();
   const edit = page.getByRole("dialog", { name: "Edit group", exact: true });
   await expect(
     edit.getByRole("button", { name: "Save group", exact: true }),
@@ -271,13 +274,17 @@ test("administrators create groups and members receive only their granted read o
   ).toBeChecked();
   await edit.getByRole("button", { name: "Save group", exact: true }).click();
   await expect(edit).toBeHidden();
-  await groupRow.getByRole("button", { name: "Delete", exact: true }).click();
+  await groupRow
+    .getByRole("button", { name: `Delete ${group}`, exact: true })
+    .click();
   await page
     .getByRole("alertdialog", { name: "Delete group and revoke its access?" })
     .getByRole("button", { name: "Cancel", exact: true })
     .click();
   await expect(groupRow).toBeVisible();
-  await groupRow.getByRole("button", { name: "Delete", exact: true }).click();
+  await groupRow
+    .getByRole("button", { name: `Delete ${group}`, exact: true })
+    .click();
   await page
     .getByRole("alertdialog", { name: "Delete group and revoke its access?" })
     .getByRole("button", { name: "Confirm", exact: true })

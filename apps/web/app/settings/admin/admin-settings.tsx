@@ -146,6 +146,7 @@ export function AdminSettings({ currentUserId }: { currentUserId: string }) {
                   onClick={() => setEditor({ kind: "edit", group })}
                 >
                   Edit
+                  <span className="sr-only"> {group.name}</span>
                 </Button>
                 <Button
                   variant="ghost"
@@ -163,6 +164,7 @@ export function AdminSettings({ currentUserId }: { currentUserId: string }) {
                   }}
                 >
                   Delete
+                  <span className="sr-only"> {group.name}</span>
                 </Button>
               </li>
             ))}
