@@ -1,3 +1,5 @@
+import { ResponseBytes } from "./response-bytes";
+
 /** The largest office file previewed, and how long a worker may spend reading one. */
 const FILE_LIMIT = 50 * 1024 * 1024;
 const WORKER_TIMEOUT = 20_000;
@@ -9,19 +11,14 @@ const loadFailed = (status: number) =>
       : "The preview could not be loaded. The file is unchanged; download it to open it on your device.",
   );
 
-/** The file's bytes, or `too-large` past the limit, read no further than its size says. */
+/** The file's bytes, or `too-large` past the limit, read no further than the limit. */
 async function bytes(
   url: string,
   signal: AbortSignal,
 ): Promise<Uint8Array | "too-large"> {
   const response = await fetch(url, { cache: "no-store", signal });
   if (!response.ok) throw loadFailed(response.status);
-  if (Number(response.headers.get("content-length")) > FILE_LIMIT) {
-    await response.body?.cancel();
-    return "too-large";
-  }
-  const body = new Uint8Array(await response.arrayBuffer());
-  return body.byteLength > FILE_LIMIT ? "too-large" : body;
+  return ResponseBytes.read(response, FILE_LIMIT);
 }
 
 /**

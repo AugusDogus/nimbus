@@ -4,6 +4,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { fontName } from "./font-name";
 import { PreviewShape } from "./preview-shape";
+import { ResponseBytes } from "./response-bytes";
 
 /** Fonts larger than this are not loaded into the page; large CJK fonts stay well below it. */
 const MAX_BYTES = 32 * 1024 * 1024;
@@ -48,11 +49,8 @@ async function loadFont(url: string, family: string, signal: AbortSignal) {
         ? "This file no longer exists. Refresh the folder to see its current contents."
         : "The preview could not be loaded. The file is unchanged; download it to open it on your device.",
     );
-  if (Number(response.headers.get("content-length")) > MAX_BYTES) {
-    await response.body?.cancel();
-    return { type: "too-large" } satisfies Font;
-  }
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const bytes = await ResponseBytes.read(response, MAX_BYTES);
+  if (bytes === "too-large") return { type: "too-large" } satisfies Font;
   const face = new FontFace(family, bytes);
   try {
     await face.load();
