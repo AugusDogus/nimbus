@@ -538,6 +538,34 @@ test.describe("split view on a wide screen", () => {
     await expect(page).not.toHaveURL(/collapsed=/);
   });
 
+  test("a pane's menu draws its rows' icons, the toolbar Sort menu's where it has the same rows", async ({
+    page,
+  }) => {
+    const { root } = await seed(page);
+    // Each row's leading icon by its name, the selection's check aside.
+    const icons = () =>
+      page
+        .getByRole("menu")
+        .locator('[role="menuitemcheckbox"], [role="menuitem"]')
+        .evaluateAll((rows) =>
+          rows.map((row) => [
+            row.querySelector('span[aria-hidden="true"]')?.textContent ?? "",
+            row.querySelector("svg.lucide")?.getAttribute("class") ?? "",
+          ]),
+        );
+    await page.goto(`/browse/${root}`);
+    await page.getByRole("button", { name: "Sort files", exact: true }).click();
+    const toolbar = await icons();
+    await page.keyboard.press("Escape");
+    await page.goto(splitHref(root));
+    await rightPane(page).getByRole("button", { name: "Pane options" }).click();
+    const pane = await icons();
+    expect(pane.filter(([, icon]) => icon === "")).toEqual([]);
+    // The pane's sort, order and grouping rows come first, as the toolbar's menu lists them.
+    expect(toolbar.length).toBeGreaterThan(5);
+    expect(pane.slice(0, toolbar.length)).toEqual(toolbar);
+  });
+
   test("a pane whose folder is deleted says so, and the other pane goes on working", async ({
     page,
   }) => {

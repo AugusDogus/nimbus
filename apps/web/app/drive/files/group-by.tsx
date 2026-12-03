@@ -77,7 +77,7 @@ function Heading({
 
 /**
  * The Group by rows of a dropdown menu, numbered from `first` (see `checkedIndex`). In a split
- * pane's menu (`pane`) they match its other rows: no icons, and the menu stays open.
+ * pane's menu (`pane`) they keep the menu open, as its other rows do.
  */
 function MenuSection({
   group,
@@ -97,7 +97,7 @@ function MenuSection({
         <MenuItem
           key={option.choice}
           index={first + offset}
-          icon={pane ? undefined : option.icon}
+          icon={option.icon}
           label={option.label}
           checked={option.choice === group.choice}
           // As a choice of order closes the menu.

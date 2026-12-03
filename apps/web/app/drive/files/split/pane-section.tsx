@@ -1,4 +1,10 @@
-import { SlidersHorizontal, X } from "lucide-react";
+import {
+  FoldHorizontal,
+  Grid2X2,
+  List,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import {
   DropdownContent,
   DropdownLabel,
@@ -149,6 +155,7 @@ function PaneViewMenu({
           <MenuItem
             key={key.label}
             index={index}
+            icon={key.icon}
             label={key.label}
             checked={key.label === selected?.key}
             // The key's natural order; the chosen key again keeps its order.
@@ -163,6 +170,7 @@ function PaneViewMenu({
           <MenuItem
             key={each.value}
             index={rows.order + offset}
+            icon={SortChoice.arrow(each)}
             label={each.order}
             checked={each.value === selected?.value}
             onSelect={() => sort(each)}
@@ -174,12 +182,14 @@ function PaneViewMenu({
         <DropdownLabel>View</DropdownLabel>
         <MenuItem
           index={rows.list}
+          icon={List}
           label="List"
           checked={prefs.view === "list"}
           onSelect={() => updatePreferences({ view: "list" })}
         />
         <MenuItem
           index={rows.grid}
+          icon={Grid2X2}
           label="Grid"
           checked={prefs.view === "grid"}
           onSelect={() => updatePreferences({ view: "grid" })}
@@ -189,6 +199,7 @@ function PaneViewMenu({
             <DropdownSeparator />
             <MenuItem
               index={rows.collapse}
+              icon={FoldHorizontal}
               label="Collapse pane"
               closeOnClick
               onSelect={onCollapse}
