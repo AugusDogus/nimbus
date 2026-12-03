@@ -152,6 +152,7 @@ test("a file offers view and download links, a folder upload links too, and chan
 });
 
 test("someone with Admin on an item sees a link another account made to it, by whom, and can turn it off", async ({
+  account,
   page,
   browser,
   context,
@@ -179,7 +180,7 @@ test("someone with Admin on an item sees a link another account made to it, by w
       .getByRole("list", { name: "Links", exact: true })
       .getByRole("listitem");
     await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText("By Nimbus Administrator");
+    await expect(rows.first()).toContainText(`By ${account.name}`);
     await dialog
       .getByRole("button", { name: "Options for View only link", exact: true })
       .click();

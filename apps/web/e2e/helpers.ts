@@ -62,6 +62,8 @@ export const firstAdminTest = base.extend<{ browserErrors: void }>({
 export type Account = {
   readonly email: string;
   readonly id: string;
+  /** The name it shows, as on links it makes. */
+  readonly name: string;
   /** The account's home folder, relative to the data root. */
   readonly home: string;
   /** Its sign-in, for a browser context or request context of the test's own. */
@@ -324,7 +326,7 @@ async function createAccount(
       : null;
   if (!id)
     throw new Error(`Creating the account ${email} returned no user id.`);
-  return { email, id };
+  return { email, id, name };
 }
 
 /**
