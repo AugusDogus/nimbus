@@ -240,7 +240,9 @@ test("someone who may share a folder, but is not an administrator, shares it wit
     await dialog.getByRole("button", { name: "Add", exact: true }).click();
     // The grant is listed by the group's name, which is all a non-administrator is told.
     await expect(
-      dialog.getByRole("button", { name: `Access for ${group}: View` }),
+      dialog.getByRole("button", {
+        name: `Access for ${group}: View and download`,
+      }),
     ).toBeVisible();
   } finally {
     await member.close();

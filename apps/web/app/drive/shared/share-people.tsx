@@ -19,10 +19,11 @@ import { queryClient, trpcClient } from "@/lib/trpc";
 import { HomeFoldersNotice, HomesExposureGate } from "./home-folders-notice";
 import { ShareSection } from "./share-section";
 
-const levels: Record<Permission, { short: string; label: string }> = {
-  read: { short: "View", label: "View and download" },
-  write: { short: "Edit", label: "Edit files" },
-  admin: { short: "Manage", label: "Manage files and sharing" },
+/** Each level's name, as its menu option and the menu's button both say it. */
+const levels: Record<Permission, string> = {
+  read: "View and download",
+  write: "Edit files",
+  admin: "Manage files and sharing",
 };
 const permissions = ["read", "write", "admin"] as const satisfies Permission[];
 
@@ -85,10 +86,10 @@ function LevelMenu({
             size="compact"
             trailingIcon={ChevronDownIcon}
             disabled={disabled}
-            aria-label={`Access for ${name}: ${levels[level].short}`}
+            aria-label={`Access for ${name}: ${levels[level]}`}
             className="touch-hit shrink-0 pointer-coarse:h-9"
           >
-            {levels[level].short}
+            {levels[level]}
           </Button>
         }
       />
@@ -101,7 +102,7 @@ function LevelMenu({
           <MenuItem
             key={permission}
             index={index}
-            label={levels[permission].label}
+            label={levels[permission]}
             checked={permission === level}
             disabled={fixed && permission !== level}
             closeOnClick

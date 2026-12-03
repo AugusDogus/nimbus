@@ -105,7 +105,7 @@ test("administrators create groups and members receive only their granted read o
       name: `Access for ${group}: ${level}`,
       exact: true,
     });
-  await expect(access("View")).toBeVisible();
+  await expect(access("View and download")).toBeVisible();
   const memberContext = await browser.newContext({
     storageState: { cookies: [], origins: [] },
     viewport: page.viewportSize(),
@@ -180,11 +180,11 @@ test("administrators create groups and members receive only their granted read o
       }),
     ).toHaveCount(0);
     await member.reload();
-    await access("View").click();
+    await access("View and download").click();
     await page
       .getByRole("menuitemradio", { name: "Edit files", exact: true })
       .click();
-    await expect(access("Edit")).toBeVisible();
+    await expect(access("Edit files")).toBeVisible();
     await member.reload();
     await createFolder(member, "member-created", isMobile);
     // Touch screens move items through the Move action; a long press selects instead of dragging.
@@ -214,7 +214,15 @@ test("administrators create groups and members receive only their granted read o
         exact: true,
       }),
     ).toHaveCount(0);
-    await access("Edit").click();
+    // The button says each level in its menu's words.
+    await access("Edit files").click();
+    await page
+      .getByRole("menuitemradio", {
+        name: "Manage files and sharing",
+        exact: true,
+      })
+      .click();
+    await access("Manage files and sharing").click();
     await page
       .getByRole("menuitem", { name: "Remove access", exact: true })
       .click();
