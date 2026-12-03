@@ -205,8 +205,10 @@ export function EntriesView({
   useLayoutEffect(() => {
     currentLayout.current = layout;
   }, [layout]);
-  const { showRow } = virtual;
+  const { showRow, room } = virtual;
   const still = useReducedMotion() ?? false;
+  // The item scrolled to, shown again while it is highlighted if a toast comes over it.
+  const shownPath = useRef<string | null>(null);
   useEffect(() => {
     if (stale || Arrivals.toShow(layout.entries) < 0) return;
     const frame = requestAnimationFrame(() => {
@@ -214,10 +216,23 @@ export function EntriesView({
       const index = Arrivals.toShow(shown.entries);
       if (index < 0) return;
       showRow(EntryLayout.rowOf(shown, index), still ? "instant" : "smooth");
+      shownPath.current = shown.entries[index]?.path ?? null;
       Arrivals.shown();
     });
     return () => cancelAnimationFrame(frame);
   }, [arrivals, layout, stale, showRow, still]);
+  // Room kept for a toast lets the item scroll clear of it (see `useVirtualRows`).
+  useEffect(() => {
+    const path = shownPath.current;
+    if (stale || room === 0 || path === null || !Arrivals.has(path)) return;
+    const frame = requestAnimationFrame(() => {
+      const shown = currentLayout.current;
+      const index = shown.entries.findIndex((entry) => entry.path === path);
+      if (index >= 0)
+        showRow(EntryLayout.rowOf(shown, index), still ? "instant" : "smooth");
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [room, stale, showRow, still]);
   const typeahead = useRef<{
     text: string;
     timer: ReturnType<typeof setTimeout> | null;
