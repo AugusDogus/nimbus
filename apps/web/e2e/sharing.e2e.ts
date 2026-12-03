@@ -358,3 +358,39 @@ test("a public folder link lists its folders first, then its files, each by name
     "c.txt",
   ]);
 });
+
+test("a public folder link draws each item's icon by its type, as the app does, from its first paint", async ({
+  page,
+  context,
+}) => {
+  const folder = `icons-${randomUUID()}`;
+  const rpc = await client(context);
+  await rpc.files.createFolder.mutate({ name: folder });
+  await rpc.files.createFolder.mutate({ path: folder, name: "Design" });
+  const root = await dataRoot();
+  // Files without thumbnails, which their icons stand in for.
+  await writeFile(path.join(root, folder, "main.ts"), "export {};");
+  await writeFile(path.join(root, folder, "notes.md"), "# Notes");
+  const { token } = await rpc.shares.create.mutate({
+    path: folder,
+    expiresAt: null,
+  });
+  const icons = {
+    Design: "lucide-folder",
+    "main.ts": "lucide-file-code",
+    "notes.md": "lucide-file-pen-line",
+  };
+  // The page the server sends draws them before any script runs.
+  const served = await (await page.request.get(`/s/${token}`)).text();
+  for (const icon of Object.values(icons)) expect(served).toContain(icon);
+  // And they stay once its scripts run.
+  await page.goto(`/s/${token}`);
+  for (const [name, icon] of Object.entries(icons))
+    await expect(
+      page
+        .getByRole("main")
+        .getByRole("listitem")
+        .filter({ hasText: name })
+        .locator(`svg.${icon}`),
+    ).toBeVisible();
+});

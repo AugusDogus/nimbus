@@ -4,17 +4,13 @@ import { useHydrated } from "@/lib/use-hydrated";
 import { useServerField } from "@/lib/use-server-field";
 import { useLocalTime } from "@/lib/use-local-time";
 import { useQuery } from "@tanstack/react-query";
-import { FileText, Folder } from "lucide-react";
 import { NimbusLogo } from "@/components/nimbus-logo";
 import { NimbusWordmark } from "@/components/nimbus-wordmark";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FieldLabel } from "@/components/ui/field";
 import { ThemeToggle } from "@/components/theme-toggle";
-import {
-  EntryThumbnail,
-  hasThumbnail,
-} from "@/app/drive/files/entry-thumbnail";
+import { EntryThumbnail } from "@/app/drive/files/entry-thumbnail";
 import {
   publicShareQuery,
   shareEndpoint,
@@ -22,6 +18,26 @@ import {
   shareUrl,
 } from "./share-result";
 import { FilePreview } from "@/app/drive/files/preview-dialog";
+import { lazyComponent } from "@/components/lazy-component";
+
+/**
+ * An item's icon by its type, as the app draws it without an icon theme. Its code loads apart
+ * from the page's: the server draws the icons, which stay as drawn until it arrives.
+ */
+const NimbusIcon = lazyComponent(
+  async () => ({
+    default: (await import("@/app/drive/files/nimbus-icon")).NimbusIcon,
+  }),
+  <span aria-hidden className="size-5 shrink-0" />,
+);
+
+const icon = (entry: { type: string; name: string }) => (
+  <NimbusIcon
+    type={entry.type}
+    name={entry.name}
+    className="size-5 shrink-0 text-muted-foreground"
+  />
+);
 
 function Expiry({ time }: { time: number }) {
   const text = useLocalTime(time, "date");
@@ -186,18 +202,13 @@ export function PublicShare({ token }: { token: string }) {
                     className="flex w-full items-center gap-3 p-4 text-left hover:bg-accent"
                     onClick={() => setPath(entry.path)}
                   >
-                    {entry.type === "dir" ? (
-                      <Folder className="size-5 shrink-0" />
-                    ) : hasThumbnail(entry) ? (
-                      <EntryThumbnail
-                        entry={entry}
-                        share={token}
-                        fallback={<FileText className="size-5 shrink-0" />}
-                        className="-my-1.5 size-8 overflow-hidden rounded-sm"
-                      />
-                    ) : (
-                      <FileText className="size-5 shrink-0" />
-                    )}
+                    {/* One box for every item, its thumbnail or its icon, so names line up. */}
+                    <EntryThumbnail
+                      entry={entry}
+                      share={token}
+                      fallback={icon(entry)}
+                      className="-my-1.5 size-8 overflow-hidden rounded-sm"
+                    />
                     <span className="truncate text-sm">{entry.name}</span>
                   </button>
                 </li>
