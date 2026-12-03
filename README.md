@@ -4,7 +4,7 @@
 
 <h1 align="center">Nimbus</h1>
 
-<p align="center">A self-hosted file manager with account and group sharing, public download links, and WebDAV access.</p>
+<p align="center">A self-hosted file manager with account and group sharing, public download links, WebDAV access, and an MCP server for AI agents.</p>
 
 Files stay on your filesystem. Accounts, permissions, links, and preferences are stored in SQLite.
 
