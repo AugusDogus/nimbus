@@ -288,7 +288,12 @@ async function respond(
       } satisfies FileInspection,
       { headers },
     );
-  const compressed = await ArchiveContents.single(file, name, kind.format);
+  const compressed = await ArchiveContents.single(
+    file,
+    name,
+    kind.format,
+    request.signal,
+  );
   // A compressed file's inner name comes from its own header, never from the request.
   const entryName = compressed?.name ?? path.posix.basename(wanted.name);
   const inline = wanted.download ? null : inlineType(entryName);

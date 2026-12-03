@@ -381,20 +381,31 @@ function xzNumber(bytes: Uint8Array, start: number) {
   return null;
 }
 
-/** The decompressed size of an xz stream, summed from the index its footer points to. */
-async function xzSize(file: OpenedArchive) {
-  const footer = await readAt(file, file.stats.size - 12, 12);
-  if (footer.length !== 12 || footer[10] !== 0x59 || footer[11] !== 0x5a)
+/** xz's stream header and footer, each this many bytes. */
+const xzFrameBytes = 12;
+
+/**
+ * The decompressed size of an xz stream, summed from the index its footer points to. The index
+ * is read only when it fits between the stream's header and footer, and in a slot: it can be
+ * 16 MiB.
+ */
+async function xzSize(file: OpenedArchive, signal: AbortSignal) {
+  const { size } = file.stats;
+  const footer = await readAt(file, size - xzFrameBytes, xzFrameBytes);
+  if (
+    footer.length !== xzFrameBytes ||
+    footer[10] !== 0x59 ||
+    footer[11] !== 0x5a
+  )
     return null;
   const indexBytes =
     (new DataView(footer.buffer, footer.byteOffset + 4, 4).getUint32(0, true) +
       1) *
     4;
-  if (indexBytes > 16 * 1024 * 1024) return null;
-  const index = await readAt(
-    file,
-    file.stats.size - 12 - indexBytes,
-    indexBytes,
+  if (indexBytes > size - 2 * xzFrameBytes) return null;
+  const index = await limit(
+    () => readAt(file, size - xzFrameBytes - indexBytes, indexBytes),
+    signal,
   );
   if (index[0] !== 0x00) return null;
   const records = xzNumber(index, 1);
@@ -417,6 +428,7 @@ async function compressedInfo(
   name: string,
   signature: SignatureId,
   head: Uint8Array,
+  signal: AbortSignal,
 ): Promise<CompressedFile> {
   const inner = withoutExtension(name);
   if (signature === "gzip") {
@@ -431,25 +443,30 @@ async function compressedInfo(
   if (signature === "zstd")
     return { type: "compressed", name: inner, size: zstdSize(head) };
   if (signature === "xz")
-    return { type: "compressed", name: inner, size: await xzSize(file) };
+    return {
+      type: "compressed",
+      name: inner,
+      size: await xzSize(file, signal),
+    };
   // bzip2 records no size.
   return { type: "compressed", name: inner, size: null };
 }
 
 /**
  * The name and size of the file that `file`, named `name`, holds when it is one file compressed
- * on its own, as its format says and its bytes confirm; null for anything else. Reads headers
- * only, so it takes no slot.
+ * on its own, as its format says and its bytes confirm; null for anything else. Reads headers,
+ * and an xz index in a slot.
  */
 async function single(
   file: OpenedArchive,
   name: string,
   format: ArchiveFormat,
+  signal: AbortSignal,
 ) {
   const head = await readAt(file, 0, FileSignature.headBytes);
   const signature = FileSignature.identify(head, name).id;
   if (singleFile[format] !== signature) return null;
-  const info = await compressedInfo(file, name, signature, head);
+  const info = await compressedInfo(file, name, signature, head, signal);
   await unchanged(file);
   return info;
 }
@@ -465,7 +482,7 @@ async function list(
   format: ArchiveFormat,
   signal: AbortSignal,
 ): Promise<ArchiveListing> {
-  const compressed = await single(file, name, format);
+  const compressed = await single(file, name, format, signal);
   if (compressed !== null) return compressed;
   const head = await readAt(file, 0, FileSignature.headBytes);
   if (!listable.has(FileSignature.identify(head, name).id))

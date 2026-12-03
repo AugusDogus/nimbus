@@ -210,6 +210,19 @@ describe.skipIf(!installed)(
       expect(result.truncated).toBe("damaged");
     });
 
+    it("reads no xz index its footer places outside the file", async () => {
+      const xz = await Bun.file(at("Budget.csv.xz")).bytes();
+      const forged = new Uint8Array(xz);
+      // The footer's backward size, claiming a 16 MiB index in a file of a few hundred bytes.
+      new DataView(forged.buffer).setUint32(forged.length - 8, 0x3fffff, true);
+      await writeFile(at("forged.csv.xz"), forged);
+      expect(await listing("forged.csv.xz", "xz")).toEqual({
+        type: "compressed",
+        name: "forged.csv",
+        size: null,
+      });
+    });
+
     it("never hands bsdtar a file whose bytes are not an archive", async () => {
       expect(await listing("console.iso", "iso")).toEqual({
         type: "unreadable",
