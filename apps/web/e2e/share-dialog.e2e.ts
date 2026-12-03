@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { action, asMember, client, test } from "./helpers";
 
 const day = 24 * 60 * 60 * 1000;
@@ -187,4 +187,79 @@ test("someone with Admin on an item sees a link another account made to it, by w
   } finally {
     await memberContext.close();
   }
+});
+
+/** A finger dragged straight down by `distance` from `y` (from the middle of `on` by default). */
+async function dragDown(page: Page, on: Locator, distance: number, y?: number) {
+  const box = await on.boundingBox();
+  if (!box) throw new Error("Nothing to drag.");
+  const cdp = await page.context().newCDPSession(page);
+  const x = Math.round(box.x + box.width / 2);
+  const from = Math.round(y ?? box.y + box.height / 2);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x, y: from }],
+  });
+  for (let step = 1; step <= 12; step++)
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x, y: Math.round(from + (distance * step) / 12) }],
+    });
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+  await cdp.detach();
+}
+
+test("on a phone the share sheet swipes down to close, scrolls without closing, and asks before a swipe discards changes", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "The share dialog is a sheet in a narrow window.");
+  const folder = `sheet-${randomUUID().slice(0, 8)}`;
+  const rpc = await client(context);
+  await rpc.files.createFolder.mutate({ name: folder });
+  // Enough links that the sheet's body scrolls.
+  for (let index = 0; index < 12; index++)
+    await rpc.shares.create.mutate({ path: folder, expiresAt: null });
+  await page.goto("/");
+
+  let sheet = await openSharing(page, folder, isMobile);
+  const body = sheet.getByRole("list", { name: "Links", exact: true });
+  await body.getByRole("listitem").last().scrollIntoViewIfNeeded();
+  const scroller = body.locator(
+    "xpath=ancestor::div[contains(@class,'overflow-y-auto')][1]",
+  );
+  const scrolled = await scroller.evaluate((element) => element.scrollTop);
+  expect(scrolled).toBeGreaterThan(0);
+  // A drag down inside the scrolled body scrolls it back, and the sheet stays.
+  await dragDown(page, scroller, 120);
+  await expect(sheet).toBeVisible();
+  expect(await scroller.evaluate((element) => element.scrollTop)).toBeLessThan(
+    scrolled,
+  );
+  // From the handle, it closes.
+  const handle = sheet.locator('[data-slot="drawer-swipe-handle"]');
+  await dragDown(page, handle, 400);
+  await expect(sheet).toBeHidden();
+
+  sheet = await openSharing(page, folder, isMobile);
+  await sheet.getByRole("button", { name: "New link", exact: true }).click();
+  await sheet.getByRole("button", { name: "Upload", exact: true }).click();
+  const note = sheet.getByLabel("Note for uploaders", { exact: true });
+  await note.fill("Hi");
+  await dragDown(page, sheet.locator('[data-slot="drawer-swipe-handle"]'), 400);
+  const ask = page.getByRole("alertdialog", { name: "Discard your changes?" });
+  await expect(ask).toBeVisible();
+  await ask.getByRole("button", { name: "Keep editing", exact: true }).click();
+  await expect(ask).toBeHidden();
+  await expect(note).toHaveValue("Hi");
+  await dragDown(page, sheet.locator('[data-slot="drawer-swipe-handle"]'), 400);
+  await ask.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(sheet).toBeHidden();
+  expect(
+    (await rpc.shares.list.query()).filter((share) => share.path === folder),
+  ).toHaveLength(12);
 });
