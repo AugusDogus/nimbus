@@ -3,6 +3,7 @@ import type { DriveStore, ShareMode } from "@nimbus/api/drive-store";
 import { DriveFile } from "@nimbus/api/drive-file";
 import { safePath } from "@nimbus/api/file-operations";
 import { ContentDisposition } from "@/server/content-disposition";
+import { EditLimits } from "@/lib/edit-limits";
 import { FileInspection } from "@/lib/file-inspection";
 import { FileKind } from "@/lib/file-kind";
 import { FileSignature } from "@/lib/file-signature";
@@ -22,7 +23,8 @@ import { SharePolicy } from "@/server/share-policy";
 /**
  * What the inspect endpoints answer: `?path=` alone an archive's entries, `&bytes=<n>` a file's
  * first bytes for a hex view, and `&entry=<name>` one file out of an archive, shown inline when
- * it is text or an image, or with `&download=1` as a download.
+ * it is text or an image, or with `&download=1` as a download. A file compressed on its own
+ * holds one file, which any entry name answers with.
  */
 type Target =
   | { type: "archive" }
@@ -233,18 +235,34 @@ async function respond(
       } satisfies FileInspection,
       { headers },
     );
-  const entryName = path.posix.basename(wanted.name);
+  const compressed = await ArchiveContents.single(file, name, kind.format);
+  // A compressed file's inner name comes from its own header, never from the request.
+  const entryName = compressed?.name ?? path.posix.basename(wanted.name);
   const inline = wanted.download ? null : inlineType(entryName);
   if (!wanted.download && inline === null)
     return json(415, "Only text and images in an archive can be shown here.");
-  const { bytes } = await ArchiveContents.entry(
-    file,
-    wanted.name,
-    request.signal,
-  );
+  // Text shows its first part, as a file's own preview does; all of it is a download.
+  const firstBytes =
+    inline !== null && FileInspection.entryView(entryName) === "text"
+      ? EditLimits.open
+      : null;
+  const { bytes, complete } =
+    compressed === null
+      ? await ArchiveContents.entry(
+          file,
+          wanted.name,
+          request.signal,
+          firstBytes,
+        )
+      : await ArchiveContents.decompress(file, request.signal, firstBytes);
   return new Response(new Uint8Array(bytes), {
+    // More follows that was not read: its whole size is unknown.
+    status: complete ? 200 : 206,
     headers: {
       ...headers,
+      ...(complete
+        ? {}
+        : { "Content-Range": `bytes 0-${bytes.byteLength - 1}/*` }),
       "Content-Type": inline ?? "application/octet-stream",
       "Content-Disposition": ContentDisposition.header(
         inline === null ? "attachment" : "inline",

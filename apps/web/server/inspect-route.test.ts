@@ -5,10 +5,14 @@ import path from "node:path";
 import { getAccess } from "@nimbus/api/access";
 import type { Share, ShareMode } from "@nimbus/api/drive-store";
 import { createTestDriveStore } from "@nimbus/api/testing";
+import { EditLimits } from "@/lib/edit-limits";
 import { FileInspection } from "@/lib/file-inspection";
 import { InspectRoute } from "./inspect-route";
 
-const bsdtar = Bun.which("bsdtar") !== null && Bun.which("prlimit") !== null;
+const bsdtar =
+  Bun.which("bsdtar") !== null &&
+  Bun.which("bsdcat") !== null &&
+  Bun.which("prlimit") !== null;
 
 describe("the inspect endpoint", () => {
   let root: string;
@@ -37,6 +41,14 @@ describe("the inspect endpoint", () => {
         { cwd: source },
       );
       expect(await child.exited).toBe(0);
+      await writeFile(
+        path.join(root, "Budget.csv.gz"),
+        Bun.gzipSync(Buffer.from("a,b\n")),
+      );
+      await writeFile(
+        path.join(root, "log.txt.gz"),
+        Bun.gzipSync(Buffer.alloc(EditLimits.open + 10, "x")),
+      );
     }
   });
   afterEach(async () => {
@@ -175,6 +187,38 @@ describe("the inspect endpoint", () => {
       expect(
         (await ask("&entry=Design%2Fnotes.txt", cookieOf(listed))).status,
       ).toBe(200);
+    });
+
+    test("shows the file a compressed file holds by its own name, and downloads it", async () => {
+      const { ask } = await inspecting("Budget.csv.gz", null);
+      // The name asked for does not matter; the header and the archive's name decide.
+      const shown = await ask("&entry=photo.png");
+      expect(shown.status).toBe(200);
+      expect(shown.headers.get("content-type")).toBe(
+        "text/plain; charset=utf-8",
+      );
+      expect(shown.headers.get("content-disposition")).toContain("Budget.csv");
+      expect(await shown.text()).toBe("a,b\n");
+      const download = await ask("&entry=Budget.csv&download=1");
+      expect(download.headers.get("content-disposition")).toStartWith(
+        "attachment",
+      );
+      expect(await download.text()).toBe("a,b\n");
+    });
+
+    test("shows a long text's first part, and says more follows", async () => {
+      const { ask } = await inspecting("log.txt.gz", null);
+      const shown = await ask("&entry=log.txt");
+      expect(shown.status).toBe(206);
+      expect(shown.headers.get("content-range")).toBe(
+        `bytes 0-${EditLimits.open - 1}/*`,
+      );
+      expect((await shown.arrayBuffer()).byteLength).toBe(EditLimits.open);
+      const download = await ask("&entry=log.txt&download=1");
+      expect(download.status).toBe(200);
+      expect((await download.arrayBuffer()).byteLength).toBe(
+        EditLimits.open + 10,
+      );
     });
   });
 });
