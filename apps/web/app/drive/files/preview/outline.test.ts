@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { odp, odt, pptx } from "@/e2e/office-files";
+import { doc, odp, odt, ppt, pptx } from "@/e2e/office-files";
 import { Outline } from "./outline";
 
 const ready = (outline: Outline) => {
@@ -73,6 +73,33 @@ describe("Outline.read", () => {
         ],
       },
     ]);
+  });
+
+  it("reads Word and PowerPoint 97-2003 files as paragraphs and slides", () => {
+    expect(ready(Outline.read(doc("Budget\rNotes\r"), "doc")).sections).toEqual(
+      [
+        {
+          title: null,
+          blocks: [
+            { type: "paragraph", text: "Budget" },
+            { type: "paragraph", text: "Notes" },
+          ],
+        },
+      ],
+    );
+    expect(ready(Outline.read(ppt(), "ppt")).sections).toEqual([
+      {
+        title: "Budget",
+        blocks: [
+          { type: "paragraph", text: "Notes" },
+          { type: "paragraph", text: "for Sam" },
+          { type: "paragraph", text: "Box text" },
+        ],
+      },
+    ]);
+    expect(Outline.read(doc("Hidden\r", { encrypted: true }), "doc")).toEqual({
+      type: "encrypted",
+    });
   });
 
   it("calls a package without its main part damaged", () => {

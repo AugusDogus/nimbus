@@ -1,10 +1,13 @@
+import { LegacySlides } from "./legacy-slides";
+import { LegacyWord } from "./legacy-word";
 import { OfficePackage } from "./office-package";
 import { Rtf } from "./rtf";
 import { XmlTree, type XmlElement } from "./xml-tree";
 
 /**
- * A document's text and pictures in reading order, without its layout: what slides (pptx, odp)
- * and OpenDocument text (odt) previews show. Each section is a slide, or the whole document.
+ * A document's text and pictures in reading order, without its layout: what slides (pptx, odp,
+ * ppt) and text document (odt, rtf, doc) previews show. Each section is a slide, or the whole
+ * document. Word and PowerPoint 97-2003 files give their text only.
  */
 export type Block =
   | { type: "heading"; level: number; text: string }
@@ -15,7 +18,7 @@ export type Block =
 
 export type Section = { title: string | null; blocks: Block[] };
 
-export type OutlineFormat = "pptx" | "odp" | "odt" | "rtf";
+export type OutlineFormat = "pptx" | "odp" | "odt" | "rtf" | "doc" | "ppt";
 
 export type Outline =
   | {
@@ -26,6 +29,7 @@ export type Outline =
       moreSections: boolean;
     }
   | { type: "too-large" }
+  | { type: "encrypted" }
   | { type: "damaged" };
 
 export const OUTLINE_LIMITS = { sections: 500, blocks: 20_000 } as const;
@@ -235,7 +239,7 @@ function odt(files: Record<string, Uint8Array>): Section[] {
 }
 
 const readers: Record<
-  Exclude<OutlineFormat, "rtf">,
+  "pptx" | "odp" | "odt",
   (files: Record<string, Uint8Array>) => Section[]
 > = {
   pptx,
@@ -243,7 +247,50 @@ const readers: Record<
   odt,
 };
 
+/** Sections cut to the outline's limits. */
+function bounded(all: Section[]) {
+  let budget: number = OUTLINE_LIMITS.blocks;
+  const sections = all.slice(0, OUTLINE_LIMITS.sections).map((section) => {
+    const blocks = section.blocks.slice(0, Math.max(0, budget));
+    budget -= blocks.length;
+    return { ...section, blocks };
+  });
+  return {
+    sections,
+    moreSections:
+      all.length > OUTLINE_LIMITS.sections ||
+      all.reduce((count, section) => count + section.blocks.length, 0) >
+        OUTLINE_LIMITS.blocks,
+  };
+}
+
+const paragraphBlocks = (paragraphs: string[]): Block[] =>
+  paragraphs.map((text) => ({ type: "paragraph", text }));
+
 function read(bytes: Uint8Array, format: OutlineFormat): Outline {
+  if (format === "doc") {
+    const word = LegacyWord.read(bytes);
+    if (word.type !== "ready") return word;
+    return {
+      type: "ready",
+      ...bounded([{ title: null, blocks: paragraphBlocks(word.paragraphs) }]),
+      images: {},
+    };
+  }
+  if (format === "ppt") {
+    const slides = LegacySlides.read(bytes);
+    if (slides.type !== "ready") return slides;
+    return {
+      type: "ready",
+      ...bounded(
+        slides.slides.map((slide) => ({
+          title: slide.title,
+          blocks: paragraphBlocks(slide.paragraphs),
+        })),
+      ),
+      images: {},
+    };
+  }
   if (format === "rtf") {
     const rtf = Rtf.read(bytes);
     if (rtf.type !== "ready") return rtf;
@@ -259,12 +306,7 @@ function read(bytes: Uint8Array, format: OutlineFormat): Outline {
   if (unpacked.type !== "ready") return unpacked;
   try {
     const all = readers[format](unpacked.files);
-    let budget: number = OUTLINE_LIMITS.blocks;
-    const sections = all.slice(0, OUTLINE_LIMITS.sections).map((section) => {
-      const blocks = section.blocks.slice(0, Math.max(0, budget));
-      budget -= blocks.length;
-      return { ...section, blocks };
-    });
+    const { sections, moreSections } = bounded(all);
     const images: Record<string, { mime: string; bytes: Uint8Array }> = {};
     for (const section of sections)
       for (const block of section.blocks) {
@@ -285,10 +327,7 @@ function read(bytes: Uint8Array, format: OutlineFormat): Outline {
         ),
       })),
       images,
-      moreSections:
-        all.length > OUTLINE_LIMITS.sections ||
-        all.reduce((count, section) => count + section.blocks.length, 0) >
-          OUTLINE_LIMITS.blocks,
+      moreSections,
     };
   } catch (error) {
     if (error instanceof Refusal) return { type: error.reason };

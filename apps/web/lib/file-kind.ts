@@ -34,6 +34,7 @@ export type CodeLanguage =
 
 /** Office documents, read and drawn in the browser from their own bytes. */
 export type OfficeFormat =
+  | "doc"
   | "docx"
   | "odt"
   | "rtf"
@@ -41,10 +42,13 @@ export type OfficeFormat =
   | "xlsm"
   | "xls"
   | "ods"
+  | "ppt"
   | "pptx"
   | "odp";
 
 const officeMime: Record<OfficeFormat, string> = {
+  doc: "application/msword",
+  ppt: "application/vnd.ms-powerpoint",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   xlsm: "application/vnd.ms-excel.sheet.macroEnabled.12",
@@ -150,6 +154,7 @@ const byExtension: Record<string, FileKind> = {
   otf: font("font/otf"),
   woff: font("font/woff"),
   woff2: font("font/woff2"),
+  doc: { type: "office", format: "doc" },
   docx: { type: "office", format: "docx" },
   xlsx: { type: "office", format: "xlsx" },
   xlsm: { type: "office", format: "xlsm" },
@@ -157,6 +162,9 @@ const byExtension: Record<string, FileKind> = {
   ods: { type: "office", format: "ods" },
   odt: { type: "office", format: "odt" },
   rtf: { type: "office", format: "rtf" },
+  ppt: { type: "office", format: "ppt" },
+  // A presentation saved to open as a show.
+  pps: { type: "office", format: "ppt" },
   pptx: { type: "office", format: "pptx" },
   odp: { type: "office", format: "odp" },
   md: { type: "markdown" },

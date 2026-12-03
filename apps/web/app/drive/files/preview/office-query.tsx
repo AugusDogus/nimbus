@@ -7,6 +7,7 @@ import { Unavailable } from "./file-preview";
 export type OfficeResult<T> =
   | { type: "ready"; value: T }
   | { type: "too-large" }
+  | { type: "encrypted" }
   | { type: "damaged" };
 
 /** Loads an office file's preview, and shows it, its loading, or why it cannot be shown. */
@@ -46,6 +47,13 @@ export function OfficeQuery<T>({
       <Unavailable>
         This document is too large to preview. Download it to open it on your
         device.
+      </Unavailable>
+    );
+  if (result.type === "encrypted")
+    return (
+      <Unavailable>
+        This document is protected with a password. Download it to open it on
+        your device.
       </Unavailable>
     );
   if (result.type === "damaged")

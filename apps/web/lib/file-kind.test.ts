@@ -290,6 +290,11 @@ describe("FileKind", () => {
       "application/vnd.oasis.opendocument.text",
     );
     expect(FileKind.of("Notes.rtf")).toEqual({ type: "office", format: "rtf" });
+    expect(FileKind.of("Notes.doc")).toEqual({ type: "office", format: "doc" });
+    expect(FileKind.of("Show.pps")).toEqual({ type: "office", format: "ppt" });
+    expect(FileKind.previewContentType(FileKind.of("Deck.ppt"))).toBe(
+      "application/vnd.ms-powerpoint",
+    );
   });
 
   it("offers thumbnails only for raster images, PDFs and videos", () => {

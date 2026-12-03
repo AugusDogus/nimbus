@@ -158,11 +158,25 @@ function SectionView({
   );
 }
 
-function OutlineBody({ outline, slides }: { outline: Ready; slides: boolean }) {
+function OutlineBody({
+  outline,
+  slides,
+  textOnly,
+}: {
+  outline: Ready;
+  slides: boolean;
+  /** Whether only the text could be read, which is said above it. */
+  textOnly: boolean;
+}) {
   const pictures = outline.images;
   return (
     <div className={PreviewShape.frame} data-preview-scroll>
       <div className="mx-auto flex max-w-3xl flex-col gap-4 p-4 text-sm">
+        {textOnly && (
+          <p className="text-xs text-muted-foreground">
+            Text only. Formatting and pictures are not shown.
+          </p>
+        )}
         {outline.sections.map((section, index) => (
           <SectionView
             key={index}
@@ -183,8 +197,8 @@ function OutlineBody({ outline, slides }: { outline: Ready; slides: boolean }) {
 }
 
 /**
- * Slides (pptx, odp), OpenDocument text (odt) or RTF as their text and pictures in reading
- * order, without their layout. Text renders as text, so Find in page works.
+ * Slides (pptx, odp, ppt), OpenDocument text (odt), RTF or Word 97-2003 documents (doc) as
+ * their text and pictures in reading order, without their layout. Text renders as text, so Find in page works.
  */
 export default function OutlineView({
   url,
@@ -200,7 +214,8 @@ export default function OutlineView({
       render={(outline) => (
         <OutlineBody
           outline={outline}
-          slides={format === "pptx" || format === "odp"}
+          slides={format === "pptx" || format === "odp" || format === "ppt"}
+          textOnly={format === "doc" || format === "ppt"}
         />
       )}
     />

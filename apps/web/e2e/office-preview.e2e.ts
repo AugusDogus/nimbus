@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type FrameLocator, type Page } from "@playwright/test";
 import { client, origin, test } from "./helpers";
-import { docx, odp, odt, pptx, rtf, workbook } from "./office-files";
+import { doc, docx, odp, odt, ppt, pptx, rtf, workbook } from "./office-files";
 import { dataRoot } from "./pdf-files";
 
 async function docxFolder(context: Parameters<typeof client>[0]) {
@@ -304,6 +304,70 @@ test("RTF documents preview as their text and pictures", async ({
       picture.evaluate((image: HTMLImageElement) => image.naturalWidth),
     )
     .toBe(400);
+});
+
+test("Word and PowerPoint 97-2003 files preview as their text", async ({
+  page,
+  context,
+}) => {
+  const { folder } = await docxFolder(context);
+  const directory = path.join(await dataRoot(), folder);
+  await writeFile(
+    path.join(directory, "Notes.doc"),
+    doc("Quarterly budget\rDesign came in under plan.\r"),
+  );
+  await writeFile(path.join(directory, "Deck.ppt"), ppt());
+  for (const [name, expected] of [
+    ["Notes.doc", "Design came in under plan."],
+    ["Deck.ppt", "Box text"],
+  ] as const) {
+    await page.goto(`/browse/${folder}`);
+    await page
+      .locator(`[data-entry-name="${name}"]`)
+      .filter({ visible: true })
+      .click();
+    const preview = page.getByRole("dialog", { name, exact: true });
+    await expect(preview.getByText(expected)).toBeVisible();
+    await expect(
+      preview.getByText("Text only. Formatting and pictures are not shown."),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+});
+
+test("preview-only and password links show a Word 97-2003 document's text", async ({
+  context,
+  browser,
+}) => {
+  const { folder, rpc } = await docxFolder(context);
+  await writeFile(
+    path.join(await dataRoot(), folder, "Notes.doc"),
+    doc("Quarterly budget\r"),
+  );
+  const viewOnly = await rpc.shares.create.mutate({
+    path: `${folder}/Notes.doc`,
+    expiresAt: null,
+    mode: "view",
+  });
+  const locked = await rpc.shares.create.mutate({
+    path: `${folder}/Notes.doc`,
+    expiresAt: null,
+    password: "link-password-42",
+  });
+  const visitor = await browser.newContext({
+    storageState: { cookies: [], origins: [] },
+  });
+  try {
+    const page = await visitor.newPage();
+    await page.goto(`/s/${viewOnly.token}`);
+    await expect(page.getByText("Quarterly budget")).toBeVisible();
+    await page.goto(`/s/${locked.token}`);
+    await page.getByLabel("Password", { exact: true }).fill("link-password-42");
+    await page.getByRole("button", { name: "Unlock", exact: true }).click();
+    await expect(page.getByText("Quarterly budget")).toBeVisible();
+  } finally {
+    await visitor.close();
+  }
 });
 
 test("a preview-only link shows slides", async ({ context, browser }) => {
