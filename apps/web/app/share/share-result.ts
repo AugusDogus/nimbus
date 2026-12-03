@@ -68,6 +68,10 @@ export const ShareResult = {
       ? result.entry.name.replace(/^(.+)\.[^.\s]+$/, "$1")
       : null;
   },
+  /** Whether the page previews a file, with the preview's own code, rather than a listing. */
+  previewsFile(result: ShareResult): boolean {
+    return result.kind === "open" && result.entry.type === "file";
+  },
 } as const;
 
 /** The share endpoint for `token`, listing the folder `path` inside it. */

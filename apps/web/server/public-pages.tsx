@@ -15,6 +15,9 @@ import * as fileRequestRoute from "./routes/file-request";
 import * as shareRoute from "./routes/share";
 import { SecurityHeaders, type SecurityMode } from "./security-headers";
 
+/** The module of a file's preview, which the share page loads with `import()`. */
+const filePreviewModule = "app/drive/files/preview/file-preview.tsx";
+
 /** The token of a public page address, `/<prefix>/<token>`, decoded once as the router did. */
 function tokenAt(pathname: string, prefix: string): string | null {
   const match = new RegExp(`^/${prefix}/([^/]+)/?$`).exec(pathname);
@@ -86,6 +89,10 @@ export const PublicPages = {
         {
           data: { token: shareToken, result },
           content: <PublicShare token={shareToken} />,
+          // A file's preview code comes with the page, which hydrates only once it is here.
+          preloads: ShareResult.previewsFile(result)
+            ? shell.lazyPreloads(filePreviewModule, "share")
+            : "",
           // Browsers name a printout or a saved page after it. Nothing is named before a
           // locked link is unlocked.
           title: ShareResult.title(result),
@@ -113,6 +120,7 @@ export const PublicPages = {
           data: { token: requestToken, result },
           content: <FileRequestUpload token={requestToken} />,
           title: null,
+          preloads: "",
         },
       );
     }
@@ -121,7 +129,8 @@ export const PublicPages = {
 
   /**
    * A page rendered from `content` through the template and entry `name`, carrying `data` for
-   * the browser to hydrate with and any `cookies` its first answer set.
+   * the browser to hydrate with, `preloads` for code it loads at once and any `cookies` its first
+   * answer set.
    */
   async page(
     name: PublicPageName,
@@ -133,7 +142,13 @@ export const PublicPages = {
       data,
       content,
       title,
-    }: { data: unknown; content: ReactNode; title: string | null },
+      preloads,
+    }: {
+      data: unknown;
+      content: ReactNode;
+      title: string | null;
+      preloads: string;
+    },
   ): Promise<{ html: string; headers: Headers }> {
     // Waits for lazy parts such as the theme styles, which `renderToString` would leave for the
     // browser, logging a recoverable error as it hydrates.
@@ -146,7 +161,7 @@ export const PublicPages = {
     const html = await shell.publicHtml(
       name,
       nonce,
-      `<script type="application/json" id="${publicPageElementId}" nonce="${nonce}">${inlineJson(data)}</script>`,
+      `<script type="application/json" id="${publicPageElementId}" nonce="${nonce}">${inlineJson(data)}</script>${preloads}`,
       markup,
       title,
     );

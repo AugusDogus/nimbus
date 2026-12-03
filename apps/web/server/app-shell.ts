@@ -48,6 +48,11 @@ export type AppShell = {
     markup: string,
     title: string | null,
   ): Promise<string>;
+  /**
+   * Preload tags for the code `source`, a module the public page `name` loads with `import()`,
+   * needs beyond the page's entry; "" in development.
+   */
+  lazyPreloads(source: string, name: PublicPageName): string;
   /** The `<link rel="stylesheet">` tags of the app, for pages the server renders itself. */
   stylesheets(nonce: string): Promise<string>;
   /** A client file such as a script or icon, or null when there is none at that path. */
@@ -158,6 +163,7 @@ async function production(earlierBuilds: string[]): Promise<AppShell> {
       ),
     publicHtml: async (name, nonce, head, markup, title) =>
       compose(publicTemplates.get(name) ?? "", nonce, head, markup, title),
+    lazyPreloads: (source, name) => preloads.lazyModule(source, `${name}.html`),
     stylesheets: async (nonce) => fill(styles, nonce),
     file: async (request, pathname) => {
       const file = files.get(pathname);
@@ -213,6 +219,7 @@ async function development(vite: string): Promise<AppShell> {
         markup,
         title,
       ),
+    lazyPreloads: () => "",
     stylesheets: async (nonce) => stylesheets(nonce),
     file: async (request, pathname) => {
       const url = new URL(request.url);

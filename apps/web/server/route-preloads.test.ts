@@ -72,4 +72,32 @@ describe("RoutePreloads", () => {
   test("names nothing for addresses outside the app", () => {
     expect(preloads.links("/nowhere/at/all", [])).toBe("");
   });
+
+  test("lists what a lazily loaded module needs beyond a page's own entry", () => {
+    const shared = RoutePreloads.fromManifest(
+      {
+        "share.html": { file: "assets/share.js", imports: ["_react.js"] },
+        "_react.js": { file: "assets/react.js" },
+        "_ui.js": { file: "assets/ui.js", imports: ["_react.js"] },
+        "app/preview.tsx": {
+          file: "assets/preview.js",
+          imports: ["_react.js", "_ui.js"],
+        },
+      },
+      [],
+    );
+    expect(
+      [
+        ...shared
+          .lazyModule("app/preview.tsx", "share.html")
+          .matchAll(/<link rel="modulepreload" crossorigin href="([^"]+)">/g),
+      ].map((match) => match[1]),
+    ).toEqual(["/assets/preview.js", "/assets/ui.js"]);
+    expect(
+      RoutePreloads.fromRouteFiles([]).lazyModule(
+        "app/preview.tsx",
+        "share.html",
+      ),
+    ).toBe("");
+  });
 });

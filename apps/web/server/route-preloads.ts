@@ -31,6 +31,11 @@ export type RoutePreloads = {
    * requests the page will make first, such as its folder listing.
    */
   links(pathname: string, data: readonly string[]): string;
+  /**
+   * `<link rel="modulepreload">` tags for the code that `source`, a module loaded with
+   * `import()`, needs beyond what the page from the HTML entry `entry` loads; "" without a build.
+   */
+  lazyModule(source: string, entry: string): string;
 };
 
 function kindOf(file: string): PageKind {
@@ -49,6 +54,9 @@ const routePrefix = "routes/";
  */
 const entryIconsModule = "app/drive/files/file-icon-theme.tsx";
 const splitSuffix = "?tsr-split=component";
+
+const modulePreload = (file: string) =>
+  `<link rel="modulepreload" crossorigin href="/${file}">`;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -179,10 +187,18 @@ export const RoutePreloads = {
             (href) =>
               `<link rel="preload" as="fetch" crossorigin href="${href}">`,
           ),
-          ...route.chunks.map(
-            (file) => `<link rel="modulepreload" crossorigin href="/${file}">`,
-          ),
+          ...route.chunks.map(modulePreload),
         ].join("");
+      },
+      lazyModule(source, entryFile) {
+        const own = new Set<string>();
+        collect(entryFile, own);
+        const files = new Set<string>();
+        collect(source, files);
+        return [...files]
+          .filter((file) => !own.has(file))
+          .map(modulePreload)
+          .join("");
       },
     };
   },

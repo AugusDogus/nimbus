@@ -60,7 +60,12 @@ export const AuthPages = {
       mode,
       createQueryClient(),
       [],
-      { data, content: <AuthScreen data={data} />, title: null },
+      {
+        data,
+        content: <AuthScreen data={data} />,
+        title: null,
+        preloads: "",
+      },
     );
     return { kind: "page", ...page };
   },
