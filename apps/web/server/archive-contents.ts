@@ -185,6 +185,12 @@ type Run =
   | { outcome: "timeout" };
 
 /**
+ * The arguments of a run, given the path of the archive's descriptor. Built as a function, not
+ * a template, so a name read from an archive is passed exactly as it is.
+ */
+type Args = (source: string) => readonly string[];
+
+/**
  * bsdtar or bsdcat under prlimit, reading the archive through this process's descriptor so a
  * file renamed over the path is never read. `onChunk` sees stdout as it comes and may stop the
  * run.
@@ -192,7 +198,7 @@ type Run =
 async function run(
   file: OpenedArchive,
   program: Program,
-  args: readonly string[],
+  args: Args,
   limits: { timeoutMs: number; cpuSeconds: number },
   signal: AbortSignal,
   onChunk: (chunk: Uint8Array) => "more" | "stop",
@@ -208,7 +214,7 @@ async function run(
       "--fsize=0",
       "--",
       tool(program),
-      ...args.map((arg) => arg.replace("{source}", source)),
+      ...args(source),
     ],
     {
       stdin: "ignore",
@@ -256,14 +262,14 @@ async function listEntries(file: OpenedArchive, signal: AbortSignal) {
       run(
         file,
         "bsdtar",
-        [
+        (source) => [
           "-cf",
           "-",
           "--format",
           "mtree",
           "--options",
           "!all,type,size,time",
-          "@{source}",
+          `@${source}`,
         ],
         { timeoutMs: listMs, cpuSeconds: 10 },
         signal,
@@ -465,7 +471,7 @@ export type Extracted = { bytes: Buffer; complete: boolean };
 async function extract(
   file: OpenedArchive,
   program: Program,
-  args: readonly string[],
+  args: Args,
   signal: AbortSignal,
   firstBytes: number | null,
 ): Promise<Extracted> {
@@ -533,7 +539,7 @@ async function entry(
   return extract(
     file,
     "bsdtar",
-    ["-x", "-O", "-q", "-f", "{source}", "--", literalPattern(entry)],
+    (source) => ["-x", "-O", "-q", "-f", source, "--", literalPattern(entry)],
     signal,
     firstBytes,
   );
@@ -556,7 +562,7 @@ async function decompress(
     throw new ArchiveEntryRefused(
       "This file is not compressed in a format Nimbus can decompress.",
     );
-  return extract(file, "bsdcat", ["{source}"], signal, firstBytes);
+  return extract(file, "bsdcat", (source) => [source], signal, firstBytes);
 }
 
 /**

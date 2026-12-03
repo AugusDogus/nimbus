@@ -193,6 +193,27 @@ describe.skipIf(!installed)(
       ).rejects.toBeInstanceOf(ArchiveEntryRefused);
     });
 
+    it("reads out an entry whose name looks like an argument placeholder", async () => {
+      const source = at("placeholder");
+      await mkdir(source);
+      await writeFile(path.join(source, "{source}.txt"), "Budget\n");
+      await shell(
+        [
+          "bsdtar",
+          "-cf",
+          at("placeholder.zip"),
+          "--format",
+          "zip",
+          "{source}.txt",
+        ],
+        source,
+      );
+      const { bytes } = await opened("placeholder.zip", (file) =>
+        ArchiveContents.entry(file, "{source}.txt", signal()),
+      );
+      expect(bytes.toString()).toBe("Budget\n");
+    });
+
     it("reads only an entry's first bytes when asked for no more", async () => {
       expect(
         await opened("files.zip", (file) =>
