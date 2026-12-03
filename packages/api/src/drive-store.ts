@@ -127,6 +127,8 @@ export type DriveStore = {
   removeGroup(id: string): Promise<void>;
   createShare(share: Share): Promise<void>;
   getShare(token: string): Promise<Share | null>;
+  /** The live link with this id, whoever made it. */
+  shareById(id: string): Promise<Share | null>;
   listShares(userId: string): Promise<Share[]>;
   updateShare(
     id: string,

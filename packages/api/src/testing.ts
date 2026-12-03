@@ -113,6 +113,9 @@ export function createTestDriveStore() {
     async getShare(token) {
       return shares.get(token) ?? null;
     },
+    async shareById(id) {
+      return [...shares.values()].find((share) => share.id === id) ?? null;
+    },
     async listShares(userId) {
       return [...shares.values()].filter((share) => share.createdBy === userId);
     },

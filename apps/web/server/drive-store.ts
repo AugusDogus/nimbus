@@ -398,6 +398,12 @@ export function createDriveStore(database: Database): DriveStore {
         )[0] ?? null
       );
     },
+    async shareById(id) {
+      return (
+        (await database.select().from(shares).where(eq(shares.id, id)))[0] ??
+        null
+      );
+    },
     async listShares(userId) {
       return database.select().from(shares).where(eq(shares.createdBy, userId));
     },

@@ -272,6 +272,18 @@ test("a refunded claim frees one download, and claims racing refunds never excee
   expect(await count()).toBe(0);
 });
 
+test("a live link is found by its id whoever made it, and not once turned off", async () => {
+  await store.createShare(share("found", "docs"));
+  expect(await store.shareById("found")).toMatchObject({
+    id: "found",
+    path: "docs",
+    createdBy: "owner",
+  });
+  expect(await store.shareById("missing")).toBeNull();
+  await store.revokeShare("found", "owner");
+  expect(await store.shareById("found")).toBeNull();
+});
+
 test("only a link's creator can change its settings", async () => {
   await store.createShare({ ...share("limited", "docs"), maxDownloads: 2 });
   const settings = {
