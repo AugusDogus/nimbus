@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { FileListing } from "@nimbus/api/file-listing";
 import {
+  arrived,
   asMember,
   client,
   login,
@@ -9,6 +10,7 @@ import {
   origin,
   password,
   test,
+  watchArrivals,
   whenCanCreate,
 } from "./helpers";
 
@@ -36,33 +38,6 @@ const newButton = (page: Page, isMobile: boolean) =>
 
 const newItem = (page: Page, isMobile: boolean, name: string) =>
   page.getByRole(isMobile ? "button" : "menuitem", { name, exact: true });
-
-/** Records, across in-app navigation, each item highlighted as just arrived. */
-async function watchArrivals(page: Page) {
-  await page.evaluate(() => {
-    const seen = new Set<string>();
-    Object.assign(window, { arrivedNames: seen });
-    const note = () => {
-      for (const row of document.querySelectorAll(
-        "[data-arrived][data-entry-name]",
-      ))
-        seen.add(row.getAttribute("data-entry-name") ?? "");
-    };
-    new MutationObserver(note).observe(document.body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ["data-arrived"],
-    });
-  });
-}
-
-const arrived = (page: Page) =>
-  page.evaluate(() =>
-    "arrivedNames" in window && window.arrivedNames instanceof Set
-      ? [...window.arrivedNames].map(String)
-      : [],
-  );
 
 async function names(context: BrowserContext, path: string) {
   const rpc = await client(context);

@@ -163,8 +163,8 @@ export function FilesShell({ session, children }: FilesShellProps) {
   const actions = useFileActions({ currentPath, includeStats });
   const upload = useUploads();
   const navigate = useNavigate();
-  // Off a folder, New's work lands in the Files home: the page goes there, and what arrives is
-  // highlighted as it shows.
+  // Off a folder, New's work lands in the Files home: the page goes there, scrolls to what arrives
+  // and highlights it (see `Arrivals`).
   const goHome = useCallback(() => {
     if (newTarget.kind === "home")
       void navigate({ href: fileHref(newTarget.path) });
@@ -175,7 +175,7 @@ export function FilesShell({ session, children }: FilesShellProps) {
         void upload.uploadFiles(
           collected,
           { path, userId: session.user.id },
-          arrive ? Arrivals.record : undefined,
+          arrive ? Arrivals.batch() : undefined,
         );
     },
     [upload, session],
@@ -198,7 +198,7 @@ export function FilesShell({ session, children }: FilesShellProps) {
       if (newPath === null) return;
       await actions.createFolder(name, newPath);
       if (newTarget.kind !== "home") return;
-      Arrivals.record([[newPath, name].filter(Boolean).join("/")]);
+      Arrivals.batch()([[newPath, name].filter(Boolean).join("/")]);
       goHome();
     },
     [actions, newPath, newTarget, goHome],

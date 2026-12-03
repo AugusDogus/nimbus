@@ -349,3 +349,30 @@ export async function chooseView(
   await drawer.getByRole("button", { name: view, exact: true }).click();
   await expect(drawer).toBeHidden();
 }
+
+/** Records, across in-app navigation, each item highlighted as just arrived. */
+export async function watchArrivals(page: Page) {
+  await page.evaluate(() => {
+    const seen = new Set<string>();
+    Object.assign(window, { arrivedNames: seen });
+    const note = () => {
+      for (const row of document.querySelectorAll(
+        "[data-arrived][data-entry-name]",
+      ))
+        seen.add(row.getAttribute("data-entry-name") ?? "");
+    };
+    new MutationObserver(note).observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["data-arrived"],
+    });
+  });
+}
+
+export const arrived = (page: Page) =>
+  page.evaluate(() =>
+    "arrivedNames" in window && window.arrivedNames instanceof Set
+      ? [...window.arrivedNames].map(String)
+      : [],
+  );
