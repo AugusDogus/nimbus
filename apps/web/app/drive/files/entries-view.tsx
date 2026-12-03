@@ -1,6 +1,7 @@
 import { MoveUp } from "./move-up";
 import { lazyComponent } from "@/components/lazy-component";
 import { useNavigate } from "@tanstack/react-router";
+import { useReducedMotion } from "motion/react";
 import {
   useCallback,
   useEffect,
@@ -9,6 +10,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -19,6 +21,7 @@ import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { Device } from "@/lib/device";
 import { EntryMenu, EntryMenuHost, type EntryMenuTarget } from "./entry-menu";
+import { Arrivals } from "./arrivals";
 import { EntryRow, type EntryRowHandlers } from "./entry-row";
 import { EditEntryDialog, type EntryDialog } from "./entry-dialogs";
 import { commandFor, typeaheadMatch } from "./entry-keys";
@@ -183,6 +186,32 @@ export function EntriesView({
     scrollerKey: compact,
   });
   const pendingFocus = useRef<string | null>(null);
+
+  // What New just made scrolls into view where this listing first shows it, and is highlighted
+  // as it comes. A frame later, once a grid has measured its columns and a page it opened on has
+  // set its scroll.
+  const arrivals = useSyncExternalStore(
+    Arrivals.subscribe,
+    Arrivals.version,
+    Arrivals.version,
+  );
+  const currentLayout = useRef(layout);
+  useLayoutEffect(() => {
+    currentLayout.current = layout;
+  }, [layout]);
+  const { showRow } = virtual;
+  const still = useReducedMotion() ?? false;
+  useEffect(() => {
+    if (stale || Arrivals.toShow(layout.entries) < 0) return;
+    const frame = requestAnimationFrame(() => {
+      const shown = currentLayout.current;
+      const index = Arrivals.toShow(shown.entries);
+      if (index < 0) return;
+      showRow(EntryLayout.rowOf(shown, index), still ? "instant" : "smooth");
+      Arrivals.shown();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [arrivals, layout, stale, showRow, still]);
   const typeahead = useRef<{
     text: string;
     timer: ReturnType<typeof setTimeout> | null;
@@ -557,6 +586,7 @@ export function EntriesView({
         canDrag={canDrag}
         selectionTargets={selected ? multiSelection : null}
         menuOpen={menu?.entry.path === entry.path}
+        arrived={Arrivals.has(entry.path)}
         actions={actions}
         handlers={handlers}
         renderName={renderName}

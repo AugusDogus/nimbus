@@ -169,6 +169,33 @@ export function useVirtualRows<T>({
     [geometry, update],
   );
 
+  /**
+   * Scroll `rowIndex` to the middle of the area below sticky content, unless it shows fully there
+   * already: to point out an item, where `revealRow` follows the keyboard.
+   */
+  const showRow = useCallback(
+    (rowIndex: number, behavior: ScrollBehavior) => {
+      const measured = geometry();
+      const row = layoutRef.current.rows[rowIndex];
+      if (!measured || !row) return;
+      const { scroller, offset, obstruction } = measured;
+      const top = offset + row.top;
+      const covered = Math.min(obstruction(), scroller.clientHeight / 2);
+      const visible = scroller.clientHeight - covered;
+      if (
+        top >= scroller.scrollTop + covered &&
+        top + row.height <= scroller.scrollTop + scroller.clientHeight
+      )
+        return;
+      scroller.scrollTo({
+        top: Math.max(0, top - covered - (visible - row.height) / 2),
+        behavior,
+      });
+      update();
+    },
+    [geometry, update],
+  );
+
   /** Rows that fit in the visible area, for PageUp and PageDown. */
   const rowsPerPage = useCallback(() => {
     const measured = geometry();
@@ -200,5 +227,5 @@ export function useVirtualRows<T>({
     [containerRef],
   );
 
-  return { range, revealRow, rowsPerPage, toLayout, scrollerRef };
+  return { range, revealRow, showRow, rowsPerPage, toLayout, scrollerRef };
 }

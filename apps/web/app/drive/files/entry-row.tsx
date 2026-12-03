@@ -1,5 +1,4 @@
 import { Check } from "lucide-react";
-import { Arrivals } from "./arrivals";
 import { FolderLink } from "./folder-link";
 import {
   memo,
@@ -66,6 +65,8 @@ type Props = {
   selectionTargets: readonly FileEntry[] | null;
   /** This row's actions menu is open. */
   menuOpen: boolean;
+  /** Its item just arrived here: highlighted once as it shows (see `Arrivals`). */
+  arrived: boolean;
   actions: ReturnType<typeof useFileActions>;
   handlers: EntryRowHandlers;
   top: number;
@@ -94,6 +95,7 @@ export const EntryRow = memo(function EntryRow({
   canDrag,
   selectionTargets,
   menuOpen,
+  arrived,
   actions,
   handlers,
   top,
@@ -240,8 +242,8 @@ export const EntryRow = memo(function EntryRow({
     "data-entry-name": entry.name,
     "data-entry-path": entry.path,
     "data-menu-open": menuOpen || undefined,
-    // Just moved or copied here: highlighted once as it shows, where it landed.
-    "data-arrived": Arrivals.has(entry.path) || undefined,
+    // Just moved, copied, uploaded or made here: highlighted once as it shows, where it landed.
+    "data-arrived": arrived || undefined,
     onClick: (event: MouseEvent<HTMLElement>) =>
       handlers.click(event, entry, index),
     onPointerDown: (event: PointerEvent<HTMLElement>) =>
