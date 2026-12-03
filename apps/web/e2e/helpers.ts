@@ -370,9 +370,16 @@ export async function watchArrivals(page: Page) {
   });
 }
 
-export const arrived = (page: Page) =>
+const arrived = (page: Page) =>
   page.evaluate(() =>
     "arrivedNames" in window && window.arrivedNames instanceof Set
       ? [...window.arrivedNames].map(String)
       : [],
   );
+
+/**
+ * `name` was highlighted as just arrived (see `watchArrivals`). The highlight may start a frame
+ * after its row shows, once the listing has scrolled to it.
+ */
+export const expectArrived = (page: Page, name: string) =>
+  expect.poll(() => arrived(page)).toContain(name);

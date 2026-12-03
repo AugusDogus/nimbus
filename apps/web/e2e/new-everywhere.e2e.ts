@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { FileListing } from "@nimbus/api/file-listing";
 import {
-  arrived,
+  expectArrived,
   asMember,
   client,
   login,
@@ -105,7 +105,7 @@ test("New folder off a folder creates it in Files and goes there to show it", as
   await expect(
     page.locator(`[data-entry-name="${name}"]`).filter({ visible: true }),
   ).toBeVisible();
-  expect(await arrived(page)).toContain(name);
+  await expectArrived(page, name);
   expect(await names(context, "")).toContain(name);
 });
 
@@ -151,7 +151,7 @@ test("Upload file off a folder uploads to Files with its progress, and goes ther
   await expect(
     page.locator(`[data-entry-name="${name}"]`).filter({ visible: true }),
   ).toBeVisible();
-  expect(await arrived(page)).toContain(name);
+  await expectArrived(page, name);
   expect(await names(context, "")).toContain(name);
 });
 
@@ -190,7 +190,7 @@ test("a member's New off a folder creates in their home, where their Files opens
     await expect(
       member.locator(`[data-entry-name="${name}"]`).filter({ visible: true }),
     ).toBeVisible();
-    expect(await arrived(member)).toContain(name);
+    await expectArrived(member, name);
     expect(await names(memberContext, home)).toContain(name);
   } finally {
     await memberContext.close();

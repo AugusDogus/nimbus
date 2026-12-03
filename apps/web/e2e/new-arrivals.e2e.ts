@@ -8,7 +8,7 @@ import {
 import type { UserPreferences } from "@nimbus/api/context";
 import { FileListing } from "@nimbus/api/file-listing";
 import {
-  arrived,
+  expectArrived,
   asMember,
   client,
   test,
@@ -104,7 +104,7 @@ async function expectShown(page: Page, name: string) {
       }),
     )
     .toBe(true);
-  expect(await arrived(page)).toContain(name);
+  await expectArrived(page, name);
 }
 
 test("New folder from Recent scrolls Files to it, far down a long home", async ({
@@ -220,7 +220,7 @@ test("Upload file at the end of a folder shows it clear of the upload's toast", 
     .locator('[data-entry-name="Zed.txt"]')
     .filter({ visible: true });
   await expect(row).toBeInViewport({ ratio: 1 });
-  expect(await arrived(page)).toContain("Zed.txt");
+  await expectArrived(page, "Zed.txt");
   // Once the page has settled where it scrolled, the toast is below the row, not over it.
   await expect
     .poll(async () => {
