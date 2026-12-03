@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Locator, type Page } from "@playwright/test";
-import { action, asMember, client, test } from "./helpers";
+import { action, asMember, client, newestFirst, test, upload } from "./helpers";
 
 const day = 24 * 60 * 60 * 1000;
 
@@ -27,6 +27,8 @@ test("a link's row edits it in place, keeping its address, and asks before turni
     expiresAt: null,
     mode: "view",
   });
+  // Its own items in the drive root, which other tests fill too, are listed first.
+  await newestFirst(context);
   await page.goto("/");
   const dialog = await openSharing(page, folder, isMobile);
   const links = dialog.getByRole("list", { name: "Links", exact: true });
@@ -94,13 +96,15 @@ test("a file offers view and download links, a folder upload links too, and chan
   const folder = `kinds-${randomUUID().slice(0, 8)}`;
   const rpc = await client(context);
   await rpc.files.createFolder.mutate({ name: folder });
-  await page.goto("/");
   const types = (dialog: ReturnType<Page["getByRole"]>) =>
     dialog
       .getByRole("group", { name: "Link type" })
       .getByRole("button")
       .allInnerTexts();
 
+  // A file of its own, in its own folder: the drive root other tests fill lists files last.
+  await page.goto(`/browse/${folder}`);
+  await upload(page, "alpha.txt", "Alpha");
   const file = await openSharing(page, "alpha.txt", isMobile);
   await file.getByRole("button", { name: "New link", exact: true }).click();
   expect((await types(file)).map((text) => text.trim())).toEqual([
@@ -114,6 +118,9 @@ test("a file offers view and download links, a folder upload links too, and chan
   await page.keyboard.press("Escape");
   await expect(file).toBeHidden();
 
+  // Its own folder in the drive root, which other tests fill too, is listed first.
+  await newestFirst(context);
+  await page.goto("/");
   const dialog = await openSharing(page, folder, isMobile);
   await dialog.getByRole("button", { name: "New link", exact: true }).click();
   expect((await types(dialog)).map((text) => text.trim())).toEqual([
@@ -224,6 +231,8 @@ test("on a phone the share sheet swipes down to close, scrolls without closing, 
   // Enough links that the sheet's body scrolls.
   for (let index = 0; index < 12; index++)
     await rpc.shares.create.mutate({ path: folder, expiresAt: null });
+  // Its own folder in the drive root, which other tests fill too, is listed first.
+  await newestFirst(context);
   await page.goto("/");
 
   let sheet = await openSharing(page, folder, isMobile);

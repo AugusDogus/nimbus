@@ -5,6 +5,7 @@ import {
   asMember,
   client,
   login,
+  newestFirst,
   origin,
   password,
   test,
@@ -105,6 +106,8 @@ test("New folder off a folder creates it in Files and goes there to show it", as
   isMobile,
 }) => {
   const name = `from-shared-${randomUUID().slice(0, 8)}`;
+  // The new folder is listed first in the drive root, which other tests fill too.
+  await newestFirst(context);
   await page.goto("/shared");
   await expect(
     page.getByRole("heading", { name: "Shared", exact: true }),
@@ -137,6 +140,9 @@ test("Upload file off a folder uploads to Files with its progress, and goes ther
   isMobile,
 }) => {
   const name = `from-recent-${randomUUID().slice(0, 8)}.txt`;
+  // The new file is listed first in the drive root, which other tests fill too: without groups,
+  // files are not listed after every folder.
+  await newestFirst(context, { files: "none" });
   await page.goto("/recent");
   await expect(
     page.getByRole("heading", { name: "Recent", exact: true }),

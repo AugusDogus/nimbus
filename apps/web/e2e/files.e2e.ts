@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
-import { chooseView, test } from "./helpers";
+import { chooseView, newestFirst, test } from "./helpers";
 import {
   action,
   client,
@@ -22,6 +22,8 @@ test("opens folders and downloads files with spaces in their names", async ({
   const body = "File contents from a path with spaces.";
   const rpc = await client(context);
   await rpc.files.createFolder.mutate({ name: folder });
+  // Its own items in the drive root, which other tests fill too, are listed first.
+  await newestFirst(context);
   await page.goto("/");
   await page.getByRole("link", { name: folder, exact: true }).click();
   await expect(page).toHaveURL(`/browse/${encodeURIComponent(folder)}`);
@@ -70,6 +72,8 @@ test("creates, uploads, previews, downloads, renames, moves and restores files",
   const renamed = "renamed-notes.txt";
   const body = "Nimbus end-to-end file contents\nSecond line.";
   const rpc = await client(context);
+  // Its own items in the drive root, which other tests fill too, are listed first.
+  await newestFirst(context);
   await page.goto("/");
   await createFolder(page, folder, isMobile);
   await page.getByRole("link", { name: folder, exact: true }).click();

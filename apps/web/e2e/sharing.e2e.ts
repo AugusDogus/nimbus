@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import { test } from "./helpers";
+import { newestFirst, test } from "./helpers";
 import { dataRoot } from "./pdf-files";
 import {
   action,
@@ -24,6 +24,8 @@ test("public folder links require passwords, confine downloads and honor revocat
   const folder = `shared-${randomUUID()}`;
   const body = "A file shared with someone outside Nimbus.";
   const rpc = await client(context);
+  // Its own items in the drive root, which other tests fill too, are listed first.
+  await newestFirst(context);
   await page.goto("/");
   await createFolder(page, folder, isMobile);
   await page.getByRole("link", { name: folder, exact: true }).click();

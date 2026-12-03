@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
 import { z } from "zod";
-import { action, client, origin, test } from "./helpers";
+import { action, client, newestFirst, origin, test } from "./helpers";
 import { FileListing } from "@nimbus/api/file-listing";
 
 test("file requests accept anonymous uploads into one folder without exposing it", async ({
@@ -15,6 +15,8 @@ test("file requests accept anonymous uploads into one folder without exposing it
   await rpc.files.createFolder.mutate({ name: folder });
   await rpc.files.createFolder.mutate({ path: folder, name: "private" });
 
+  // Its own items in the drive root, which other tests fill too, are listed first.
+  await newestFirst(context);
   await page.goto("/");
   await action(page, folder, "Share", isMobile);
   const sharing = page.getByRole("dialog", {

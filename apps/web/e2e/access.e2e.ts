@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
-import { test } from "./helpers";
+import { newestFirst, test } from "./helpers";
 import {
   action,
   client,
@@ -81,6 +81,8 @@ test("administrators create groups and members receive only their granted read o
     path: testInfo.outputPath("administration.png"),
     fullPage: true,
   });
+  // Its own items in the drive root, which other tests fill too, are listed first.
+  await newestFirst(context);
   await page.goto("/");
   await createFolder(page, folder, isMobile);
   await page.getByRole("link", { name: folder, exact: true }).click();

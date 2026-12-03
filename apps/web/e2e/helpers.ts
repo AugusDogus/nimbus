@@ -10,6 +10,7 @@ import {
   type Download,
   type Page,
 } from "@playwright/test";
+import type { UserPreferences } from "@nimbus/api/context";
 import type { Permission } from "@nimbus/api/drive-store";
 import type { AppRouter } from "@nimbus/api/routers";
 import { TestLock } from "./test-lock";
@@ -145,6 +146,26 @@ export async function login(page: Page, email = adminEmail) {
 
 export async function client(context: BrowserContext) {
   return rpcAs(await context.cookies(origin));
+}
+
+/**
+ * Sorts the account's lists newest first, still grouped unless `listGrouping` says otherwise, so
+ * what a test just made is at the top of a folder other tests fill too. The drive root is one:
+ * every administrator's Files, and past 300 items a list draws only the rows near what is shown.
+ */
+export async function newestFirst(
+  context: BrowserContext,
+  listGrouping: UserPreferences["listGrouping"] = {},
+) {
+  await (
+    await client(context)
+  ).prefs.set.mutate({
+    view: "list",
+    sortField: "modified",
+    sortDirection: "desc",
+    groupLists: true,
+    listGrouping,
+  });
 }
 
 function rpcAs(cookies: readonly { name: string; value: string }[]) {

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
-import { client, createFolder, password, test } from "./helpers";
+import { client, createFolder, newestFirst, password, test } from "./helpers";
 import { FileListing } from "@nimbus/api/file-listing";
 
 test("settings replaces the drive shell and keeps its sections independently navigable", async ({
@@ -112,6 +112,8 @@ test("queued uploads keep their destination while visiting settings", async ({
 }) => {
   const folder = `settings-upload-${randomUUID()}`;
   const rpc = await client(context);
+  // Its own items in the drive root, which other tests fill too, are listed first.
+  await newestFirst(context);
   await page.goto("/");
   await createFolder(page, folder, isMobile);
   await page.getByRole("link", { name: folder, exact: true }).click();
