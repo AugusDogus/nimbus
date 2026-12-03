@@ -675,7 +675,8 @@ export function EntriesView({
             "relative transition-opacity",
             stale && "opacity-60 delay-300",
           )}
-          style={{ height: layout.height }}
+          // Below the last row, room for toasts to cover (see `useVirtualRows`).
+          style={{ height: layout.height + virtual.room }}
           onKeyDown={onKeyDown}
           onKeyUp={(event) => {
             const entry = previewOnRelease.current;

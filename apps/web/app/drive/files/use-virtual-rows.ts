@@ -6,6 +6,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { ToastStack } from "@/lib/toast";
 import { EntryLayout } from "./entry-layout";
 
 /** Rows rendered beyond the viewport on each side, in pixels. Covers fast flings between frames. */
@@ -40,6 +41,31 @@ function scrollParent(element: HTMLElement): HTMLElement {
 
 type Range = { start: number; end: number };
 
+/** How much of the bottom of `scroller`'s visible area the toasts shown cover, in px. */
+function toastCover(scroller: HTMLElement): number {
+  const area = ToastStack.area();
+  if (!area) return 0;
+  // The page's own scroller is the window; its box is the whole page.
+  const page = scroller === document.scrollingElement;
+  const box = scroller.getBoundingClientRect();
+  const left = page ? 0 : box.left + scroller.clientLeft;
+  const right = left + scroller.clientWidth;
+  if (area.right <= left || area.left >= right) return 0;
+  const bottom =
+    (page ? 0 : box.top + scroller.clientTop) + scroller.clientHeight;
+  return Math.max(0, bottom - area.top);
+}
+
+/**
+ * The room to keep below a list's last row, given the room `needed` for toasts to cover only
+ * space below it and how far the scroller's end is out of view below (`hidden`): it grows at once,
+ * which moves nothing, and shrinks only by what is out of view, so rows never move as toasts come
+ * and go. What it keeps once they are gone goes as the person scrolls up.
+ */
+export function keptRoom(current: number, needed: number, hidden: number) {
+  return Math.max(needed, current - Math.max(0, hidden));
+}
+
 /**
  * Window a fixed-geometry layout against its nearest scrolling ancestor. Returns the row range to
  * render and helpers to reveal a row below sticky headers. `restoreKey` restores the scroll
@@ -70,6 +96,7 @@ export function useVirtualRows<T>({
   }));
   const range = renderAll ? { start: 0, end: layout.rows.length } : windowed;
   const scrollerRef = useRef<HTMLElement | null>(null);
+  const [room, setRoom] = useState(0);
   const layoutRef = useRef(layout);
   useLayoutEffect(() => {
     layoutRef.current = layout;
@@ -117,6 +144,20 @@ export function useVirtualRows<T>({
     );
   }, [geometry]);
 
+  /** Keep room below the last row for toasts covering the scroller's end (see `keptRoom`). */
+  const fitRoom = useCallback(() => {
+    const measured = geometry();
+    if (!measured) return;
+    const { scroller, container, offset } = measured;
+    const { scrollHeight, scrollTop, clientHeight } = scroller;
+    // The room below the list besides what it keeps, such as space for a floating button.
+    const below = scrollHeight - offset - container.offsetHeight;
+    const needed = Math.max(0, toastCover(scroller) - below);
+    setRoom((current) =>
+      keptRoom(current, needed, scrollHeight - scrollTop - clientHeight),
+    );
+  }, [geometry]);
+
   useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -132,20 +173,24 @@ export function useVirtualRows<T>({
       frame = requestAnimationFrame(() => {
         frame = 0;
         update();
+        fitRoom();
         savedScroll.set(restoreKey, scroller.scrollTop);
       });
     };
     update();
+    fitRoom();
     scroller.addEventListener("scroll", schedule, { passive: true });
     const observer = new ResizeObserver(schedule);
     observer.observe(scroller);
     observer.observe(container);
+    const stopToasts = ToastStack.subscribe(schedule);
     return () => {
       cancelAnimationFrame(frame);
       scroller.removeEventListener("scroll", schedule);
       observer.disconnect();
+      stopToasts();
     };
-  }, [containerRef, restoreKey, scrollerKey, update]);
+  }, [containerRef, restoreKey, scrollerKey, update, fitRoom]);
 
   // A new layout (sorting, resizing columns, live updates) changes which rows are visible.
   useEffect(update, [layout, update]);
@@ -227,5 +272,13 @@ export function useVirtualRows<T>({
     [containerRef],
   );
 
-  return { range, revealRow, showRow, rowsPerPage, toLayout, scrollerRef };
+  return {
+    range,
+    room,
+    revealRow,
+    showRow,
+    rowsPerPage,
+    toLayout,
+    scrollerRef,
+  };
 }
