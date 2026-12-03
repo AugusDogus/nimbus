@@ -17,6 +17,8 @@ import { SecurityHeaders, type SecurityMode } from "./security-headers";
 
 /** The module of a file's preview, which the share page loads with `import()`. */
 const filePreviewModule = "app/drive/files/preview/file-preview.tsx";
+/** The module of a folder's item icons, which the share page loads with `import()`. */
+const itemIconsModule = "app/drive/files/nimbus-icon.tsx";
 
 /** The token of a public page address, `/<prefix>/<token>`, decoded once as the router did. */
 function tokenAt(pathname: string, prefix: string): string | null {
@@ -89,10 +91,13 @@ export const PublicPages = {
         {
           data: { token: shareToken, result },
           content: <PublicShare token={shareToken} />,
-          // A file's preview code comes with the page, which hydrates only once it is here.
+          // A file's preview code, or a folder's icons' code, comes with the page, which
+          // hydrates only once it is here.
           preloads: ShareResult.previewsFile(result)
             ? shell.lazyPreloads(filePreviewModule, "share")
-            : "",
+            : ShareResult.listsFolder(result)
+              ? shell.lazyPreloads(itemIconsModule, "share")
+              : "",
           // Browsers name a printout or a saved page after it. Nothing is named before a
           // locked link is unlocked.
           title: ShareResult.title(result),

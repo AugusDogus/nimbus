@@ -22,9 +22,10 @@ import { lazyComponent } from "@/components/lazy-component";
 
 /**
  * An item's icon by its type, as the app draws it without an icon theme. Its code loads apart
- * from the page's: the server draws the icons, which stay as drawn until it arrives.
+ * from the page's: the server draws the icons, and preloads the code with a folder's page,
+ * which hydrates once it is here (`preload`), so they stay as drawn.
  */
-const NimbusIcon = lazyComponent(
+export const NimbusIcon = lazyComponent(
   async () => ({
     default: (await import("@/app/drive/files/nimbus-icon")).NimbusIcon,
   }),

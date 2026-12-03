@@ -72,6 +72,10 @@ export const ShareResult = {
   previewsFile(result: ShareResult): boolean {
     return result.kind === "open" && result.entry.type === "file";
   },
+  /** Whether the page lists a folder, drawing each item's icon with the icons' own code. */
+  listsFolder(result: ShareResult): boolean {
+    return result.kind === "open" && result.entry.type === "dir";
+  },
 } as const;
 
 /** The share endpoint for `token`, listing the folder `path` inside it. */

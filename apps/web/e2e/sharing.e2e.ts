@@ -438,8 +438,32 @@ test("a public folder link draws each item's icon by its type, as the app does, 
   // The page the server sends draws them before any script runs.
   const served = await (await page.request.get(`/s/${token}`)).text();
   for (const icon of Object.values(icons)) expect(served).toContain(icon);
-  // And they stay once its scripts run.
+  // And they stay once its scripts run: the very icons it arrived with, never drawn again.
+  await page.addInitScript(() => {
+    const redrawn: string[] = [];
+    Object.assign(window, { redrawnIcons: redrawn });
+    new MutationObserver((changes) => {
+      for (const change of changes)
+        for (const node of change.removedNodes) {
+          const item =
+            change.target instanceof Element
+              ? change.target.closest("main li")
+              : null;
+          if (
+            item &&
+            node instanceof Element &&
+            (node.matches("svg") || node.querySelector("svg"))
+          )
+            redrawn.push(item.textContent ?? "");
+        }
+    }).observe(document, { subtree: true, childList: true });
+  });
   await page.goto(`/s/${token}`);
+  await page.waitForFunction(() =>
+    performance
+      .getEntriesByType("resource")
+      .some((entry) => /\/nimbus-icon[^/]*\.(js|tsx)$/.test(entry.name)),
+  );
   for (const [name, icon] of Object.entries(icons))
     await expect(
       page
@@ -448,6 +472,14 @@ test("a public folder link draws each item's icon by its type, as the app does, 
         .filter({ hasText: name })
         .locator(`svg.${icon}`),
     ).toBeVisible();
+  // Shown for a moment after hydrating, nothing replaces them.
+  await page.waitForTimeout(1000);
+  expect(
+    await page.evaluate(() => {
+      const redrawn: unknown = Reflect.get(window, "redrawnIcons");
+      return Array.isArray(redrawn) ? redrawn.map(String) : null;
+    }),
+  ).toEqual([]);
 });
 
 test("a public folder link with many items shows every item's icon before its own code runs", async ({
