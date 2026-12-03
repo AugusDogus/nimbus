@@ -647,5 +647,60 @@ describe("drive workflows", () => {
         caller("reader").shares.forItem({ path: "docs" }),
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
     });
+    const settings = {
+      expiresAt: null,
+      maxDownloads: 5,
+      mode: "view" as const,
+      password: { kind: "keep" as const },
+    };
+    it("whoever manages an item's sharing can edit and turn off a link someone else made to it", async () => {
+      const { token } = await caller().shares.create({
+        path: "docs",
+        expiresAt: null,
+      });
+      await makeManager();
+      const [link] = await caller("reader").shares.forItem({ path: "docs" });
+      if (!link) throw new Error("Expected the owner's link");
+      expect(
+        await caller("reader").shares.update({ id: link.id, ...settings }),
+      ).toMatchObject({ maxDownloads: 5, mode: "view", createdBy: "user-1" });
+      await caller("reader").shares.revoke({ id: link.id });
+      expect(await memory.store.getShare(token)).toBeNull();
+      expect(await memory.store.wasShareRevoked(token)).toBe(true);
+    });
+    it("someone without Admin on a link's item can neither edit nor turn off another's link", async () => {
+      const { token } = await caller().shares.create({
+        path: "private.txt",
+        expiresAt: null,
+      });
+      // Admin elsewhere is not enough.
+      await makeManager();
+      const [link] = await caller().shares.list();
+      if (!link) throw new Error("Expected the owner's link");
+      await expect(
+        caller("reader").shares.update({ id: link.id, ...settings }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await caller("reader").shares.revoke({ id: link.id });
+      expect(await memory.store.getShare(token)).toMatchObject({
+        maxDownloads: null,
+        mode: "download",
+      });
+    });
+    it("a link's creator who lost Admin on its item can still turn it off, but not edit it", async () => {
+      await makeManager();
+      const { token } = await caller("reader").shares.create({
+        path: "docs",
+        expiresAt: null,
+      });
+      const [link] = await caller("reader").shares.list();
+      if (!link) throw new Error("Expected the reader's link");
+      for (const grant of await memory.store.grantsForPath("docs"))
+        await memory.store.removeGrant(grant.id);
+      await expect(
+        caller("reader").shares.update({ id: link.id, ...settings }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await caller("reader").shares.revoke({ id: link.id });
+      expect(await memory.store.getShare(token)).toBeNull();
+    });
   });
 });

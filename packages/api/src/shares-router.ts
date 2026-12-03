@@ -1,9 +1,9 @@
 import { TRPCError } from "@trpc/server";
-import { getAccess } from "./access";
+import { getAccess, type Access } from "./access";
 import { mutateFiles } from "./file-mutations";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { shareModeSchema, type Share } from "./drive-store";
+import { shareModeSchema, type DriveStore, type Share } from "./drive-store";
 import { requireExisting, safePath } from "./file-operations";
 import { protectedProcedure, router } from "./index";
 import { auditUser, recordAudit } from "./audit";
@@ -40,6 +40,19 @@ const publicShare = ({ passwordHash, ...share }: Share) => ({
   ...share,
   passwordProtected: passwordHash !== null,
 });
+
+/**
+ * The link with `id` if `access` may change it: its creator's own, or any link to an item the
+ * account manages the sharing of (Admin on it). Editing also needs Admin, even for the creator;
+ * turning a link off never does.
+ */
+async function manageableShare(drive: DriveStore, access: Access, id: string) {
+  const share = await drive.shareById(id);
+  return share &&
+    (share.createdBy === access.user.id || access.can(share.path, "admin"))
+    ? share
+    : null;
+}
 
 export const sharesRouter = router({
   list: protectedProcedure.query(async ({ ctx }) =>
@@ -148,14 +161,12 @@ export const sharesRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       requireFutureExpiry(input.expiresAt);
-      const share = (await ctx.drive.listShares(ctx.access.user.id)).find(
-        (candidate) => candidate.id === input.id,
-      );
+      const share = await manageableShare(ctx.drive, ctx.access, input.id);
       if (!share)
         throw new TRPCError({
           code: "NOT_FOUND",
           message:
-            "This link was revoked or belongs to someone else. Refresh the list.",
+            "This link was revoked, or you do not manage sharing of its item. Its settings were not changed. Refresh the list.",
         });
       ctx.access.require(share.path, "admin");
       // A new password changes the unlock signature, so earlier unlocks end.
@@ -165,16 +176,12 @@ export const sharesRouter = router({
           : input.password.kind === "set"
             ? await Bun.password.hash(input.password.value)
             : null;
-      const updated = await ctx.drive.updateShare(
-        share.id,
-        ctx.access.user.id,
-        {
-          expiresAt: input.expiresAt,
-          maxDownloads: input.maxDownloads,
-          mode: input.mode,
-          passwordHash,
-        },
-      );
+      const updated = await ctx.drive.updateShare(share.id, share.createdBy, {
+        expiresAt: input.expiresAt,
+        maxDownloads: input.maxDownloads,
+        mode: input.mode,
+        passwordHash,
+      });
       if (!updated)
         throw new TRPCError({
           code: "NOT_FOUND",
@@ -202,11 +209,9 @@ export const sharesRouter = router({
   revoke: protectedProcedure
     .input(z.object({ id: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
-      const share = (await ctx.drive.listShares(ctx.access.user.id)).find(
-        (entry) => entry.id === input.id,
-      );
+      const share = await manageableShare(ctx.drive, ctx.access, input.id);
       if (!share) return;
-      await ctx.drive.revokeShare(input.id, ctx.access.user.id);
+      await ctx.drive.revokeShare(share.id, share.createdBy);
       FileActivityQueue.record(share.path, ActivityActor.of(ctx.access.user), {
         action: "link_removed",
         mode: share.mode,

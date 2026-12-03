@@ -294,7 +294,7 @@ Turning the setting off never deletes sharing, and it waits for any share alread
 
 Permissions apply to descendants and are additive. User and group grants combine using the strongest matching permission. A narrower grant cannot reduce access inherited from a parent. Remove the parent or group grant to remove that inherited access. A folder administrator is distinct from a server administrator.
 
-Manage links you created under **Shared → Public links** and **Shared → File requests**.
+Manage links you created under **Shared → Public links** and **Shared → File requests**. An item's **Share** dialog lists every public link to it, with who made each, to anyone with Admin on the item, who can copy, edit or turn off any of them.
 
 Public links grant read-only access and work without a Nimbus account. A link to a folder also exposes its descendants. Password-protected links unlock for one hour in that browser. Revoking or expiring a link prevents future requests; downloaded copies remain with the recipient. Links also stop working when their creator loses sharing permission or is disabled.
 
