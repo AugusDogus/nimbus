@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import yazl from "yazl";
 import { client, downloadText, test } from "./helpers";
@@ -28,6 +29,10 @@ async function files(context: BrowserContext) {
   await rpc.files.createFolder.mutate({ name: folder });
   const directory = path.join(await dataRoot(), folder);
   await writeFile(path.join(directory, "Design.zip"), await zip());
+  await writeFile(
+    path.join(directory, "Budget.csv.gz"),
+    gzipSync("Item,Cost\nPaper,3\n"),
+  );
   await writeFile(
     path.join(directory, "tool.exe"),
     Buffer.concat([Buffer.from("MZ"), Buffer.alloc(100, 0x41)]),
@@ -81,6 +86,22 @@ test("lists an archive's contents and downloads one entry", async ({
   await expect(contents.getByText("raw.bin")).toBeVisible();
 });
 
+test("shows the file a compressed file holds and downloads it decompressed", async ({
+  page,
+  context,
+}) => {
+  const { folder } = await files(context);
+  const preview = await open(page, folder, "Budget.csv.gz");
+  await expect(preview.getByText("Paper,3")).toBeVisible();
+  await expect(preview.getByRole("button", { name: "Back" })).toHaveCount(0);
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    preview.getByRole("link", { name: "Download Budget.csv" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("Budget.csv");
+  expect(await downloadText(download)).toBe("Item,Cost\nPaper,3\n");
+});
+
 test("shows a program as what it is, with a hex view of its first bytes", async ({
   page,
   context,
@@ -116,6 +137,17 @@ test("public links list archives and show bytes, preview-only links without down
     ).toHaveCount(0);
     await contents.getByRole("button", { name: "notes.txt" }).click();
     await expect(page.getByText("Budget notes")).toBeVisible();
+
+    const compressed = await rpc.shares.create.mutate({
+      path: `${folder}/Budget.csv.gz`,
+      expiresAt: null,
+      mode: "view",
+    });
+    await page.goto(`/s/${compressed.token}`);
+    await expect(page.getByText("Paper,3")).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Download Budget.csv" }),
+    ).toHaveCount(0);
 
     // A preview-only link names a program but sends none of its bytes.
     const named = await rpc.shares.create.mutate({

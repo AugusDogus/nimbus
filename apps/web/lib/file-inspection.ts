@@ -178,6 +178,8 @@ function entryView(name: string): "text" | "image" | null {
 export const FileInspection = {
   headSizes,
   maxEntryBytes,
+  /** Whether an entry of `size` bytes is too large to read out whole, as an image or download. */
+  tooLarge: (size: number | null) => size !== null && size > maxEntryBytes,
   entryView,
   isHeadSize: (value: number): value is HeadSize =>
     headSizes.some((size) => size === value),

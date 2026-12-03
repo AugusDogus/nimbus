@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { ArrowLeft, ChevronRight, Download, File, Folder } from "lucide-react";
 import { useMemo, useState } from "react";
 import { lazyComponent } from "@/components/lazy-component";
@@ -14,7 +14,7 @@ import BinaryView, { PreviewError } from "./binary-view";
 
 export { BinaryView };
 import { PreviewShape, TextFrameLoading } from "./preview-shape";
-import { TextContent } from "./text-content";
+import { TEXT_LIMIT, TextContent } from "./text-content";
 
 const CodeView = lazyComponent(
   () => import("./code-view"),
@@ -132,13 +132,13 @@ function Row({
 }
 
 /** An entry's text, as the text preview shows a file's. */
-function EntryText({ url, name }: { url: string; name: string }) {
-  const content = useQuery({
-    queryKey: ["inspect", "entry", url],
-    queryFn: ({ signal }) => TextContent.load(url, signal, FileKind.of(name)),
-    staleTime: 0,
-    gcTime: 0,
-  });
+function EntryText({
+  content,
+  name,
+}: {
+  content: UseQueryResult<TextContent>;
+  name: string;
+}) {
   if (content.isPending)
     return (
       <Skeleton
@@ -169,7 +169,10 @@ function EntryText({ url, name }: { url: string; name: string }) {
   );
 }
 
-/** One entry of the archive, shown in place of the list, which Back returns to. */
+/**
+ * One entry of the archive, shown in place of the list, which Back returns to; or the file a
+ * compressed file holds, which has no list to go back to.
+ */
 function EntryView({
   node,
   endpoint,
@@ -179,21 +182,30 @@ function EntryView({
   node: ArchiveNode;
   endpoint: string;
   downloads: boolean;
-  onBack: () => void;
+  onBack: (() => void) | null;
 }) {
   const [failed, setFailed] = useState(false);
   const url = FileInspection.entryUrl(endpoint, node.path);
   const view = FileInspection.entryView(node.name);
-  const tooLarge =
-    node.size !== null && node.size > FileInspection.maxEntryBytes;
+  const content = useQuery({
+    queryKey: ["inspect", "entry", url],
+    queryFn: ({ signal }) =>
+      TextContent.load(url, signal, FileKind.of(node.name)),
+    staleTime: 0,
+    gcTime: 0,
+    enabled: view === "text",
+  });
+  // Text shows its first part, however large; an image or a download needs all of it.
+  const tooLarge = FileInspection.tooLarge(node.size);
+  const cut = content.data?.type === "text" && content.data.truncated;
   return (
     <>
       <div className={PreviewShape.frame} data-preview-scroll>
-        {tooLarge || failed ? (
+        {(view === "image" && tooLarge) || failed ? (
           <p className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
-            {tooLarge
-              ? `Files over ${ByteSize.format(FileInspection.maxEntryBytes)} cannot be shown from an archive.`
-              : "This image cannot be shown."}
+            {failed
+              ? "This image cannot be shown."
+              : `Images over ${ByteSize.format(FileInspection.maxEntryBytes)} cannot be shown from an archive.`}
           </p>
         ) : view === "image" ? (
           <img
@@ -204,24 +216,31 @@ function EntryView({
             className="size-full object-contain"
           />
         ) : (
-          <EntryText url={url} name={node.name} />
+          <EntryText content={content} name={node.name} />
         )}
       </div>
       <div className={PreviewShape.actions}>
-        <Button
-          variant="ghost"
-          size="compact"
-          leadingIcon={ArrowLeft}
-          onClick={onBack}
-        >
-          Back
-        </Button>
-        <span className="min-w-0 flex-1 truncate">{node.path}</span>
+        {onBack !== null && (
+          <Button
+            variant="ghost"
+            size="compact"
+            leadingIcon={ArrowLeft}
+            onClick={onBack}
+          >
+            Back
+          </Button>
+        )}
+        <span className="min-w-0 flex-1 truncate">
+          {cut
+            ? `${node.path} (first ${ByteSize.format(TEXT_LIMIT)})`
+            : node.path}
+        </span>
         {downloads && !tooLarge && (
           <Button
             variant="ghost"
             size="compact"
             leadingIcon={Download}
+            aria-label={`Download ${node.name}`}
             render={
               <a
                 href={FileInspection.entryUrl(endpoint, node.path, true)}
@@ -288,6 +307,21 @@ function Entries({
       />
     );
   const entries = listing.type === "entries";
+  const [only] = tree;
+  // A compressed file holds one file: it shows straight away when it can.
+  if (
+    !entries &&
+    only !== undefined &&
+    FileInspection.entryView(only.name) !== null
+  )
+    return (
+      <EntryView
+        node={only}
+        endpoint={endpoint}
+        downloads={downloads}
+        onBack={null}
+      />
+    );
   return (
     <>
       <div className={PreviewShape.frame} data-preview-scroll>
@@ -312,7 +346,9 @@ function Entries({
                     : null
                 }
                 download={
-                  downloads && entries && node.type === "file"
+                  downloads &&
+                  node.type === "file" &&
+                  !FileInspection.tooLarge(node.size)
                     ? FileInspection.entryUrl(endpoint, node.path, true)
                     : null
                 }
