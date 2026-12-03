@@ -10,6 +10,8 @@ import {
   type RecordedAuditEvent,
 } from "@nimbus/api/audit";
 import { clientIpHeader } from "../server/client-ip";
+import { openDatabase } from "../server/db/connection";
+import { migrateDatabase } from "../server/db/migrate-database";
 import { createTestDatabase } from "../server/db/testing";
 import {
   createNimbusAuth,
@@ -30,18 +32,29 @@ const userShape = z.object({ user: z.object({ id: z.string() }) });
 
 export type TestAuth = Awaited<ReturnType<typeof createTestAuth>>;
 
+const migrated = (opened: ReturnType<typeof openDatabase>) => {
+  migrateDatabase(opened.sqlite);
+  return opened;
+};
+
+/** The secret test servers sign session cookies with, so another process can read them. */
+export const testSecret = "test-secret-that-is-at-least-32-characters-long";
+
 /**
- * The real Nimbus Better Auth configuration over a migrated in-memory database,
- * with home folders under a temporary data root and audit events collected in memory.
- * Call `close()` in afterEach.
+ * The real Nimbus Better Auth configuration over a migrated in-memory database, or the database
+ * file `databaseFile` for a test that opens it from another process too, with home folders under
+ * a temporary data root and audit events collected in memory. Call `close()` in afterEach.
  */
 export async function createTestAuth(
   overrides: Partial<Omit<NimbusAuthOptions, "db">> = {},
+  { databaseFile }: { databaseFile?: string } = {},
 ) {
   const root = await mkdtemp(path.join(os.tmpdir(), "nimbus-auth-"));
   const previousRoot = process.env.NIMBUS_DATA_ROOT;
   process.env.NIMBUS_DATA_ROOT = root;
-  const { sqlite, db } = createTestDatabase();
+  const { sqlite, db } = databaseFile
+    ? migrated(openDatabase(databaseFile))
+    : createTestDatabase();
   const audit: RecordedAuditEvent[] = [];
   resetAuditForTest();
   setAuditSink(async (events) => {
@@ -53,7 +66,7 @@ export async function createTestAuth(
     sendMail: null,
     origin: { kind: "configured", url: new URL(testOrigin) },
     trustedOrigins: [],
-    secret: "test-secret-that-is-at-least-32-characters-long",
+    secret: testSecret,
     ...overrides,
   });
   const address = nextAddress();
