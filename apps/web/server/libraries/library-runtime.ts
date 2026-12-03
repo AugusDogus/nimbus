@@ -1,6 +1,6 @@
 import { subscribeFileEvents } from "@nimbus/api/file-events";
 import { ServerRun } from "@nimbus/api/server-run";
-import { auth } from "@/lib/auth";
+import { sessions } from "@/lib/auth";
 import { db } from "../db";
 import { reconcileIntervalMs } from "../search-protocol";
 import { driveStore } from "../services";
@@ -18,7 +18,7 @@ export function libraryRuntime(): LibraryContext {
     now: Date.now,
     run: () => ServerRun.current().id,
     getSession: async (headers) => {
-      const session = await auth.api.getSession({ headers });
+      const session = await sessions.get(headers);
       return session
         ? {
             userId: session.user.id,

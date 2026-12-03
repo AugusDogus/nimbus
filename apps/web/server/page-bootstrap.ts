@@ -1,5 +1,5 @@
 import { createContext } from "@nimbus/api/context";
-import { auth } from "@/lib/auth";
+import { sessionReader } from "@/lib/auth";
 import { fileHref } from "@/app/drive/files/types";
 import { fileListRequest } from "@/lib/file-list-request";
 import { folderIconsUrl } from "@/lib/folder-icons";
@@ -26,7 +26,7 @@ const signedInKinds = new Set<PageKind>(["files", "settings", "signed-in"]);
 /** The request's tRPC caller and its signed-in account, if any, read once per page. */
 async function forRequest(request: Request) {
   const context = await createContext({
-    auth,
+    auth: sessionReader,
     headers: request.headers,
     preferences: preferencesStore,
     drive: driveStore,

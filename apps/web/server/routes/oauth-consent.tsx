@@ -12,7 +12,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { auth } from "@/lib/auth";
+import { sessions } from "@/lib/auth";
 import { themeBoot } from "@/lib/theme-boot-script";
 import { AppShell } from "@/server/app-shell";
 import {
@@ -165,9 +165,7 @@ export async function GET(
   );
   if (view.kind === "sign_in") return SameSiteRedirect.response(view.url);
   const session =
-    view.kind === "ready"
-      ? await auth.api.getSession({ headers: request.headers })
-      : null;
+    view.kind === "ready" ? await sessions.get(request.headers) : null;
   const nonce = SecurityHeaders.nonce();
   const body = renderToStaticMarkup(
     <ConsentCard view={view} email={session?.user.email} />,

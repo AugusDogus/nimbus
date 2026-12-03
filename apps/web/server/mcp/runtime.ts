@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { sessions } from "@/lib/auth";
 import { db } from "../db";
 import { readMcpConfig } from "./config";
 import type { OAuthContext } from "./oauth/context";
@@ -62,7 +62,7 @@ export function mcpRuntime(format: "json" | "html" = "json"): McpRuntime {
       secret: config.secret,
       now: Date.now,
       getSession: async (headers) => {
-        const session = await auth.api.getSession({ headers });
+        const session = await sessions.get(headers);
         return session
           ? {
               userId: session.user.id,

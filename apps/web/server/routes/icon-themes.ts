@@ -1,5 +1,5 @@
 import path from "node:path";
-import { auth } from "@/lib/auth";
+import { sessions } from "@/lib/auth";
 import { accepted } from "@/server/static-files";
 import { IconThemeFiles } from "@/server/icon-themes/icon-theme-files";
 import { IconThemeLibrary } from "@/server/icon-themes/icon-theme-library";
@@ -32,7 +32,7 @@ export async function GET(
   context: { params: Promise<{ theme: string; file: string }> },
 ) {
   const { theme, file } = await context.params;
-  const session = await auth.api.getSession({ headers: request.headers });
+  const session = await sessions.get(request.headers);
   if (!session)
     return new Response("Sign in to Nimbus to load icon themes.", {
       status: 401,

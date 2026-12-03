@@ -4,7 +4,7 @@ import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 
 import { createContext } from "@nimbus/api/context";
 
-import { auth } from "@/lib/auth";
+import { sessionReader } from "@/lib/auth";
 import { preferencesStore } from "@/server/preferences";
 import { accepted } from "@/server/static-files";
 import { webRouter } from "@/server/web-router";
@@ -50,7 +50,7 @@ const handler = async (req: Request) => {
     req,
     createContext: () =>
       createContext({
-        auth,
+        auth: sessionReader,
         headers: req.headers,
         preferences: preferencesStore,
         drive: driveStore,

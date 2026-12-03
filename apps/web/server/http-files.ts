@@ -1,14 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import { getAccess } from "@nimbus/api/access";
 
-import { auth } from "@/lib/auth";
+import { sessions } from "@/lib/auth";
 import { db } from "./db";
 import { createDriveStore } from "./drive-store";
 
 export const httpDriveStore = createDriveStore(db);
 
 export async function requestAccess(request: Request) {
-  const session = await auth.api.getSession({ headers: request.headers });
+  const session = await sessions.get(request.headers);
   if (!session)
     throw new TRPCError({
       code: "UNAUTHORIZED",

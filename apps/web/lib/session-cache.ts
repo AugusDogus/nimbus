@@ -1,4 +1,4 @@
-import type { Database as SQLite } from "bun:sqlite";
+import type { Database as SQLite, Statement } from "bun:sqlite";
 import { z } from "zod";
 
 /**
@@ -103,13 +103,14 @@ function create<T>({
 
 /**
  * The session epoch as the database holds it now: one indexed read of a one-row table, through a
- * statement compiled once.
+ * statement compiled at the first read, once the server has migrated the database.
  */
 function epochOf(sqlite: SQLite): () => number {
-  const read = sqlite.query<{ value: number }, []>(
-    "SELECT value FROM nimbus_session_epoch WHERE id = 0",
-  );
+  let read: Statement<{ value: number }, []> | null = null;
   return () => {
+    read ??= sqlite.query(
+      "SELECT value FROM nimbus_session_epoch WHERE id = 0",
+    );
     const row = read.get();
     if (!row)
       throw new Error(
