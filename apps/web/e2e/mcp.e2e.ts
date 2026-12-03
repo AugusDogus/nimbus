@@ -232,6 +232,32 @@ const structured = (result: unknown) =>
   z
     .object({ structuredContent: z.record(z.string(), z.unknown()) })
     .parse(result).structuredContent;
+/**
+ * The names of every item in the drive root, through every page: the root other tests fill too
+ * lists its folders first, more than one page of them.
+ */
+const rootNames = async (client: Awaited<ReturnType<typeof connect>>) => {
+  const names: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = z
+      .object({
+        entries: z.array(z.object({ name: z.string() })),
+        nextCursor: z.string().nullish(),
+      })
+      .parse(
+        structured(
+          await client.callTool({
+            name: "list_folder",
+            arguments: { path: "", limit: 500, ...(cursor ? { cursor } : {}) },
+          }),
+        ),
+      );
+    names.push(...page.entries.map((entry) => entry.name));
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return names;
+};
 const errorText = (result: unknown) => {
   const parsed = z
     .object({
@@ -271,11 +297,9 @@ test("an MCP client connects through OAuth, works with files, and is cut off whe
     tools.find((tool) => tool.name === "move_to_trash")?.annotations,
   ).toMatchObject({ destructiveHint: true });
 
-  const root = structured(
-    await client.callTool({ name: "list_folder", arguments: { path: "" } }),
-  );
-  expect(JSON.stringify(root)).toContain("alpha.txt");
-  expect(JSON.stringify(root)).not.toContain(".nimbus");
+  const root = await rootNames(client);
+  expect(root).toContain("alpha.txt");
+  expect(root).not.toContain(".nimbus");
 
   const file = `mcp-${randomUUID()}.txt`;
   expect(
@@ -558,13 +582,7 @@ test("a signed-out user signs in, then connects a client with view access only",
       arguments: { path: "alpha.txt" },
     }),
   ).rejects.toBeInstanceOf(UnauthorizedError);
-  expect(
-    JSON.stringify(
-      structured(
-        await client.callTool({ name: "list_folder", arguments: { path: "" } }),
-      ),
-    ),
-  ).toContain("alpha.txt");
+  expect(await rootNames(client)).toContain("alpha.txt");
   await context.close();
 });
 
