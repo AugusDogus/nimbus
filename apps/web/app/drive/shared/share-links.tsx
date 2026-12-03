@@ -103,7 +103,8 @@ function LinkFacts({ row, now }: { row: LinkRow; now: number }) {
   );
 }
 
-function CopyButton({ row }: { row: LinkRow }) {
+/** Copies `row`'s address; `label` names its kind, as a dialog may list several links. */
+function CopyButton({ row, label }: { row: LinkRow; label: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -117,7 +118,7 @@ function CopyButton({ row }: { row: LinkRow }) {
         type="button"
         variant="ghost"
         size="icon"
-        aria-label={copied ? "Copied" : "Copy link"}
+        aria-label={copied ? "Copied" : `Copy ${label} link`}
         className={copied ? "text-primary" : undefined}
         onClick={() => {
           navigator.clipboard.writeText(url).then(
@@ -352,7 +353,7 @@ export function ShareLinks({
                     </span>
                     <LinkFacts row={row} now={now} />
                   </span>
-                  <CopyButton row={row} />
+                  <CopyButton row={row} label={LinkKind.label(kind)} />
                   <DropdownMenu>
                     <DropdownTrigger
                       render={

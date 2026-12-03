@@ -53,7 +53,10 @@ test("public folder links require passwords, confine downloads and honor revocat
   await expect(row).toContainText("Password");
   await expect(row).toContainText("No expiry");
   await expect(
-    row.getByRole("button", { name: "Copy link", exact: true }),
+    row.getByRole("button", {
+      name: "Copy View and download link",
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(
     sharing.getByRole("heading", { name: `Share ${folder}`, exact: true }),
