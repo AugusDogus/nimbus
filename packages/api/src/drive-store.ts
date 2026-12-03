@@ -38,6 +38,8 @@ export type Share = {
   maxDownloads: number | null;
   mode: ShareMode;
 };
+/** A link as it was checked: a write to it applies only while it still has this path. */
+export type ShareRef = Pick<Share, "id" | "createdBy" | "path">;
 export type ShareSettings = Pick<
   Share,
   "expiresAt" | "passwordHash" | "maxDownloads" | "mode"
@@ -130,13 +132,13 @@ export type DriveStore = {
   /** The live link with this id, whoever made it. */
   shareById(id: string): Promise<Share | null>;
   listShares(userId: string): Promise<Share[]>;
-  updateShare(
-    id: string,
-    userId: string,
-    settings: ShareSettings,
-  ): Promise<Share | null>;
-  /** Delete a link and remember that its owner turned it off. */
-  revokeShare(id: string, userId: string): Promise<void>;
+  /** Change a link's settings, or return null if it is gone or no longer at its path. */
+  updateShare(link: ShareRef, settings: ShareSettings): Promise<Share | null>;
+  /**
+   * Delete a link and remember that its owner turned it off, unless it is gone or no longer at
+   * its path.
+   */
+  revokeShare(link: ShareRef): Promise<void>;
   /** Whether `token` belonged to a link its owner revoked, within the records' retention. */
   wasShareRevoked(token: string): Promise<boolean>;
   /** Remove revoked-link records older than their retention at `now`. */

@@ -18,6 +18,7 @@ import {
   type DriveStore,
   type Grant,
   type PendingChange,
+  type ShareRef,
 } from "@nimbus/api/drive-store";
 import { FileVersions } from "@nimbus/api/file-versions";
 import { ServerRun } from "@nimbus/api/server-run";
@@ -144,6 +145,14 @@ export const RevokedShares = {
 } as const;
 
 /** Remove revoked-link records past their retention: one search of the `revoked_at` index. */
+/** The row of a link as it was checked: same id and creator, still at the same path. */
+const matchesShare = (link: ShareRef) =>
+  and(
+    eq(shares.id, link.id),
+    eq(shares.createdBy, link.createdBy),
+    eq(shares.path, link.path),
+  );
+
 function pruneRevoked(tx: Transaction, now: number) {
   tx.delete(revokedShares)
     .where(lte(revokedShares.revokedAt, now - RevokedShares.retentionMs))
@@ -407,20 +416,21 @@ export function createDriveStore(database: Database): DriveStore {
     async listShares(userId) {
       return database.select().from(shares).where(eq(shares.createdBy, userId));
     },
-    async updateShare(id, userId, settings) {
+    async updateShare(link, settings) {
       const [row] = await database
         .update(shares)
         .set(settings)
-        .where(and(eq(shares.id, id), eq(shares.createdBy, userId)))
+        .where(matchesShare(link))
         .returning();
       return row ?? null;
     },
-    async revokeShare(id, userId) {
+    async revokeShare(link) {
       const now = Date.now();
+      const userId = link.createdBy;
       database.transaction((tx) => {
         const revoked = tx
           .delete(shares)
-          .where(and(eq(shares.id, id), eq(shares.createdBy, userId)))
+          .where(matchesShare(link))
           .returning({ token: shares.token, owner: shares.createdBy })
           .all();
         for (const { token, owner } of revoked)

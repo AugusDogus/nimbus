@@ -137,7 +137,7 @@ export const homeContainerSharingProcedures = {
       } else if (input.kind === "link") {
         const link = records.links.find((entry) => entry.id === input.id);
         if (!link) throw gone();
-        await ctx.drive.revokeShare(link.id, link.createdBy);
+        await ctx.drive.revokeShare(link);
         FileActivityQueue.record(link.path, ActivityActor.of(ctx.access.user), {
           action: "link_removed",
           mode: link.mode,

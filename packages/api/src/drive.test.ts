@@ -686,6 +686,80 @@ describe("drive workflows", () => {
         mode: "download",
       });
     });
+    /** The reader, whose Admin on docs ends as soon as the link they act on is first read. */
+    const losingAdmin = () => {
+      const drive = {
+        ...memory.store,
+        async shareById(id: string) {
+          const share = await memory.store.shareById(id);
+          for (const grant of await memory.store.grantsForPath("docs"))
+            await memory.store.removeGrant(grant.id);
+          return share && { ...share };
+        },
+      };
+      return appRouter.createCaller({
+        headers: new Headers(),
+        session: { user: { id: "reader" } },
+        sessionStillValid: async () => true,
+        drive,
+        preferences: {
+          getUserPreferences: async () => null,
+          setUserPreferences: async (_id, value) => value,
+        },
+      });
+    };
+    it("Admin lost after a link is first read stops its edit and its turning off", async () => {
+      const { token } = await caller().shares.create({
+        path: "docs",
+        expiresAt: null,
+      });
+      await makeManager();
+      const [link] = await caller().shares.list();
+      if (!link) throw new Error("Expected the owner's link");
+      await expect(
+        losingAdmin().shares.update({ id: link.id, ...settings }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await makeManager();
+      await losingAdmin().shares.revoke({ id: link.id });
+      expect(await memory.store.getShare(token)).toMatchObject({
+        maxDownloads: null,
+        mode: "download",
+      });
+    });
+    it("a link whose item moves after it is first read is not changed", async () => {
+      const { token } = await caller().shares.create({
+        path: "docs",
+        expiresAt: null,
+      });
+      const [link] = await caller().shares.list();
+      if (!link) throw new Error("Expected the owner's link");
+      const moving = appRouter.createCaller({
+        headers: new Headers(),
+        session: { user: { id: "user-1" } },
+        sessionStillValid: async () => true,
+        drive: {
+          ...memory.store,
+          async shareById(id: string) {
+            const share = await memory.store.shareById(id);
+            const read = share && { ...share };
+            if (share?.path === "docs")
+              await caller().files.rename({ path: "docs", newName: "moved" });
+            return read;
+          },
+        },
+        preferences: {
+          getUserPreferences: async () => null,
+          setUserPreferences: async (_id, value) => value,
+        },
+      });
+      await expect(
+        moving.shares.update({ id: link.id, ...settings }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await memory.store.getShare(token)).toMatchObject({
+        path: "moved",
+        maxDownloads: null,
+      });
+    });
     it("a link's creator who lost Admin on its item can still turn it off, but not edit it", async () => {
       await makeManager();
       const { token } = await caller("reader").shares.create({

@@ -9,6 +9,7 @@ import type {
   Home,
   PendingChange,
   Share,
+  ShareRef,
   TrashItem,
 } from "./drive-store";
 import { isWithinPath } from "./safe-path";
@@ -20,6 +21,11 @@ import { crawl, reconcile } from "./search-crawler";
 import { createSearchIndex, type SearchIndex } from "./search-index";
 import type { SearchService } from "./search-service";
 import type { TransferOutcome } from "./routers";
+
+const matchesShare = (share: Share, link: ShareRef) =>
+  share.id === link.id &&
+  share.createdBy === link.createdBy &&
+  share.path === link.path;
 
 export function createTestDriveStore() {
   const users = new Map<string, DriveUser>([
@@ -119,9 +125,9 @@ export function createTestDriveStore() {
     async listShares(userId) {
       return [...shares.values()].filter((share) => share.createdBy === userId);
     },
-    async revokeShare(id, userId) {
+    async revokeShare(link) {
       for (const [token, share] of shares)
-        if (share.id === id && share.createdBy === userId) {
+        if (matchesShare(share, link)) {
           shares.delete(token);
           revokedShares.add(token);
         }
@@ -130,9 +136,9 @@ export function createTestDriveStore() {
       return revokedShares.has(token);
     },
     async pruneRevokedShares() {},
-    async updateShare(id, userId, settings) {
+    async updateShare(link, settings) {
       for (const [token, share] of shares)
-        if (share.id === id && share.createdBy === userId) {
+        if (matchesShare(share, link)) {
           const updated = { ...share, ...settings };
           shares.set(token, updated);
           return updated;

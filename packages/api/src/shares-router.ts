@@ -42,16 +42,46 @@ const publicShare = ({ passwordHash, ...share }: Share) => ({
 });
 
 /**
- * The link with `id` if `access` may change it: its creator's own, or any link to an item the
- * account manages the sharing of (Admin on it). Editing also needs Admin, even for the creator;
+ * Whether `access` may change `share`: its creator's own, or any link to an item the account
+ * manages the sharing of (Admin on it). Editing also needs Admin, even for the creator;
  * turning a link off never does.
  */
-async function manageableShare(drive: DriveStore, access: Access, id: string) {
-  const share = await drive.shareById(id);
-  return share &&
-    (share.createdBy === access.user.id || access.can(share.path, "admin"))
-    ? share
-    : null;
+const mayManage = (share: Share, access: Access) =>
+  share.createdBy === access.user.id || access.can(share.path, "admin");
+
+/**
+ * Run `operation` on the link with `id` while its item is held, so it cannot move, and with the
+ * account's access and the link read again once held: a move or permission change made after
+ * the request was authorized cannot leave a stale decision behind. Null if the link is gone or
+ * the account may not manage it. Writes it makes stay conditioned on the link's checked path.
+ */
+async function withManageableShare<T>(
+  drive: DriveStore,
+  userId: string,
+  id: string,
+  operation: (share: Share, access: Access) => Promise<T>,
+): Promise<T | null> {
+  const first = await drive.shareById(id);
+  if (!first) return null;
+  const held = first.path;
+  return mutateFiles(
+    [],
+    { userId },
+    async () => {
+      const share = await drive.shareById(id);
+      if (!share) return null;
+      if (share.path !== held)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "This link's item moved while you changed the link. Nothing was changed. Refresh and try again.",
+        });
+      const access = await getAccess(drive, userId);
+      return mayManage(share, access) ? operation(share, access) : null;
+    },
+    // Hold the item so it cannot move while the link is checked and changed.
+    { within: [held] },
+  );
 }
 
 export const sharesRouter = router({
@@ -161,65 +191,81 @@ export const sharesRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       requireFutureExpiry(input.expiresAt);
-      const share = await manageableShare(ctx.drive, ctx.access, input.id);
-      if (!share)
+      // A new password changes the unlock signature, so earlier unlocks end.
+      const passwordHash =
+        input.password.kind === "set"
+          ? await Bun.password.hash(input.password.value)
+          : null;
+      const result = await withManageableShare(
+        ctx.drive,
+        ctx.access.user.id,
+        input.id,
+        async (share, access) => {
+          access.require(share.path, "admin");
+          const updated = await ctx.drive.updateShare(share, {
+            expiresAt: input.expiresAt,
+            maxDownloads: input.maxDownloads,
+            mode: input.mode,
+            passwordHash:
+              input.password.kind === "keep"
+                ? share.passwordHash
+                : passwordHash,
+          });
+          if (!updated)
+            throw new TRPCError({
+              code: "NOT_FOUND",
+              message:
+                "This link was revoked while you edited it. Its settings were not saved.",
+            });
+          FileActivityQueue.record(
+            updated.path,
+            ActivityActor.of(access.user),
+            {
+              action: "link_updated",
+              mode: updated.mode,
+            },
+          );
+          recordAudit({
+            action: "share.updated",
+            actor: auditUser(access.user),
+            target: { type: "share", id: updated.id, label: updated.path },
+            details: {
+              password: input.password.kind,
+              expiresAt: updated.expiresAt,
+              maxDownloads: updated.maxDownloads,
+              mode: updated.mode,
+            },
+          });
+          return publicShare(updated);
+        },
+      );
+      if (!result)
         throw new TRPCError({
           code: "NOT_FOUND",
           message:
             "This link was revoked, or you do not manage sharing of its item. Its settings were not changed. Refresh the list.",
         });
-      ctx.access.require(share.path, "admin");
-      // A new password changes the unlock signature, so earlier unlocks end.
-      const passwordHash =
-        input.password.kind === "keep"
-          ? share.passwordHash
-          : input.password.kind === "set"
-            ? await Bun.password.hash(input.password.value)
-            : null;
-      const updated = await ctx.drive.updateShare(share.id, share.createdBy, {
-        expiresAt: input.expiresAt,
-        maxDownloads: input.maxDownloads,
-        mode: input.mode,
-        passwordHash,
-      });
-      if (!updated)
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message:
-            "This link was revoked while you edited it. Its settings were not saved.",
-        });
-      FileActivityQueue.record(
-        updated.path,
-        ActivityActor.of(ctx.access.user),
-        { action: "link_updated", mode: updated.mode },
-      );
-      recordAudit({
-        action: "share.updated",
-        actor: auditUser(ctx.access.user),
-        target: { type: "share", id: updated.id, label: updated.path },
-        details: {
-          password: input.password.kind,
-          expiresAt: updated.expiresAt,
-          maxDownloads: updated.maxDownloads,
-          mode: updated.mode,
-        },
-      });
-      return publicShare(updated);
+      return result;
     }),
   revoke: protectedProcedure
     .input(z.object({ id: z.uuid() }))
     .mutation(async ({ ctx, input }) => {
-      const share = await manageableShare(ctx.drive, ctx.access, input.id);
-      if (!share) return;
-      await ctx.drive.revokeShare(share.id, share.createdBy);
-      FileActivityQueue.record(share.path, ActivityActor.of(ctx.access.user), {
-        action: "link_removed",
-        mode: share.mode,
-      });
-      recordAudit({
-        action: "share.revoked",
-        actor: auditUser(ctx.access.user),
-        target: { type: "share", id: share.id, label: share.path },
-      });
+      await withManageableShare(
+        ctx.drive,
+        ctx.access.user.id,
+        input.id,
+        async (share, access) => {
+          await ctx.drive.revokeShare(share);
+          FileActivityQueue.record(share.path, ActivityActor.of(access.user), {
+            action: "link_removed",
+            mode: share.mode,
+          });
+          recordAudit({
+            action: "share.revoked",
+            actor: auditUser(access.user),
+            target: { type: "share", id: share.id, label: share.path },
+          });
+        },
+      );
     }),
 });

@@ -280,11 +280,11 @@ test("a live link is found by its id whoever made it, and not once turned off", 
     createdBy: "owner",
   });
   expect(await store.shareById("missing")).toBeNull();
-  await store.revokeShare("found", "owner");
+  await store.revokeShare(share("found", "docs"));
   expect(await store.shareById("found")).toBeNull();
 });
 
-test("only a link's creator can change its settings", async () => {
+test("a link changes only as it was checked: same creator, still at the same path", async () => {
   await store.createShare({ ...share("limited", "docs"), maxDownloads: 2 });
   const settings = {
     expiresAt: 5000,
@@ -292,11 +292,16 @@ test("only a link's creator can change its settings", async () => {
     maxDownloads: null,
     mode: "view" as const,
   };
-  expect(await store.updateShare("limited", "reader", settings)).toBeNull();
+  const checked = share("limited", "docs");
+  expect(
+    await store.updateShare({ ...checked, createdBy: "reader" }, settings),
+  ).toBeNull();
+  expect(
+    await store.updateShare({ ...checked, path: "moved" }, settings),
+  ).toBeNull();
+  await store.revokeShare({ ...checked, path: "moved" });
   expect((await store.getShare("token-limited"))?.mode).toBe("download");
-  expect(await store.updateShare("limited", "owner", settings)).toMatchObject(
-    settings,
-  );
+  expect(await store.updateShare(checked, settings)).toMatchObject(settings);
   expect(await store.claimDownload("limited")).toBe(true);
 });
 
@@ -765,7 +770,7 @@ const revokedRows = () =>
 test("a revoked link reads as turned off for 90 days, then as unknown, and is pruned", async () => {
   setSystemTime(new Date(1_000 * day));
   await store.createShare(share("old", "a"));
-  await store.revokeShare("old", "owner");
+  await store.revokeShare(share("old", "a"));
   expect(await store.wasShareRevoked("token-old")).toBe(true);
   expect(await store.wasShareRevoked("token-never")).toBe(false);
 
@@ -775,7 +780,7 @@ test("a revoked link reads as turned off for 90 days, then as unknown, and is pr
   expect(revokedRows()).toHaveLength(1);
   // The next revoke prunes it, and so does the retention job.
   await store.createShare(share("next", "b"));
-  await store.revokeShare("next", "owner");
+  await store.revokeShare(share("next", "b"));
   expect(revokedRows()).toHaveLength(1);
   setSystemTime(new Date(1_181 * day));
   await store.pruneRevokedShares(Date.now());
@@ -787,11 +792,11 @@ test("an owner keeps at most the 1,000 most recent revoked links", async () => {
   for (let index = 0; index < 1_003; index++) {
     setSystemTime(new Date(1_000 * day + index));
     await store.createShare(share(`s${index}`, `p${index}`));
-    await store.revokeShare(`s${index}`, "owner");
+    await store.revokeShare(share(`s${index}`, `p${index}`));
   }
   setSystemTime(new Date(1_000 * day + 1_003));
   await store.createShare({ ...share("theirs", "q"), createdBy: "reader" });
-  await store.revokeShare("theirs", "reader");
+  await store.revokeShare({ ...share("theirs", "q"), createdBy: "reader" });
   expect(revokedRows().filter((row) => row.owner === "owner")).toHaveLength(
     1_000,
   );
