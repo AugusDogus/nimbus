@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { expect, type Page } from "@playwright/test";
-import { client, test } from "./helpers";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { client, test, upload } from "./helpers";
 
 declare global {
   interface Window {
@@ -63,11 +63,23 @@ const callTool = (page: Page, name: string, input: object) =>
     input,
   ] as const);
 
+// The first two tests work in a folder of their own: in the drive root, which other tests fill
+// too, a list past 300 items draws only the rows near the top, and files come after folders.
+async function folderWithAlpha(page: Page, context: BrowserContext) {
+  const folder = `tools-${randomUUID().slice(0, 8)}`;
+  await (await client(context)).files.createFolder.mutate({ name: folder });
+  await page.goto(`/browse/${folder}`);
+  await upload(page, "alpha.txt", "Alpha");
+  return folder;
+}
+
 test("the folder view offers page tools to in-browser agents that act through the page", async ({
   page,
+  context,
 }) => {
   await page.addInitScript(installModelContext);
-  await page.goto("/");
+  const own = await folderWithAlpha(page, context);
+  const alpha = `${own}/alpha.txt`;
   await expect
     .poll(() => toolNames(page))
     .toEqual([
@@ -82,7 +94,7 @@ test("the folder view offers page tools to in-browser agents that act through th
 
   expect(await callTool(page, "nimbus.list_folder", {})).toMatchObject({
     ok: true,
-    folder: "",
+    folder: own,
     entries: expect.arrayContaining([
       expect.objectContaining({ name: "alpha.txt", type: "file" }),
     ]),
@@ -97,12 +109,12 @@ test("the folder view offers page tools to in-browser agents that act through th
     ]),
   });
 
-  await callTool(page, "nimbus.open_preview", { path: "alpha.txt" });
+  await callTool(page, "nimbus.open_preview", { path: alpha });
   await expect(page.getByRole("dialog", { name: "alpha.txt" })).toBeVisible();
   await page.keyboard.press("Escape");
 
   expect(
-    await callTool(page, "nimbus.start_rename", { path: "alpha.txt" }),
+    await callTool(page, "nimbus.start_rename", { path: alpha }),
   ).toMatchObject({ ok: true });
   const rename = page.getByRole("dialog");
   await expect(rename.getByRole("textbox")).toHaveValue("alpha.txt");
@@ -114,7 +126,7 @@ test("the folder view offers page tools to in-browser agents that act through th
   const folder = `agent-${randomUUID().slice(0, 8)}`;
   expect(
     await callTool(page, "nimbus.create_folder", { name: folder }),
-  ).toMatchObject({ ok: true, path: folder });
+  ).toMatchObject({ ok: true, path: `${own}/${folder}` });
   await expect(
     page.getByRole("link", { name: folder, exact: true }),
   ).toBeVisible();
@@ -136,13 +148,14 @@ test("the folder view offers page tools to in-browser agents that act through th
 
 test("browsers without WebMCP never download the page tools", async ({
   page,
+  context,
 }) => {
   const scripts: Promise<string>[] = [];
   page.on("response", (response) => {
     if (response.request().resourceType() === "script")
       scripts.push(response.text().catch(() => ""));
   });
-  await page.goto("/");
+  await folderWithAlpha(page, context);
   await expect(
     page.locator('[data-entry-name="alpha.txt"]').filter({ visible: true }),
   ).toBeVisible();
