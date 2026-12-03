@@ -210,8 +210,28 @@ async function checkServedSkeleton(
     (url) =>
       url.pathname.startsWith("/assets/index-") && url.pathname.endsWith(".js"),
   );
+  // A built page carries the styles its skeleton needs and loads the rest after it: the skeleton
+  // draws the same before and after they arrive.
+  const built = process.env.CI === "true";
+  const releaseStyles = built
+    ? await holdBack(
+        page,
+        (url) =>
+          url.pathname.startsWith("/assets/") && url.pathname.endsWith(".css"),
+      )
+    : () => {};
   await page.goto(path, { waitUntil: "commit" });
   await page.locator("[data-skeleton]").waitFor();
+  if (built) {
+    const inline = await shapesAt(page, at);
+    releaseStyles();
+    await page.waitForFunction(() =>
+      [...document.styleSheets].some((sheet) =>
+        sheet.href?.includes("/assets/"),
+      ),
+    );
+    expectInPlace(inline, await shapesAt(page, at));
+  }
   const placeholder = await shapesAt(page, at);
   release();
   await expect(page.locator("[data-skeleton]")).toHaveCount(0);

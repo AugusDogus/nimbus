@@ -6,6 +6,7 @@ import { htmlNonce } from "@/client/html-nonce";
 import { RoutePreloads, type PageRoute } from "./route-preloads";
 import { accepted, StaticFiles } from "./static-files";
 import { HtmlText } from "./html-text";
+import { CriticalCss } from "./critical-css";
 
 /**
  * Serves the browser app: the HTML page for every app address, with a fresh script nonce, and
@@ -149,18 +150,37 @@ async function production(earlierBuilds: string[]): Promise<AppShell> {
       `Nimbus could not keep serving the assets of the earlier build at ${build.root} (${build.reason}). Pages opened before the update load in full at their next navigation.`,
     );
   const styles = stylesheetTags(template);
+  const critical = CriticalCss.parse(
+    (
+      await Promise.all(
+        [...styles.matchAll(/\shref="\/([^"]+)"/g)].map((link) =>
+          Bun.file(`${dist}${link[1] ?? ""}`).text(),
+        ),
+      )
+    ).join(""),
+  );
+  // A page with a placeholder carries the styles it needs and loads the rest after it, so the
+  // placeholder paints without waiting for them. The app's code still runs only once they have
+  // loaded, as scripts wait for the stylesheets before them.
+  const deferred = template.replace(/<link rel="stylesheet"[^>]*>\s*/g, "");
   const build =
     /<script type="module"[^>]*\ssrc="([^"]+)"/.exec(template)?.[1] ?? null;
   return {
     build,
     route: (pathname) => preloads.match(pathname),
-    html: async (nonce, pathname, page) =>
-      compose(
-        template,
+    html: async (nonce, pathname, page) => {
+      const head = `${bootstrapTag(nonce, page.data)}${preloads.links(pathname, page.requests)}`;
+      if (page.skeleton === "" || styles === "")
+        return compose(template, nonce, head, page.skeleton);
+      // `<\/` reads as `</` in CSS, and cannot end the style element.
+      const inline = critical.for(page.skeleton).replaceAll("</", "<\\/");
+      return compose(
+        deferred,
         nonce,
-        `${bootstrapTag(nonce, page.data)}${preloads.links(pathname, page.requests)}`,
+        `<style nonce="${nonce}">${inline}</style>${head}`,
         page.skeleton,
-      ),
+      ).replace("</body>", () => `${fill(styles, nonce)}</body>`);
+    },
     publicHtml: async (name, nonce, head, markup, title) =>
       compose(publicTemplates.get(name) ?? "", nonce, head, markup, title),
     lazyPreloads: (source, name) => preloads.lazyModule(source, `${name}.html`),
