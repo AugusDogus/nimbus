@@ -5,7 +5,7 @@ import path from "node:path";
 import type { ArchiveListing } from "@/lib/file-inspection";
 import { ArchiveContents, ArchiveEntryRefused } from "./archive-contents";
 
-const tools = ["bsdtar", "prlimit", "gzip", "xz", "zstd", "bzip2"];
+const tools = ["bsdtar", "bsdcat", "prlimit", "gzip", "xz", "zstd", "bzip2"];
 const installed = tools.every((tool) => Bun.which(tool) !== null);
 
 const signal = () => new AbortController().signal;
@@ -175,10 +175,11 @@ describe.skipIf(!installed)(
 
     it("reads out one entry by its exact name, globs and all", async () => {
       for (const name of ["files.zip", "files.tar.gz", "files.7z"]) {
-        const bytes = await opened(name, (file) =>
+        const { bytes, complete } = await opened(name, (file) =>
           ArchiveContents.entry(file, "Design/notes [draft].txt", signal()),
         );
         expect(new TextDecoder().decode(bytes)).toBe("Budget notes\n");
+        expect(complete).toBe(true);
       }
       await expect(
         opened("files.zip", (file) =>
@@ -190,6 +191,43 @@ describe.skipIf(!installed)(
           ArchiveContents.entry(file, "a", signal()),
         ),
       ).rejects.toBeInstanceOf(ArchiveEntryRefused);
+    });
+
+    it("reads only an entry's first bytes when asked for no more", async () => {
+      expect(
+        await opened("files.zip", (file) =>
+          ArchiveContents.entry(file, "Photos.bin", signal(), 100),
+        ),
+      ).toEqual({ bytes: Buffer.alloc(100, 7), complete: false });
+    });
+
+    it("decompresses a file compressed on its own, whole or its first bytes", async () => {
+      for (const name of [
+        "Budget.csv.gz",
+        "Budget.csv.zst",
+        "Budget.csv.xz",
+        "Budget.csv.bz2",
+      ]) {
+        const whole = await opened(name, (file) =>
+          ArchiveContents.decompress(file, signal()),
+        );
+        expect(whole.bytes.toString()).toBe("a,b\n".repeat(1000));
+        expect(whole.complete).toBe(true);
+        const start = await opened(name, (file) =>
+          ArchiveContents.decompress(file, signal(), 8),
+        );
+        expect(start).toEqual({
+          bytes: Buffer.from("a,b\na,b\n"),
+          complete: false,
+        });
+      }
+    });
+
+    it("decompresses nothing that is not compressed on its own", async () => {
+      for (const name of ["files.zip", "files.7z", "console.iso"])
+        await expect(
+          opened(name, (file) => ArchiveContents.decompress(file, signal())),
+        ).rejects.toBeInstanceOf(ArchiveEntryRefused);
     });
   },
 );

@@ -237,7 +237,11 @@ async function respond(
   const inline = wanted.download ? null : inlineType(entryName);
   if (!wanted.download && inline === null)
     return json(415, "Only text and images in an archive can be shown here.");
-  const bytes = await ArchiveContents.entry(file, wanted.name, request.signal);
+  const { bytes } = await ArchiveContents.entry(
+    file,
+    wanted.name,
+    request.signal,
+  );
   return new Response(new Uint8Array(bytes), {
     headers: {
       ...headers,

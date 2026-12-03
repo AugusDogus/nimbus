@@ -11,6 +11,9 @@ import { FileSignature, type SignatureId } from "@/lib/file-signature";
 import { FileVersion } from "./file-version";
 import { createLimiter } from "./thumbnails";
 
+/** The file a file compressed on its own holds, as its header names it. */
+export type CompressedFile = Extract<ArchiveListing, { type: "compressed" }>;
+
 /**
  * What an archive holds, read on the server: its entries, listed by bsdtar (libarchive) in a
  * bounded process, or for a file compressed on its own, the name and size its header gives.
@@ -18,7 +21,7 @@ import { createLimiter } from "./thumbnails";
  * and says so; an entry read out stops past `maxEntryBytes`.
  */
 
-/** Thrown when bsdtar is not installed, so archives cannot be listed at all. */
+/** Thrown when bsdtar or bsdcat is not installed, so archives cannot be read at all. */
 export class ArchiveToolUnavailable extends Error {
   override name = "ArchiveToolUnavailable";
 }
@@ -70,16 +73,19 @@ const singleFile: Partial<Record<ArchiveFormat, SignatureId>> = {
 
 const descriptorPaths = existsSync("/proc/self/fd");
 
-const installed = () => {
-  const bsdtar = Bun.which("bsdtar");
-  return bsdtar && Bun.which("prlimit") && descriptorPaths ? bsdtar : null;
+/** bsdtar lists and extracts containers; bsdcat decompresses a file compressed on its own. */
+type Program = "bsdtar" | "bsdcat";
+
+const installed = (program: Program = "bsdtar") => {
+  const found = Bun.which(program);
+  return found && Bun.which("prlimit") && descriptorPaths ? found : null;
 };
 
-const tool = () => {
-  const found = installed();
+const tool = (program: Program) => {
+  const found = installed(program);
   if (!found)
     throw new ArchiveToolUnavailable(
-      "This server cannot read archives: bsdtar (libarchive-tools) or prlimit (util-linux) is not installed, or /proc is not mounted. The Docker image includes them. Download the archive to open it instead.",
+      `This server cannot read archives: ${program} (libarchive-tools) or prlimit (util-linux) is not installed, or /proc is not mounted. The Docker image includes them. Download the archive to open it instead.`,
     );
   return found;
 };
@@ -179,11 +185,13 @@ type Run =
   | { outcome: "timeout" };
 
 /**
- * bsdtar under prlimit, reading the archive through this process's descriptor so a file
- * renamed over the path is never read. `onChunk` sees stdout as it comes and may stop the run.
+ * bsdtar or bsdcat under prlimit, reading the archive through this process's descriptor so a
+ * file renamed over the path is never read. `onChunk` sees stdout as it comes and may stop the
+ * run.
  */
 async function run(
   file: OpenedArchive,
+  program: Program,
   args: readonly string[],
   limits: { timeoutMs: number; cpuSeconds: number },
   signal: AbortSignal,
@@ -199,7 +207,7 @@ async function run(
       "--nofile=64",
       "--fsize=0",
       "--",
-      tool(),
+      tool(program),
       ...args.map((arg) => arg.replace("{source}", source)),
     ],
     {
@@ -227,7 +235,7 @@ async function run(
   if (stopped) return { outcome: "stopped" };
   if (child.signalCode === "SIGKILL") return { outcome: "timeout" };
   if (child.signalCode !== null)
-    throw new ArchiveReadFailed(`bsdtar ended with ${child.signalCode}.`);
+    throw new ArchiveReadFailed(`${program} ended with ${child.signalCode}.`);
   return { outcome: "exited", code };
 }
 
@@ -247,6 +255,7 @@ async function listEntries(file: OpenedArchive, signal: AbortSignal) {
     () =>
       run(
         file,
+        "bsdtar",
         [
           "-cf",
           "-",
@@ -374,7 +383,7 @@ async function compressedInfo(
   name: string,
   signature: SignatureId,
   head: Uint8Array,
-): Promise<ArchiveListing> {
+): Promise<CompressedFile> {
   const inner = withoutExtension(name);
   if (signature === "gzip") {
     const trailer = await readAt(file, file.stats.size - 4, 4);
@@ -394,6 +403,24 @@ async function compressedInfo(
 }
 
 /**
+ * The name and size of the file that `file`, named `name`, holds when it is one file compressed
+ * on its own, as its format says and its bytes confirm; null for anything else. Reads headers
+ * only, so it takes no slot.
+ */
+async function single(
+  file: OpenedArchive,
+  name: string,
+  format: ArchiveFormat,
+) {
+  const head = await readAt(file, 0, FileSignature.headBytes);
+  const signature = FileSignature.identify(head, name).id;
+  if (singleFile[format] !== signature) return null;
+  const info = await compressedInfo(file, name, signature, head);
+  await unchanged(file);
+  return info;
+}
+
+/**
  * The contents of the archive `file`, named `name`, of format `format`. The bytes decide
  * whether bsdtar runs at all: only a file whose signature is an archive format it reads is
  * passed to it. Callers check access first: a listing takes a slot.
@@ -404,14 +431,11 @@ async function list(
   format: ArchiveFormat,
   signal: AbortSignal,
 ): Promise<ArchiveListing> {
+  const compressed = await single(file, name, format);
+  if (compressed !== null) return compressed;
   const head = await readAt(file, 0, FileSignature.headBytes);
-  const signature = FileSignature.identify(head, name).id;
-  if (singleFile[format] === signature) {
-    const info = await compressedInfo(file, name, signature, head);
-    await unchanged(file);
-    return info;
-  }
-  if (!listable.has(signature)) return { type: "unreadable" };
+  if (!listable.has(FileSignature.identify(head, name).id))
+    return { type: "unreadable" };
   try {
     return await listEntries(file, signal);
   } catch (error) {
@@ -429,45 +453,110 @@ async function list(
 const literalPattern = (name: string) => name.replace(/[\\*?[\]]/g, "\\$&");
 
 /**
- * The bytes of the entry `entry`, the first one by that name, read out of the archive. Refused
- * past `maxEntryBytes`, whatever the archive claims its size is.
+ * What was read out of an archive: all of a file, or with `complete` false, its first bytes,
+ * when the reader asked for no more and more followed.
  */
-async function entry(file: OpenedArchive, entry: string, signal: AbortSignal) {
-  const head = await readAt(file, 0, FileSignature.headBytes);
-  if (!listable.has(FileSignature.identify(head, "").id))
-    throw new ArchiveEntryRefused(
-      "This file is not an archive Nimbus can open entries of.",
-    );
+export type Extracted = { bytes: Buffer; complete: boolean };
+
+/**
+ * The output of `program` run on the archive: refused past `maxEntryBytes` whatever the archive
+ * claims its size is, or with `firstBytes`, cut there and the program stopped.
+ */
+async function extract(
+  file: OpenedArchive,
+  program: Program,
+  args: readonly string[],
+  signal: AbortSignal,
+  firstBytes: number | null,
+): Promise<Extracted> {
+  const cap = firstBytes ?? maxEntryBytes;
   const chunks: Uint8Array[] = [];
   let size = 0;
+  let more = false;
   const result = await limit(
     () =>
       run(
         file,
-        ["-x", "-O", "-q", "-f", "{source}", "--", literalPattern(entry)],
+        program,
+        args,
         { timeoutMs: entryMs, cpuSeconds: 20 },
         signal,
         (chunk) => {
-          size += chunk.byteLength;
-          if (size > maxEntryBytes) return "stop";
+          if (chunk.byteLength > cap - size) {
+            chunks.push(chunk.subarray(0, cap - size));
+            size = cap;
+            more = true;
+            return "stop";
+          }
           chunks.push(chunk);
+          size += chunk.byteLength;
           return "more";
         },
       ),
     signal,
   );
-  if (result.outcome === "stopped")
+  if (result.outcome === "stopped" && firstBytes === null)
     throw new ArchiveEntryRefused(
       `This file is larger than ${maxEntryBytes / 1024 / 1024} MB once extracted. Download the whole archive to open it.`,
     );
   if (result.outcome === "timeout")
     throw new ArchiveReadFailed(
-      `bsdtar did not extract the entry within ${entryMs} ms.`,
+      `${program} did not extract the file within ${entryMs} ms.`,
     );
-  if (result.code !== 0)
-    throw new ArchiveReadFailed(`bsdtar exited with code ${result.code}.`);
+  if (result.outcome === "exited" && result.code !== 0)
+    throw new ArchiveReadFailed(`${program} exited with code ${result.code}.`);
   await unchanged(file);
-  return Buffer.concat(chunks);
+  return { bytes: Buffer.concat(chunks), complete: !more };
+}
+
+async function signatureOf(file: OpenedArchive) {
+  return FileSignature.identify(
+    await readAt(file, 0, FileSignature.headBytes),
+    "",
+  ).id;
+}
+
+/**
+ * The entry `entry`, the first one by that name, read out of the archive: all of it, or with
+ * `firstBytes`, only that many.
+ */
+async function entry(
+  file: OpenedArchive,
+  entry: string,
+  signal: AbortSignal,
+  firstBytes: number | null = null,
+) {
+  if (!listable.has(await signatureOf(file)))
+    throw new ArchiveEntryRefused(
+      "This file is not an archive Nimbus can open entries of.",
+    );
+  return extract(
+    file,
+    "bsdtar",
+    ["-x", "-O", "-q", "-f", "{source}", "--", literalPattern(entry)],
+    signal,
+    firstBytes,
+  );
+}
+
+const compressedSignatures: ReadonlySet<SignatureId> = new Set(
+  Object.values(singleFile),
+);
+
+/**
+ * The file that a file compressed on its own holds, decompressed: all of it, or with
+ * `firstBytes`, only that many.
+ */
+async function decompress(
+  file: OpenedArchive,
+  signal: AbortSignal,
+  firstBytes: number | null = null,
+) {
+  if (!compressedSignatures.has(await signatureOf(file)))
+    throw new ArchiveEntryRefused(
+      "This file is not compressed in a format Nimbus can decompress.",
+    );
+  return extract(file, "bsdcat", ["{source}"], signal, firstBytes);
 }
 
 /**
@@ -481,5 +570,7 @@ export const ArchiveContents = {
   /** Whether this server can list archives at all. */
   available: () => installed() !== null,
   list,
+  single,
   entry,
+  decompress,
 } as const;
