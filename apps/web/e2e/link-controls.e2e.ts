@@ -76,7 +76,9 @@ test("public links enforce download limits and preview-only mode, and can be edi
       .getByRole("listitem")
       .filter({ has: page.locator(`a[href="/s/${limited.token}"]`) });
     await expect(record).toContainText("2 of 2 opens");
-    await record.getByRole("button", { name: "Edit", exact: true }).click();
+    await record
+      .getByRole("button", { name: "Edit link to alpha.txt", exact: true })
+      .click();
     const editor = page.getByRole("dialog", { name: "Edit link to alpha.txt" });
     await editor.getByLabel("Open limit", { exact: true }).fill("");
     await editor.getByRole("switch", { name: "Password", exact: true }).click();

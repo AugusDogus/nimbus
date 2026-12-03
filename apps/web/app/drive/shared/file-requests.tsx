@@ -107,6 +107,10 @@ export function FileRequests() {
                 }}
               >
                 Copy link
+                <span className="sr-only">
+                  {" "}
+                  for {BreadcrumbTrail.name(request.path, top)}
+                </span>
               </Button>
               <Button
                 size="compact"
@@ -114,6 +118,10 @@ export function FileRequests() {
                 onClick={() => setEditing(request)}
               >
                 Edit
+                <span className="sr-only">
+                  {" "}
+                  request for {BreadcrumbTrail.name(request.path, top)}
+                </span>
               </Button>
               <Button
                 size="compact"
@@ -121,6 +129,10 @@ export function FileRequests() {
                 onClick={() => setRevoking(request.id)}
               >
                 Revoke
+                <span className="sr-only">
+                  {" "}
+                  request for {BreadcrumbTrail.name(request.path, top)}
+                </span>
               </Button>
             </li>
           ))}

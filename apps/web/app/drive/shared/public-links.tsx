@@ -109,6 +109,10 @@ export function PublicLinks() {
                 }
               >
                 Copy link
+                <span className="sr-only">
+                  {" "}
+                  to {BreadcrumbTrail.name(share.path, top)}
+                </span>
               </Button>
               <Button
                 size="compact"
@@ -116,6 +120,10 @@ export function PublicLinks() {
                 onClick={() => setEditing(share)}
               >
                 Edit
+                <span className="sr-only">
+                  {" "}
+                  link to {BreadcrumbTrail.name(share.path, top)}
+                </span>
               </Button>
               <Button
                 size="compact"
@@ -123,6 +131,10 @@ export function PublicLinks() {
                 onClick={() => setRevoking(share.id)}
               >
                 Revoke
+                <span className="sr-only">
+                  {" "}
+                  link to {BreadcrumbTrail.name(share.path, top)}
+                </span>
               </Button>
             </li>
           ))}

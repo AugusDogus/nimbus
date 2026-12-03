@@ -156,7 +156,20 @@ test("file requests accept anonymous uploads into one folder without exposing it
       .getByRole("listitem")
       .filter({ has: page.locator(`a[href="/r/${token}"]`) });
     await expect(record).toContainText("2 of 2 files");
-    await record.getByRole("button", { name: "Revoke", exact: true }).click();
+    // Each button names the folder the request is for.
+    for (const name of [
+      `Copy link for ${folder}`,
+      `Edit request for ${folder}`,
+    ])
+      await expect(
+        record.getByRole("button", { name, exact: true }),
+      ).toBeVisible();
+    await record
+      .getByRole("button", {
+        name: `Revoke request for ${folder}`,
+        exact: true,
+      })
+      .click();
     const confirm = page.getByRole("alertdialog", {
       name: "Revoke this upload link?",
     });

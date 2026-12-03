@@ -151,7 +151,22 @@ test("public folder links require passwords, confine downloads and honor revocat
     const record = page.getByRole("listitem").filter({
       has: page.getByRole("link", { name: `Files / ${folder}`, exact: true }),
     });
-    await record.getByRole("button", { name: "Revoke", exact: true }).click();
+    // Each button names the item its link is to.
+    await expect(
+      record.getByRole("button", {
+        name: `Copy link to ${folder}`,
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      record.getByRole("button", {
+        name: `Edit link to ${folder}`,
+        exact: true,
+      }),
+    ).toBeVisible();
+    await record
+      .getByRole("button", { name: `Revoke link to ${folder}`, exact: true })
+      .click();
     const confirm = page.getByRole("alertdialog", {
       name: "Revoke this link?",
     });
