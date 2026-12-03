@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import type { UserPreferences } from "@nimbus/api/context";
 import {
@@ -150,4 +151,22 @@ test("Upload file from Starred scrolls Files' grid to it, far down a long home",
   } finally {
     await memberContext.close();
   }
+});
+
+test("Upload file inside a long folder scrolls to it, far down", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const folder = `long-${randomUUID().slice(0, 8)}`;
+  await (await client(context)).files.createFolder.mutate({ name: folder });
+  await fill(context, folder);
+  await prefer(context, { view: "list", groupLists: false });
+  await page.goto(`/browse/${folder}`);
+  await expect(
+    page.locator('[data-entry-name="Folder 000"]').filter({ visible: true }),
+  ).toBeVisible();
+  await watchArrivals(page);
+  await uploadNew(page, isMobile, "Zed.txt");
+  await expectShown(page, "Zed.txt");
 });

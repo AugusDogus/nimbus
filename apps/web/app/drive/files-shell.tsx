@@ -163,8 +163,8 @@ export function FilesShell({ session, children }: FilesShellProps) {
   const actions = useFileActions({ currentPath, includeStats });
   const upload = useUploads();
   const navigate = useNavigate();
-  // Off a folder, New's work lands in the Files home: the page goes there, scrolls to what arrives
-  // and highlights it (see `Arrivals`).
+  // Off a folder, New's work lands in the Files home: the page goes there. Wherever it lands, the
+  // listing scrolls to what arrives and highlights it (see `Arrivals`).
   const goHome = useCallback(() => {
     if (newTarget.kind === "home")
       void navigate({ href: fileHref(newTarget.path) });
@@ -189,19 +189,18 @@ export function FilesShell({ session, children }: FilesShellProps) {
     (collected: CollectedUpload) => {
       if (newPath === null) return;
       goHome();
-      uploadTo(collected, newPath, newTarget.kind === "home");
+      uploadTo(collected, newPath, true);
     },
-    [uploadTo, newPath, newTarget, goHome],
+    [uploadTo, newPath, goHome],
   );
   const createNewFolder = useCallback(
     async (name: string) => {
       if (newPath === null) return;
       await actions.createFolder(name, newPath);
-      if (newTarget.kind !== "home") return;
       Arrivals.batch()([[newPath, name].filter(Boolean).join("/")]);
       goHome();
     },
-    [actions, newPath, newTarget, goHome],
+    [actions, newPath, goHome],
   );
 
   // Signing out ends the session at once, so a transfer or upload still running could not
