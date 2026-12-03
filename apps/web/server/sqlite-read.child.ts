@@ -40,13 +40,20 @@ function open(path: string) {
 const isFields = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
-/** The database's own tables: not SQLite's, not views, not virtual tables. */
+/**
+ * The database's own tables: not SQLite's, not views, not virtual tables, and not the shadow
+ * tables a virtual table keeps its data in, as SQLite itself classifies each one. The pragma is
+ * asked about one ordinary table at a time: asked about all, it would compile every view and
+ * connect every virtual table to count their columns.
+ */
 function tableNames(db: Database, limit: number) {
   return db
     .query(
-      `SELECT name FROM sqlite_schema
+      `SELECT name FROM sqlite_schema AS listed
        WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
          AND coalesce(sql, '') NOT LIKE 'CREATE VIRTUAL%'
+         AND (SELECT type FROM pragma_table_list(listed.name)
+              WHERE schema = 'main') = 'table'
        ORDER BY name LIMIT ?`,
     )
     .all(limit)

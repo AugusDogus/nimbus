@@ -79,16 +79,11 @@ describe.skipIf(!SqliteContents.available())("SqliteContents", () => {
   it("lists a database's own tables with their row counts", async () => {
     const listed = await tables("Budget.db");
     if (listed.type !== "tables") throw new Error("Budget.db was not listed");
-    // A virtual table's own storage is plain tables, listed as such; the view is not.
+    // Neither the view, the virtual table, nor the shadow tables that store it.
     expect(listed.tables.map((table) => table.name)).toEqual([
       "events",
       'odd "name"',
       "people",
-      "search_config",
-      "search_content",
-      "search_data",
-      "search_docsize",
-      "search_idx",
       "wide",
     ]);
     expect(listed.tables).toContainEqual({
