@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import type { inferRouterOutputs } from "@trpc/server";
 import {
   CheckIcon,
   ClockIcon,
@@ -22,19 +23,22 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { ByteSize } from "@/lib/byte-size";
 import { queryClient, trpcClient } from "@/lib/trpc";
 import { toast } from "@/lib/toast";
+import type { WebRouter } from "@/server/web-router";
 import {
   LinkEditor,
   type CreatedLink,
   type LinkEditing,
-  type ShareLink,
   type UploadLink,
 } from "./link-editor";
 import { LinkKind } from "./link-kind";
 import { ShareSection } from "./share-section";
 
+/** A public link to the item, whoever made it (see `shares.forItem`). */
+type ItemShareLink = inferRouterOutputs<WebRouter>["shares"]["forItem"][number];
+
 /** A row in Links: a public link, or an upload link into a folder. */
 type LinkRow =
-  | { kind: "share"; link: ShareLink }
+  | { kind: "share"; link: ItemShareLink }
   | { kind: "upload"; link: UploadLink };
 
 const keyOf = (row: LinkRow) => `${row.kind}:${row.link.id}`;
@@ -66,12 +70,18 @@ function uploadLimits(link: UploadLink) {
 
 const opens = (count: number) => `${count} ${count === 1 ? "open" : "opens"}`;
 
-/** The facts under a link's type: expiry, password, and its opens or upload limits. */
+/**
+ * The facts under a link's type: who made it when someone else did, expiry, password, and its
+ * opens or upload limits.
+ */
 function LinkFacts({ row, now }: { row: LinkRow; now: number }) {
   const { expiresAt, passwordProtected } = row.link;
   const limits = row.kind === "upload" ? uploadLimits(row.link) : null;
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
+      {row.kind === "share" && row.link.creator.kind === "person" && (
+        <span className="max-w-full truncate">By {row.link.creator.name}</span>
+      )}
       {expiresAt === null ? (
         <span>No expiry</span>
       ) : (
@@ -188,9 +198,9 @@ function TurnOffConfirm({
 }
 
 /**
- * The links to `entry` this account made: public links, and upload links for a folder. Each row
- * copies, edits in place or turns off; New link opens the same editor above them. Reports
- * through `onUnsavedChange` whether an open editor holds changes.
+ * The links to `entry`: every public link to it, whoever made it, and this account's upload links
+ * for a folder. Each row copies, edits in place or turns off; New link opens the same editor above
+ * them. Reports through `onUnsavedChange` whether an open editor holds changes.
  */
 export function ShareLinks({
   entry,
@@ -206,8 +216,9 @@ export function ShareLinks({
 }) {
   const folder = entry.type === "dir";
   const shares = useQuery({
-    queryKey: ["shares"],
-    queryFn: () => trpcClient.shares.list.query(),
+    // Under "shares", so whatever changes a link refreshes this list too.
+    queryKey: ["shares", "item", entry.path],
+    queryFn: () => trpcClient.shares.forItem.query({ path: entry.path }),
   });
   const requests = useQuery({
     queryKey: ["file-requests"],
@@ -215,9 +226,7 @@ export function ShareLinks({
     enabled: folder,
   });
   const rows: LinkRow[] = [
-    ...(shares.data ?? [])
-      .filter((link) => link.path === entry.path)
-      .map((link) => ({ kind: "share" as const, link })),
+    ...(shares.data ?? []).map((link) => ({ kind: "share" as const, link })),
     ...(folder ? (requests.data ?? []) : [])
       .filter((link) => link.path === entry.path)
       .map((link) => ({ kind: "upload" as const, link })),

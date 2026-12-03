@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
-import { action, client, test } from "./helpers";
+import { action, asMember, client, test } from "./helpers";
 
 const day = 24 * 60 * 60 * 1000;
 
@@ -142,4 +142,49 @@ test("a file offers view and download links, a folder upload links too, and chan
   // With nothing pending, a press outside closes it.
   await page.mouse.click(2, 2);
   await expect(dialog).toBeHidden();
+});
+
+test("someone with Admin on an item sees a link another account made to it, by whom, and can turn it off", async ({
+  page,
+  browser,
+  context,
+  isMobile,
+}) => {
+  const folder = `others-${randomUUID().slice(0, 8)}`;
+  const rpc = await client(context);
+  await rpc.files.createFolder.mutate({ name: folder });
+  const { token } = await rpc.shares.create.mutate({
+    path: folder,
+    expiresAt: null,
+    mode: "view",
+  });
+  const { member, memberContext } = await asMember(
+    browser,
+    context,
+    page,
+    isMobile,
+    [{ path: folder, permission: "admin" }],
+  );
+  try {
+    await member.goto("/shared");
+    const dialog = await openSharing(member, folder, isMobile);
+    const rows = dialog
+      .getByRole("list", { name: "Links", exact: true })
+      .getByRole("listitem");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("By Nimbus Administrator");
+    await dialog
+      .getByRole("button", { name: "Options for View only link", exact: true })
+      .click();
+    await member
+      .getByRole("menuitem", { name: "Turn off", exact: true })
+      .click();
+    await dialog.getByRole("button", { name: "Turn off", exact: true }).click();
+    await expect(dialog.getByText("No links yet.")).toBeVisible();
+    expect(
+      (await rpc.shares.list.query()).some((share) => share.token === token),
+    ).toBe(false);
+  } finally {
+    await memberContext.close();
+  }
 });
