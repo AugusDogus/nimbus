@@ -316,5 +316,8 @@ describe("FileKind", () => {
     expect(hasThumbnail("a.svg")).toBe(false);
     expect(hasThumbnail("a.mp3")).toBe(false);
     expect(hasThumbnail(".png")).toBe(false);
+    // FLV is video; a Flash movie is mostly vector animation, with no frame FFmpeg decodes.
+    expect(hasThumbnail("Intro.flv")).toBe(true);
+    expect(hasThumbnail("Intro.swf")).toBe(false);
   });
 });
