@@ -12,13 +12,13 @@ import {
 import { flushSync } from "react-dom";
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 import {
-  animate,
-  motion,
+  m,
   motionValue,
   useMotionValue,
   useReducedMotion,
   type MotionValue,
 } from "motion/react";
+import { MotionEngine } from "@/components/motion-features";
 import { cn } from "@/lib/utils";
 import { KeyCaps } from "@/lib/key-cap";
 import { spring, exitFallbackMs } from "@/lib/springs";
@@ -298,7 +298,7 @@ function GroupBubble({
       transition: BubbleTransition,
       onComplete?: () => void
     ) => {
-      state.runs.push(animate(value, to, { ...transition, onComplete }));
+      state.runs.push(MotionEngine.animate(value, to, { ...transition, onComplete }));
     };
 
     const me = (state.entry ??= {
@@ -438,7 +438,7 @@ function GroupBubble({
   const label = cn(bubbleText, "relative", className);
 
   return (
-    <motion.div
+    <m.div
       ref={boxRef}
       className="relative"
       style={{
@@ -448,7 +448,7 @@ function GroupBubble({
           : { x: mv.slide }),
       }}
     >
-      <motion.div
+      <m.div
         ref={shapeRef}
         className={cn("absolute bg-foreground", shape.bg)}
         style={{
@@ -458,7 +458,7 @@ function GroupBubble({
           bottom: mv.bottom,
         }}
       />
-      <motion.div
+      <m.div
         className={label}
         style={{
           fontVariationSettings: fontWeights.normal,
@@ -468,9 +468,9 @@ function GroupBubble({
         }}
       >
         {content}
-      </motion.div>
+      </m.div>
       {previous != null && (
-        <motion.div
+        <m.div
           aria-hidden
           className={cn(
             label,
@@ -484,9 +484,9 @@ function GroupBubble({
           }}
         >
           {previous}
-        </motion.div>
+        </m.div>
       )}
-    </motion.div>
+    </m.div>
   );
 }
 
@@ -685,7 +685,7 @@ function Tooltip({
                 // Outer wrapper carries Base UI's popup props plus the
                 // cursor-follow motion value; the inner box keeps the
                 // enter/exit slide so the two transforms don't fight.
-                <motion.div
+                <m.div
                   {...rest}
                   style={{
                     ...(baseStyle as React.CSSProperties | undefined),
@@ -706,7 +706,7 @@ function Tooltip({
                       onExited={() => actionsRef.current?.unmount()}
                     />
                   ) : (
-                    <motion.div
+                    <m.div
                       className={cn(
                         "bg-foreground",
                         bubbleText,
@@ -729,9 +729,9 @@ function Tooltip({
                       }}
                     >
                       {contentChildren}
-                    </motion.div>
+                    </m.div>
                   )}
-                </motion.div>
+                </m.div>
               );
             }}
           />

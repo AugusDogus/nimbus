@@ -17,7 +17,7 @@ import {
 } from "react";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { fontWeights } from "@/lib/font-weight";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { cn } from "@/lib/utils";
 import { useIcons } from "@/lib/icon-context";
 import { spring, exitFallbackMs } from "@/lib/springs";
@@ -239,7 +239,7 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
               ]
             );
             return (
-              <motion.div
+              <m.div
                 {...rest}
                 className={cn(
                   container ? "absolute" : "fixed",
@@ -268,7 +268,7 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
               "onAnimationIteration",
             ]);
             return (
-              <motion.div
+              <m.div
                 // Base UI's props first (data attrs, refs, role, etc.)…
                 {...rest}
                 // …then the consumer's `<DialogContent>` props (className,
@@ -327,7 +327,7 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
                     />
                   )}
                 </SurfaceProvider>
-              </motion.div>
+              </m.div>
             );
           }}
         />

@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import type { IconComponent } from "@/lib/icon-context";
-import { motion, AnimatePresence } from "motion/react";
+import { m, AnimatePresence } from "motion/react";
 import { KeyCaps } from "@/lib/key-cap";
 import { cn } from "@/lib/utils";
 import { fontWeights } from "@/lib/font-weight";
@@ -277,7 +277,7 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
             animate on page load. */}
         <AnimatePresence initial={false}>
           {checked && (
-            <motion.svg
+            <m.svg
               key="check"
               width={sizeClasses.icon}
               height={sizeClasses.icon}
@@ -292,7 +292,7 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
               animate={{ opacity: 1 }}
               exit={{ opacity: 1 }}
             >
-              <motion.path
+              <m.path
                 d="M4 12L9 17L20 6"
                 initial={{ pathLength: 0 }}
                 animate={{
@@ -304,7 +304,7 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
                   transition: { duration: 0.04, ease: "easeIn" },
                 }}
               />
-            </motion.svg>
+            </m.svg>
           )}
         </AnimatePresence>
         {shortcut && shortcut.length > 0 && (

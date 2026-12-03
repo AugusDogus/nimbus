@@ -21,7 +21,7 @@ import {
   type ButtonHTMLAttributes,
   type RefObject,
 } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { m, AnimatePresence } from "motion/react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 import { spring } from "@/lib/springs";
@@ -520,7 +520,7 @@ function useMenuScope(
       {/* Active row backgrounds — one per active row (see activeRects above) */}
       <AnimatePresence>
         {activeRects.map(({ key, rect }) => (
-          <motion.div
+          <m.div
             key={key}
             className={`absolute ${shape.bg} bg-active pointer-events-none`}
             initial={false}
@@ -553,7 +553,7 @@ function useMenuScope(
       {/* Focus ring */}
       <AnimatePresence>
         {focusRect && (
-          <motion.div
+          <m.div
             className={`absolute ${shape.focusRing} pointer-events-none z-20 border border-[color:var(--focus-ring,#6B97FF)]`}
             initial={false}
             animate={{
@@ -1403,7 +1403,7 @@ const SidebarMenuSub = forwardRef<HTMLUListElement, SidebarMenuSubProps>(
     }
 
     return (
-      <motion.div
+      <m.div
         data-slot="sidebar-menu-sub-wrapper"
         // `animate` stays defined from the first render — framer ignores an
         // animate prop that appears later in the element's life. Until the
@@ -1451,7 +1451,7 @@ const SidebarMenuSub = forwardRef<HTMLUListElement, SidebarMenuSubProps>(
         >
           {children}
         </ul>
-      </motion.div>
+      </m.div>
     );
   }
 );

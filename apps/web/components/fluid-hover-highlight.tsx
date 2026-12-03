@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  motion,
+  m,
   AnimatePresence,
   useReducedMotion,
   type Transition,
@@ -131,7 +131,7 @@ export function FluidHoverHighlight(props: FluidHoverHighlightProps) {
   return (
     <AnimatePresence>
       {rect && (
-        <motion.div
+        <m.div
           key={session}
           data-slot="fluid-hover-highlight"
           // Pinned to the container's padding corner and moved with a
@@ -161,7 +161,7 @@ export function FluidHoverHighlight(props: FluidHoverHighlightProps) {
           }
         >
           {children}
-        </motion.div>
+        </m.div>
       )}
     </AnimatePresence>
   );

@@ -14,7 +14,7 @@ import {
   type HTMLAttributes,
   type ComponentProps,
 } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { m, AnimatePresence } from "motion/react";
 import { Menu } from "@base-ui/react/menu";
 import type { MenuTriggerProps } from "@base-ui/react/menu";
 import { useDirection } from "@base-ui/react/direction-provider";
@@ -191,7 +191,7 @@ const Dropdown = forwardRef<HTMLDivElement, DropdownProps>(
           {/* Selected background */}
           <AnimatePresence>
             {checkedRect && (
-              <motion.div
+              <m.div
                 className={`absolute ${shape.bg} bg-active pointer-events-none`}
                 initial={false}
                 animate={{
@@ -219,7 +219,7 @@ const Dropdown = forwardRef<HTMLDivElement, DropdownProps>(
           {/* Focus ring */}
           <AnimatePresence>
             {focusRect && (
-              <motion.div
+              <m.div
                 className={`absolute ${shape.focusRing} pointer-events-none z-20 border border-[color:var(--focus-ring,#6B97FF)]`}
                 initial={false}
                 animate={{
@@ -638,7 +638,7 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
           collisionPadding={collisionPadding}
           className="z-[var(--z-popover,60)] outline-none"
         >
-          <motion.div
+          <m.div
             className={popupMotionClass}
             initial={{ opacity: 0, y: "var(--popup-enter-y)", scaleY: 0.96 }}
             animate={
@@ -753,7 +753,7 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
                 {/* Selected background */}
                 <AnimatePresence>
                   {checkedRect && (
-                    <motion.div
+                    <m.div
                       className={`absolute ${shape.bg} bg-active pointer-events-none`}
                       initial={false}
                       animate={{
@@ -792,7 +792,7 @@ const DropdownContent = forwardRef<HTMLDivElement, DropdownContentProps>(
               </Menu.Popup>
             </DropdownSearchHostContext.Provider>
             </DropdownContext.Provider>
-          </motion.div>
+          </m.div>
         </Menu.Positioner>
       </Menu.Portal>
     );

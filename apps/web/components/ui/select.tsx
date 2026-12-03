@@ -14,7 +14,7 @@ import {
   type ReactNode,
   type HTMLAttributes,
 } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { m, AnimatePresence } from "motion/react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { Select as SelectPrimitive } from "@base-ui/react/select";
 import type { IconComponent } from "@/lib/icon-context";
@@ -470,7 +470,7 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
           alignItemWithTrigger={false}
           className="z-[var(--z-popover,60)] outline-none"
         >
-          <motion.div
+          <m.div
             className={popupMotionClass}
             initial={{ opacity: 0, y: "var(--popup-enter-y)", scaleY: 0.96 }}
             animate={
@@ -551,7 +551,7 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
                 {open && (
                   <AnimatePresence>
                     {checkedRect && (
-                      <motion.div
+                      <m.div
                         className={`absolute ${shape.bg} bg-active pointer-events-none`}
                         // Position lives in `animate` so an in-session value
                         // change springs the marker to the picked row (the
@@ -588,7 +588,7 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
                 {open && (
                   <AnimatePresence>
                     {focusRect && (
-                      <motion.div
+                      <m.div
                         className={`absolute ${shape.focusRing} pointer-events-none z-20 border border-[color:var(--focus-ring,#6B97FF)]`}
                         initial={false}
                         animate={{
@@ -612,7 +612,7 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
                 </ScrollArea>
               </SelectPrimitive.Popup>
             </SelectContentContext.Provider>
-          </motion.div>
+          </m.div>
         </SelectPrimitive.Positioner>
       </SelectPrimitive.Portal>
     );
@@ -726,7 +726,7 @@ const SelectItem = forwardRef<HTMLDivElement, SelectItemProps>(
               animate on page load. */}
           <AnimatePresence initial={false}>
             {isChecked && (
-              <motion.svg
+              <m.svg
                 key="check"
                 width={sizeClasses.icon}
                 height={sizeClasses.icon}
@@ -741,7 +741,7 @@ const SelectItem = forwardRef<HTMLDivElement, SelectItemProps>(
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 1 }}
               >
-                <motion.path
+                <m.path
                   d="M4 12L9 17L20 6"
                   initial={{ pathLength: 0 }}
                   animate={{
@@ -753,7 +753,7 @@ const SelectItem = forwardRef<HTMLDivElement, SelectItemProps>(
                     transition: { duration: 0.04, ease: "easeIn" },
                   }}
                 />
-              </motion.svg>
+              </m.svg>
             )}
           </AnimatePresence>
         </span>

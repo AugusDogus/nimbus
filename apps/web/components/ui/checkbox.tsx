@@ -2,7 +2,7 @@
 
 import { forwardRef, useState } from "react";
 import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, m } from "motion/react";
 import { cn } from "@/lib/utils";
 import { omit } from "@/lib/omit";
 import { useSize, type SizeVariant } from "@/lib/size-context";
@@ -109,7 +109,7 @@ const Checkbox = forwardRef<HTMLElement, CheckboxProps>(
                   "onAnimationIteration",
                 ]);
                 return (
-                  <motion.svg
+                  <m.svg
                     {...rest}
                     width={compact ? 16 : 18}
                     height={compact ? 16 : 18}
@@ -126,14 +126,14 @@ const Checkbox = forwardRef<HTMLElement, CheckboxProps>(
                   >
                     {/* The check (or dash) draws itself: pathLength 0 → 1 over 0.08s
                         easeOut, back to 0 over 0.04s easeIn. */}
-                    <motion.path
+                    <m.path
                       key={glyph}
                       d={glyph === "dash" ? "M7 12H17" : "M6 12L10 16L18 8"}
                       initial={{ pathLength: 0 }}
                       animate={{ pathLength: 1, transition: { duration: 0.08, ease: "easeOut" } }}
                       exit={{ pathLength: 0, transition: { duration: 0.04, ease: "easeIn" } }}
                     />
-                  </motion.svg>
+                  </m.svg>
                 );
               }}
             />

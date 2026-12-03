@@ -9,7 +9,8 @@ import {
   useId,
   type HTMLAttributes,
 } from "react";
-import { motion, useMotionValue, animate, type Transition } from "motion/react";
+import { m, useMotionValue, type Transition } from "motion/react";
+import { MotionEngine } from "@/components/motion-features";
 import { Switch as SwitchPrimitive } from "@base-ui/react/switch";
 import { cn } from "@/lib/utils";
 import { spring } from "@/lib/springs";
@@ -78,8 +79,8 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
     const sizeClasses = useSize(size);
     // Sharp squares the track and thumb; rounded and pill keep the pill.
     const sharp = useShape().variant === "sharp";
-    const m = METRICS[sizeClasses.variant];
-    const thumbTravel = m.trackWidth - m.thumbSize - THUMB_OFFSET * 2;
+    const metrics = METRICS[sizeClasses.variant];
+    const thumbTravel = metrics.trackWidth - metrics.thumbSize - THUMB_OFFSET * 2;
 
     // Drag refs (not state to avoid re-renders during drag)
     const dragging = useRef(false);
@@ -109,16 +110,16 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
     // and pressShrink shorter on press, with y moved down by half the
     // shrink so the thumb squashes toward its own center line.
     const thumbWidth = pressed
-      ? m.thumbSize + m.pressExtend
+      ? metrics.thumbSize + metrics.pressExtend
       : hovered
-        ? m.thumbSize + m.pillExtend
-        : m.thumbSize;
-    const thumbHeight = pressed ? m.thumbSize - m.pressShrink : m.thumbSize;
-    const thumbY = pressed ? THUMB_OFFSET + m.pressShrink / 2 : THUMB_OFFSET;
+        ? metrics.thumbSize + metrics.pillExtend
+        : metrics.thumbSize;
+    const thumbHeight = pressed ? metrics.thumbSize - metrics.pressShrink : metrics.thumbSize;
+    const thumbY = pressed ? THUMB_OFFSET + metrics.pressShrink / 2 : THUMB_OFFSET;
     // When checked, the extra width grows leftward (x backs off by extraWidth),
     // so the outer edge stays pinned 2px from the track end instead of
     // poking past it.
-    const extraWidth = thumbWidth - m.thumbSize;
+    const extraWidth = thumbWidth - metrics.thumbSize;
     const thumbX = checked
       ? THUMB_OFFSET + thumbTravel - extraWidth
       : THUMB_OFFSET;
@@ -131,7 +132,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
       if (!hasMounted.current) {
         motionX.set(thumbX);
       } else {
-        animate(motionX, thumbX, thumbTransition ?? spring.moderate);
+        MotionEngine.animate(motionX, thumbX, thumbTransition ?? spring.moderate);
       }
     }, [thumbX, motionX, thumbTransition]);
 
@@ -172,12 +173,12 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
         // Clamp with the pressed width (the thumb stays stretched for the
         // whole drag), so it never pokes past either end of the track.
         const dragMin = THUMB_OFFSET;
-        const pressedThumbWidth = m.thumbSize + m.pressExtend;
-        const dragMax = m.trackWidth - THUMB_OFFSET - pressedThumbWidth;
+        const pressedThumbWidth = metrics.thumbSize + metrics.pressExtend;
+        const dragMax = metrics.trackWidth - THUMB_OFFSET - pressedThumbWidth;
         const rawX = pointerStart.current.originX + delta;
         motionX.set(Math.max(dragMin, Math.min(dragMax, rawX)));
       },
-      [motionX, m]
+      [motionX, metrics]
     );
 
     const handlePointerUp = useCallback(
@@ -194,8 +195,8 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
 
           const currentX = motionX.get();
           const dragMin = THUMB_OFFSET;
-          const pressedThumbWidth = m.thumbSize + m.pressExtend;
-          const dragMax = m.trackWidth - THUMB_OFFSET - pressedThumbWidth;
+          const pressedThumbWidth = metrics.thumbSize + metrics.pressExtend;
+          const dragMax = metrics.trackWidth - THUMB_OFFSET - pressedThumbWidth;
           const midpoint = (dragMin + dragMax) / 2;
 
           // Past the midpoint of the drag range means on, short of it means
@@ -212,7 +213,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
             const snapTarget = checked
               ? THUMB_OFFSET + thumbTravel
               : THUMB_OFFSET;
-            animate(motionX, snapTarget, thumbTransition ?? spring.moderate);
+            MotionEngine.animate(motionX, snapTarget, thumbTransition ?? spring.moderate);
           }
 
           requestAnimationFrame(() => {
@@ -222,7 +223,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
 
         pointerStart.current = null;
       },
-      [checked, onToggle, motionX, thumbTransition, m, thumbTravel]
+      [checked, onToggle, motionX, thumbTransition, metrics, thumbTravel]
     );
 
     const handlePointerCancel = useCallback(
@@ -236,7 +237,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
           const snapTarget = checked
             ? THUMB_OFFSET + thumbTravel
             : THUMB_OFFSET;
-          animate(motionX, snapTarget, thumbTransition ?? spring.moderate);
+          MotionEngine.animate(motionX, snapTarget, thumbTransition ?? spring.moderate);
         }
 
         pointerStart.current = null;
@@ -296,8 +297,8 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
             "focus-visible:ring-1 focus-visible:ring-[color:var(--focus-ring,#6B97FF)] focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           )}
           style={{
-            width: m.trackWidth,
-            height: m.trackHeight,
+            width: metrics.trackWidth,
+            height: metrics.trackHeight,
             // On: the accent (--fluid-accent, #6B97FF without the token),
             // mixing in 8% black on hover. Off: --accent, mixing in 10% of the
             // overlay color on hover (darker in light mode, lighter in dark),
@@ -331,7 +332,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
                 "onAnimationIteration",
               ]);
               return (
-                <motion.span
+                <m.span
                   {...rest}
                   // Pinned to the top-left and placed only by the x and y transforms;
                   // width and height carry the hover and press shapes.

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, m } from "motion/react";
 import { spring } from "@/lib/springs";
 import type { ItemRect } from "@/hooks/use-fluid-hover";
 
@@ -402,7 +402,7 @@ export function SelectionBackgrounds({
           : mergeSpring;
         const opacity = b.opacity ?? 1;
         return (
-          <motion.div
+          <m.div
             key={b.key}
             aria-hidden
             // A name for whatever must move these with their items (a

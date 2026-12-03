@@ -11,7 +11,7 @@ import {
   type HTMLAttributes,
 } from "react";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
-import { motion, useReducedMotion } from "motion/react";
+import { m, useReducedMotion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { spring, exitFallbackMs } from "@/lib/springs";
 import { omit } from "@/lib/omit";
@@ -104,7 +104,7 @@ function SidebarSheet({ side, open, onClose, children }: SidebarSheetProps) {
               ["style"]
             );
             return (
-              <motion.div
+              <m.div
                 {...(rest as MotionSafeDivProps)}
                 className="fixed inset-0 bg-black/40 dark:bg-black/80 z-[var(--z-overlay,40)]"
                 initial={{ opacity: 0 }}
@@ -124,7 +124,7 @@ function SidebarSheet({ side, open, onClose, children }: SidebarSheetProps) {
                 ref?: React.Ref<HTMLDivElement>;
               };
             return (
-              <motion.div
+              <m.div
                 {...(rest as MotionSafeDivProps)}
                 // Merge, don't replace: the primitive needs its own handle on
                 // the panel as much as initialFocus needs ours.
@@ -160,7 +160,7 @@ function SidebarSheet({ side, open, onClose, children }: SidebarSheetProps) {
                 }}
               >
                 <SurfaceProvider value={level}>{children}</SurfaceProvider>
-              </motion.div>
+              </m.div>
             );
           }}
         />

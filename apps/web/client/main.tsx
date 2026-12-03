@@ -6,6 +6,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { CodeLoadNotice } from "@/components/code-load-notice";
 import { lazyComponent } from "@/components/lazy-component";
+import { MotionFeatures } from "@/components/motion-features";
 import { ThemeProvider } from "@/components/theme-provider";
 import { sessionQuery } from "@/lib/session-query";
 import { queryClient } from "@/lib/trpc";
@@ -46,13 +47,15 @@ if (!container)
 void router.load().then(() =>
   createRoot(container).render(
     <StrictMode>
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider>
-          <RouterProvider router={router} />
-        </ThemeProvider>
-        <AfterStart />
-        <CodeLoadNotice />
-      </QueryClientProvider>
+      <MotionFeatures>
+        <QueryClientProvider client={queryClient}>
+          <ThemeProvider>
+            <RouterProvider router={router} />
+          </ThemeProvider>
+          <AfterStart />
+          <CodeLoadNotice />
+        </QueryClientProvider>
+      </MotionFeatures>
     </StrictMode>,
   ),
 );

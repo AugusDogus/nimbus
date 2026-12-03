@@ -28,7 +28,11 @@ export function ThemeToggleButton(props: ComponentProps<typeof Button>) {
   );
 }
 
-const loadMenu = () => import("./theme-menu");
+// The menu animates with motion's engine, loaded with it so the menu opens animated at once.
+const loadMenu = () =>
+  Promise.all([import("./theme-menu"), import("@/lib/motion-features")]).then(
+    ([menu]) => menu,
+  );
 
 /**
  * The light, dark and system choice on the public share and upload pages. Its menu draws with
