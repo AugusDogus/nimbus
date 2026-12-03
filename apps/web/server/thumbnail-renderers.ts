@@ -118,6 +118,7 @@ export const pdfRenderer =
         },
         signal,
       ),
+      signal,
     );
 
 /**
@@ -161,7 +162,7 @@ export const officeRenderer =
         // Not in the package, or more than a thumbnail's worth: look for the next.
         continue;
       }
-      if (picture.byteLength > 0) return finishThumbnail(picture);
+      if (picture.byteLength > 0) return finishThumbnail(picture, signal);
     }
     throw new ThumbnailMissing("The document keeps no thumbnail.");
   };

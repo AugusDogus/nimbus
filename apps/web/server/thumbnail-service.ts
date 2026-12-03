@@ -43,7 +43,9 @@ let shared: ReturnType<typeof createThumbnailer> | null = null;
 export function thumbnailer() {
   if (!shared) {
     // Parallelism comes from the job limit; one libvips thread per job keeps
-    // a folder of thousands of images from saturating every core.
+    // a folder of thousands of images from saturating every core. Images are
+    // decoded in decoder processes, which do the same; the server's sharp only
+    // encodes video frames FFmpeg already decoded.
     sharp.concurrency(1);
     // Decoders run as bounded subprocesses. Without one installed, files of
     // that kind keep their generic icon.
@@ -53,7 +55,8 @@ export function thumbnailer() {
     const limited = Bun.which("prlimit") !== null;
     const renderers: Partial<
       Record<"image" | "pdf" | "video" | "office", ThumbnailRenderer>
-    > = { image: fromVerifiedFile(imageRenderer) };
+    > = {};
+    if (limited) renderers.image = fromVerifiedFile(imageRenderer);
     if (limited && pdftoppm)
       renderers.pdf = fromVerifiedFile(pdfRenderer(pdftoppm));
     if (limited && ffmpeg)
@@ -61,7 +64,7 @@ export function thumbnailer() {
     if (limited && bsdtar)
       renderers.office = fromVerifiedFile(officeRenderer(bsdtar));
     const missing = [
-      !limited && "prlimit (util-linux)",
+      !limited && "prlimit (util-linux) for every kind",
       !pdftoppm && "pdftoppm (poppler-utils) for PDFs",
       !ffmpeg && "ffmpeg for videos",
       !bsdtar && "bsdtar (libarchive-tools) for office documents",

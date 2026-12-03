@@ -7,6 +7,7 @@ import sharp from "sharp";
 import { isFsError } from "@nimbus/api/safe-path";
 import type { FileKind } from "@/lib/file-kind";
 import { THUMBNAIL_SIZE } from "@/lib/thumbnail-kind";
+import { ThumbnailDecoders } from "./thumbnail-decoders";
 
 /** A file on disk whose thumbnail is requested. */
 export type ThumbnailSource = {
@@ -22,10 +23,11 @@ export type ThumbnailResult =
   | { type: "unavailable" };
 
 /*
- * Thumbnails and posters hand sharp a descriptor's /proc/<pid>/fd/<n> name, and descriptor
+ * Posters and file details hand sharp a descriptor's /proc/<pid>/fd/<n> name, and descriptor
  * numbers are reused for other files. libvips caches operations by file name, so a later load
- * could be answered with an earlier file's pixels or size. Every descriptor-backed sharp load
- * imports this module, so turning the cache off here covers them all before the first one.
+ * could be answered with an earlier file's pixels or size. Every descriptor-backed sharp load in
+ * the server imports this module, so turning the cache off here covers them all before the first
+ * one. Thumbnail decoders do the same in their own processes.
  */
 sharp.cache(false);
 
@@ -75,34 +77,40 @@ export class ThumbnailMissing extends Error {
   override name = "ThumbnailMissing";
 }
 
-/** Resize an already decodable still image to the final WebP thumbnail. */
-export async function finishThumbnail(input: string | Uint8Array) {
-  try {
-    return await sharp(input, {
-      limitInputPixels: MAX_INPUT_PIXELS,
-      failOn: "error",
-    })
-      .rotate()
-      .resize(THUMBNAIL_SIZE, THUMBNAIL_SIZE, {
-        fit: "inside",
-        withoutEnlargement: true,
-      })
-      .webp({ quality: 75 })
-      .timeout({ seconds: 10 })
-      .toBuffer();
-  } catch (error) {
-    // libvips reports its deadline as "timeout: N% complete".
-    if (
-      error instanceof Error &&
-      /\btimeout: \d+% complete/.test(error.message)
-    )
-      throw new ThumbnailTimeout(error.message, { cause: error });
-    throw error;
-  }
+/** Thumbnail jobs at once, and so decoder processes at most. */
+const defaultConcurrency = Math.max(
+  1,
+  Math.min(4, Math.floor(availableParallelism() / 2)),
+);
+
+let decoders: ThumbnailDecoders | null = null;
+
+/**
+ * Resize a still image, a file by its path or bytes, to the final WebP thumbnail, decoded in a
+ * bounded decoder process, never in the server (see ThumbnailDecoders).
+ */
+export async function finishThumbnail(
+  input: string | Uint8Array,
+  signal: AbortSignal,
+) {
+  decoders ??= ThumbnailDecoders.create({
+    size: defaultConcurrency,
+    thumbnailSize: THUMBNAIL_SIZE,
+    maxInputPixels: MAX_INPUT_PIXELS,
+  });
+  const reply = await decoders.decode(
+    typeof input === "string"
+      ? { type: "path", path: input }
+      : { type: "bytes", bytes: input },
+    signal,
+  );
+  if (reply.type === "thumbnail") return reply.webp;
+  if (reply.type === "timeout") throw new ThumbnailTimeout(reply.message);
+  throw new Error(`The image could not be decoded: ${reply.message}`);
 }
 
-export const imageRenderer: ThumbnailRenderer = (absolute) =>
-  finishThumbnail(absolute);
+export const imageRenderer: ThumbnailRenderer = (absolute, signal) =>
+  finishThumbnail(absolute, signal);
 
 type Job = {
   waiters: number;
@@ -163,10 +171,7 @@ export function createLimiter(limit: number, maxQueued: number, busy: string) {
 export function createThumbnailer({
   cacheDirectory,
   renderers,
-  concurrency = Math.max(
-    1,
-    Math.min(4, Math.floor(availableParallelism() / 2)),
-  ),
+  concurrency = defaultConcurrency,
   maxQueued = 256,
 }: {
   cacheDirectory: string;
