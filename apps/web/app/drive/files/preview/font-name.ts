@@ -2,6 +2,42 @@
 const FULL_NAME = 4;
 const FAMILY = 1;
 
+/**
+ * The largest name table read. Its records' offsets and lengths are 16-bit, so no real table
+ * comes near this.
+ */
+export const MAX_NAME_TABLE = 1024 * 1024;
+
+/**
+ * `table` inflated from zlib, or null unless it is exactly `length` bytes: inflating stops as
+ * soon as it passes that length, so a small table cannot unpack into a large one.
+ */
+async function inflate(table: Uint8Array, length: number) {
+  // A compressed WOFF table is zlib data, which "deflate" reads.
+  const reader = new Blob([table.slice()])
+    .stream()
+    .pipeThrough(new DecompressionStream("deflate"))
+    .getReader();
+  const out = new Uint8Array(length);
+  let offset = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (offset + value.byteLength > length) {
+        await reader.cancel();
+        return null;
+      }
+      out.set(value, offset);
+      offset += value.byteLength;
+    }
+  } catch {
+    // Data that is not zlib, in a damaged font.
+    return null;
+  }
+  return offset === length ? out : null;
+}
+
 const tag = (bytes: Uint8Array, at: number) =>
   String.fromCharCode(...bytes.subarray(at, at + 4));
 
@@ -18,17 +54,9 @@ async function nameTable(bytes: Uint8Array): Promise<Uint8Array | null> {
       const compressed = view.getUint32(entry + 8);
       const original = view.getUint32(entry + 12);
       const table = bytes.subarray(offset, offset + compressed);
-      if (table.length !== compressed) return null;
+      if (table.length !== compressed || original > MAX_NAME_TABLE) return null;
       if (compressed === original) return table;
-      // A compressed WOFF table is zlib data, which "deflate" reads.
-      const stream = new Blob([table.slice()])
-        .stream()
-        .pipeThrough(new DecompressionStream("deflate"));
-      const inflated = await new Response(stream).arrayBuffer().catch(
-        // Data that is not zlib, in a damaged font.
-        () => null,
-      );
-      return inflated && new Uint8Array(inflated);
+      return inflate(table, original);
     }
     return null;
   }

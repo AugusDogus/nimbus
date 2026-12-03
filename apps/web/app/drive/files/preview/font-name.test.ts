@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { deflateSync } from "node:zlib";
-import { fontName } from "./font-name";
+import { MAX_NAME_TABLE, fontName } from "./font-name";
 
 /** A name table with one record per [platform, language, name id, text]. */
 function nameTable(records: Array<[number, number, number, string]>) {
@@ -44,8 +44,8 @@ function sfnt(name: Uint8Array) {
   return font;
 }
 
-/** A WOFF font holding only `name`, compressed. */
-function woff(name: Uint8Array) {
+/** A WOFF font holding only `name`, compressed, its uncompressed length `declared`. */
+function woff(name: Uint8Array, declared = name.length) {
   const compressed = deflateSync(name);
   const font = new Uint8Array(64 + compressed.length);
   const view = new DataView(font.buffer);
@@ -54,7 +54,7 @@ function woff(name: Uint8Array) {
   font.set(new TextEncoder().encode("name"), 44);
   view.setUint32(48, 64);
   view.setUint32(52, compressed.length);
-  view.setUint32(56, name.length);
+  view.setUint32(56, declared);
   font.set(compressed, 64);
   return font;
 }
@@ -90,5 +90,21 @@ describe("fontName", () => {
     );
     expect(await fontName(sfnt(names).subarray(0, 40))).toBe(null);
     expect(await fontName(new Uint8Array(3))).toBe(null);
+  });
+
+  it("gives no name when a WOFF name table inflates to other than its declared length", async () => {
+    expect(await fontName(woff(names, names.length - 1))).toBe(null);
+    expect(await fontName(woff(names, names.length + 1))).toBe(null);
+  });
+
+  it("never inflates a WOFF name table past its declared length or the limit", async () => {
+    // Zeros compress a thousandfold: 256 MiB fits in a quarter of a megabyte.
+    const bomb = new Uint8Array(256 * 1024 * 1024);
+    const before = process.memoryUsage().rss;
+    const started = performance.now();
+    expect(await fontName(woff(bomb, 1024))).toBe(null);
+    expect(await fontName(woff(bomb, MAX_NAME_TABLE + 1))).toBe(null);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(process.memoryUsage().rss - before).toBeLessThan(64 * 1024 * 1024);
   });
 });
