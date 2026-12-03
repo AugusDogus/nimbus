@@ -12,6 +12,7 @@ import {
 } from "@playwright/test";
 import type { Permission } from "@nimbus/api/drive-store";
 import type { AppRouter } from "@nimbus/api/routers";
+import { TestLock } from "./test-lock";
 
 export const port = process.env.NIMBUS_E2E_PORT ?? "3100";
 export const origin = `http://localhost:${port}`;
@@ -68,9 +69,37 @@ export type Account = {
  * any order, worker or repeat, changes its preferences, Starred, Recent, shares or home. What
  * administrators share (the drive root and everyone's trash) is not isolated this way: scope
  * assertions there to the test's own items, and never empty trash as an administrator.
+ *
+ * A test that changes what every account shares sets `runsAlone` (see `TestLock`).
  */
-export const test = firstAdminTest.extend<{ account: Account }>({
-  account: async ({ playwright, extraHTTPHeaders }, provideAccount) => {
+export const test = firstAdminTest.extend<{
+  account: Account;
+  runsAlone: boolean;
+  testLock: void;
+}>({
+  /**
+   * Runs the test with no other test beside it, in any worker: for one that changes a server
+   * setting, or shares the folder that holds every home, which stops new accounts getting one.
+   */
+  runsAlone: [false, { option: true }],
+  testLock: [
+    async ({ runsAlone }, holdLock) => {
+      const release = await TestLock.acquire(
+        runsAlone ? "exclusive" : "shared",
+      );
+      try {
+        await holdLock();
+      } finally {
+        await release();
+      }
+    },
+    { auto: true },
+  ],
+  account: async (
+    { playwright, extraHTTPHeaders, testLock },
+    provideAccount,
+  ) => {
+    void testLock;
     const creator = await playwright.request.newContext({
       baseURL: origin,
       extraHTTPHeaders,
@@ -92,7 +121,7 @@ export const test = firstAdminTest.extend<{ account: Account }>({
     const { home } = await rpcAs(storageState.cookies).access.me.query();
     if (home === null)
       throw new Error(
-        `The test's own administrator ${created.email} got no home folder. Something shares the folder that holds homes while tests create accounts; the e2e server log names what.`,
+        `The test's own administrator ${created.email} got no home folder. Something shares the folder that holds homes while tests create accounts; a test that does must set runsAlone. The e2e server log names what shares it.`,
       );
     await provideAccount({ ...created, home, storageState });
   },

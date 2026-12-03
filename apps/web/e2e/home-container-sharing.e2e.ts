@@ -5,10 +5,12 @@ import { action, client, login, origin, password, test } from "./helpers";
 /**
  * Sharing the folder that holds every home folder (`users`), or the drive root (Files) above it, is off by
  * default for everyone; an administrator can allow it, and then each share needs an extra
- * confirmation. The setting is global, so every test turns it off again. Pages start signed in
- * as the administrator.
+ * confirmation. The setting is global, so every test turns it off again, and runs alone: while
+ * the container is shared, accounts other tests create would get no home. Pages start signed in
+ * as the test's own administrator.
  */
 test.describe("sharing the home folders container", () => {
+  test.use({ runsAlone: true });
   test.afterEach(async ({ context }) => {
     const rpc = await client(context);
     await rpc.access.setHomeContainerSharing.mutate({ allowed: false });

@@ -283,59 +283,67 @@ async function viewOnlyAccount(
   return { viewerPage, viewerContext };
 }
 
-test("with nowhere to create, New stays, disabled, and says why", async ({
-  page,
-  context,
-  isMobile,
-}) => {
-  const folder = `view-only-${randomUUID().slice(0, 8)}`;
-  await (await client(context)).files.createFolder.mutate({ name: folder });
-  const { viewerPage, viewerContext } = await viewOnlyAccount(
+// Making an account without a home shares the folder that holds every home for a moment, so
+// no account created meanwhile would get one: the test runs alone.
+test.describe(() => {
+  test.use({ runsAlone: true });
+
+  test("with nowhere to create, New stays, disabled, and says why", async ({
     page,
     context,
     isMobile,
-    folder,
-  );
-  const reasons = {
-    account:
-      "Your account can view files, but has no folder to add them to. Ask an administrator for one.",
-    folder: "You can view this folder, but not add to it.",
-  };
-  try {
-    for (const [address, reason] of [
-      ["/shared", reasons.account],
-      ["/recent", reasons.account],
-      [`/browse/${folder}`, reasons.folder],
-    ] as const) {
-      await viewerPage.goto(address);
-      const create = newButton(viewerPage, isMobile);
-      await expect(create).toBeVisible();
-      await expect(create).toHaveAttribute("aria-disabled", "true");
-      if (!isMobile) {
-        // A pointer's hover shows the reason; it is the button's description too.
-        await expect(create).toHaveAccessibleDescription(reason);
-        await create.hover();
-        // Fluid Functionalism's tooltip, positioned beside its button.
+  }) => {
+    const folder = `view-only-${randomUUID().slice(0, 8)}`;
+    await (await client(context)).files.createFolder.mutate({ name: folder });
+    const { viewerPage, viewerContext } = await viewOnlyAccount(
+      page,
+      context,
+      isMobile,
+      folder,
+    );
+    const reasons = {
+      account:
+        "Your account can view files, but has no folder to add them to. Ask an administrator for one.",
+      folder: "You can view this folder, but not add to it.",
+    };
+    try {
+      for (const [address, reason] of [
+        ["/shared", reasons.account],
+        ["/recent", reasons.account],
+        [`/browse/${folder}`, reasons.folder],
+      ] as const) {
+        await viewerPage.goto(address);
+        const create = newButton(viewerPage, isMobile);
+        await expect(create).toBeVisible();
+        await expect(create).toHaveAttribute("aria-disabled", "true");
+        if (!isMobile) {
+          // A pointer's hover shows the reason; it is the button's description too.
+          await expect(create).toHaveAccessibleDescription(reason);
+          await create.hover();
+          // Fluid Functionalism's tooltip, positioned beside its button.
+          await expect(
+            viewerPage.locator('[role="presentation"][data-side]', {
+              hasText: reason,
+            }),
+          ).toBeVisible();
+          await viewerPage.mouse.move(0, 0);
+        }
+        // A press, as a finger's, says why too, and opens nothing. Playwright waits for a button
+        // marked disabled to turn enabled before it clicks; a person's press reaches it at once.
+        await create.click({ force: true });
         await expect(
-          viewerPage.locator('[role="presentation"][data-side]', {
-            hasText: reason,
-          }),
+          viewerPage
+            .getByRole("region", { name: /Notifications/ })
+            .getByText(reason),
         ).toBeVisible();
-        await viewerPage.mouse.move(0, 0);
+        await expect(newItem(viewerPage, isMobile, "New folder")).toHaveCount(
+          0,
+        );
       }
-      // A press, as a finger's, says why too, and opens nothing. Playwright waits for a button
-      // marked disabled to turn enabled before it clicks; a person's press reaches it at once.
-      await create.click({ force: true });
-      await expect(
-        viewerPage
-          .getByRole("region", { name: /Notifications/ })
-          .getByText(reason),
-      ).toBeVisible();
-      await expect(newItem(viewerPage, isMobile, "New folder")).toHaveCount(0);
+    } finally {
+      await viewerContext.close();
     }
-  } finally {
-    await viewerContext.close();
-  }
+  });
 });
 
 test("on a phone, the upload toast never passes over New as it comes and goes", async ({
