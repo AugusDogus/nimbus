@@ -33,6 +33,9 @@ function requireFutureExpiry(expiresAt: number | null) {
     });
 }
 
+/** Who made a link, as its item's share dialog names them. */
+type LinkCreator = { kind: "you" } | { kind: "person"; name: string };
+
 const publicShare = ({ passwordHash, ...share }: Share) => ({
   ...share,
   passwordProtected: passwordHash !== null,
@@ -42,6 +45,33 @@ export const sharesRouter = router({
   list: protectedProcedure.query(async ({ ctx }) =>
     (await ctx.drive.listShares(ctx.access.user.id)).map(publicShare),
   ),
+  /**
+   * Every public link to one item, whoever made it, for someone who manages its sharing: Admin
+   * on the item lets them copy, edit and turn off each one, as it lets them make their own.
+   */
+  forItem: protectedProcedure
+    .input(z.object({ path: z.string() }))
+    .query(async ({ ctx, input }) => {
+      const target = await safePath(input.path);
+      ctx.access.require(target.relative, "admin");
+      const [{ links }, users] = await Promise.all([
+        ctx.drive.sharingAt([target.relative]),
+        ctx.drive.listUsers(),
+      ]);
+      const creator = (id: string): LinkCreator => {
+        if (id === ctx.access.user.id) return { kind: "you" };
+        const found = users.find((entry) => entry.id === id);
+        // Links go with their creator's account, so one is always found.
+        return {
+          kind: "person",
+          name: found ? found.name.trim() || found.email : "Another account",
+        };
+      };
+      return links.map((link) => ({
+        ...publicShare(link),
+        creator: creator(link.createdBy),
+      }));
+    }),
   create: protectedProcedure
     .input(
       createSettingsSchema.extend({

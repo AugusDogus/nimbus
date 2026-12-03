@@ -597,4 +597,55 @@ describe("drive workflows", () => {
       caller("reader").shares.create({ path: "docs", expiresAt: null }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
+  describe("links made by others", () => {
+    const makeManager = () =>
+      caller().access.grant({
+        path: "docs",
+        subject: { type: "user", id: "reader" },
+        permission: "admin",
+      });
+    it("an item's links show to whoever manages its sharing, with who made each", async () => {
+      await caller().shares.create({
+        path: "docs",
+        expiresAt: null,
+        password: "test-password",
+      });
+      await caller().shares.create({ path: "private.txt", expiresAt: null });
+      await makeManager();
+      await caller("reader").shares.create({
+        path: "docs",
+        expiresAt: null,
+        mode: "view",
+      });
+      const links = await caller("reader").shares.forItem({ path: "docs" });
+      expect(
+        links
+          .map(({ creator, mode, passwordProtected }) => ({
+            creator,
+            mode,
+            passwordProtected,
+          }))
+          .sort((a, b) => a.creator.kind.localeCompare(b.creator.kind)),
+      ).toEqual([
+        {
+          creator: { kind: "person", name: "Owner" },
+          mode: "download",
+          passwordProtected: true,
+        },
+        { creator: { kind: "you" }, mode: "view", passwordProtected: false },
+      ]);
+      expect(JSON.stringify(links)).not.toContain("passwordHash");
+    });
+    it("an item's links stay hidden from someone who cannot manage its sharing", async () => {
+      await caller().shares.create({ path: "docs", expiresAt: null });
+      await caller().access.grant({
+        path: "docs",
+        subject: { type: "user", id: "reader" },
+        permission: "write",
+      });
+      await expect(
+        caller("reader").shares.forItem({ path: "docs" }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+  });
 });
