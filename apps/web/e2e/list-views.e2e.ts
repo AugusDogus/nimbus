@@ -60,7 +60,7 @@ async function sortBy(
 
 /**
  * Three folders named `<tag>-Cherry`, `-Apple` and `-Banana`, opened in that order and each
- * starred. Tests share one account, so each tags its own.
+ * starred, under a tag of the test's own.
  */
 async function threeOpened(page: Page) {
   const rpc = await client(page.context());

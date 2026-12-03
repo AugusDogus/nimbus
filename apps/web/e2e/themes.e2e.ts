@@ -12,8 +12,8 @@ const light = {
   colors: { "editor.background": "#faf4e8" },
 };
 
-// Imported themes and palette choices belong to the account, which every test shares: each
-// test starts from none and leaves none behind.
+// Imported themes and palette choices belong to the account: each test starts from none and
+// leaves none behind.
 const resetThemes = async ({ page }: { page: Page }) => {
   const reset = await page.request.post(
     "/api/trpc/appearance.changeColorThemes",

@@ -126,7 +126,7 @@ test("switching sets changes icons without a reload, and follows the account to 
     await themeIcon(page, "index.ts", "material");
     expect(await samePage()).toBe(true);
   } finally {
-    // Tests share the account: leave it on the default set.
+    // Leave the account on the default set.
     await page.goto("/settings/appearance");
     await chooseSet(page, "Material+");
   }

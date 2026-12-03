@@ -8,7 +8,7 @@ const themeOwnerStorageKey = "nimbus-themes-owner";
 
 // Color themes belong to the account: imported in one browser, they show in another, and a
 // browser that saved themes before they synced brings them to the account once. Each test uses
-// a member account of its own, so the shared administrator's themes stay untouched.
+// a member account of its own.
 
 const night = {
   name: "Sync Night",
