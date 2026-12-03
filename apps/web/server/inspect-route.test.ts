@@ -108,6 +108,14 @@ describe("the inspect endpoint", () => {
   const inspection = async (response: Response) =>
     FileInspection.parse(await response.json());
 
+  /** Inspections carry the sandbox policy file bytes do, whatever they are opened as. */
+  const expectSandboxed = (response: Response) => {
+    expect(response.headers.get("content-security-policy")).toBe(
+      "sandbox; default-src 'none'",
+    );
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+  };
+
   const cookieOf = (response: Response) =>
     (response.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
 
@@ -115,6 +123,7 @@ describe("the inspect endpoint", () => {
     const { ask } = await inspecting("tool.exe", null);
     const answer = await ask("&bytes=65536");
     expect(answer.status).toBe(200);
+    expectSandboxed(answer);
     const body = await inspection(answer);
     if (body.type !== "bytes" || body.head === null)
       throw new Error("Expected the file's bytes.");
@@ -127,7 +136,9 @@ describe("the inspect endpoint", () => {
 
   test("refuses sizes it does not offer and entries of files that are not archives", async () => {
     const { ask } = await inspecting("tool.exe", null);
-    expect((await ask("&bytes=999999999")).status).toBe(400);
+    const refused = await ask("&bytes=999999999");
+    expect(refused.status).toBe(400);
+    expectSandboxed(refused);
     expect((await ask("")).status).toBe(415);
   });
 
@@ -155,7 +166,9 @@ describe("the inspect endpoint", () => {
   describe.skipIf(!SqliteContents.available())("a database", () => {
     test("lists its tables and reads one's first rows", async () => {
       const { ask } = await inspecting("Budget.db", null);
-      expect(await inspection(await ask(""))).toEqual({
+      const tables = await ask("");
+      expectSandboxed(tables);
+      expect(await inspection(tables)).toEqual({
         type: "database",
         listing: {
           type: "tables",
@@ -191,7 +204,9 @@ describe("the inspect endpoint", () => {
   describe.skipIf(!bsdtar)("with bsdtar", () => {
     test("lists an archive and opens a text entry inline", async () => {
       const { ask } = await inspecting("Design.zip", null);
-      const listed = await inspection(await ask(""));
+      const answer = await ask("");
+      expectSandboxed(answer);
+      const listed = await inspection(answer);
       expect(listed).toMatchObject({
         type: "archive",
         downloads: true,

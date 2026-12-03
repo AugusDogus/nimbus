@@ -68,11 +68,18 @@ const reads = (wanted: Target, kind: FileKind) =>
   (wanted.type === "entry" && kind.type === "archive") ||
   (wanted.type === "table" && kind.type === "database");
 
+/**
+ * Every answer, JSON included, is sandboxed as a file's bytes are: one opened directly as a
+ * document runs nothing and loads nothing.
+ */
+const answerHeaders = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy": "sandbox; default-src 'none'",
+};
+
 const json = (status: number, error: string) =>
-  Response.json(
-    { error },
-    { status, headers: { "Cache-Control": "no-store" } },
-  );
+  Response.json({ error }, { status, headers: answerHeaders });
 
 /**
  * The Content-Type an entry is shown inline with, or null when it is only downloaded. One whose
@@ -220,7 +227,7 @@ async function respond(
   kind: FileKind,
   mode: ShareMode | undefined,
 ) {
-  const headers = { "Cache-Control": "no-store" };
+  const headers = answerHeaders;
   if (wanted.type === "head") {
     // Enough to name what the file is, even where the bytes themselves are not sent.
     const buffer = new Uint8Array(
@@ -322,8 +329,6 @@ async function respond(
         inline === null ? "attachment" : "inline",
         entryName,
       ),
-      "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "sandbox; default-src 'none'",
     },
   });
 }
