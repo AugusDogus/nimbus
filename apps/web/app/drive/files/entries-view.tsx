@@ -91,6 +91,11 @@ type Props = {
   compact?: boolean;
   /** Whether this listing shows where a drag would drop. A split view shows one for both panes. */
   dragHint?: boolean;
+  /**
+   * It replaces a placeholder that held a group title it does not have (see `EntrySkeleton`):
+   * its rows start where the placeholder's were, and move up into the title's place.
+   */
+  closesTitle?: boolean;
 };
 
 const noSplit: SplitControl = { kind: "none" };
@@ -116,6 +121,7 @@ export function EntriesView({
   other = null,
   compact = false,
   dragHint = true,
+  closesTitle = false,
 }: Props) {
   const navigate = useNavigate();
   const folderHref = usePaneHref();
@@ -672,11 +678,15 @@ export function EntriesView({
           aria-describedby={keyboardHint}
           // Fades only when loading takes long enough to notice.
           className={cn(
-            "relative transition-opacity",
+            "relative transition-[opacity,translate]",
             stale && "opacity-60 delay-300",
+            closesTitle && "motion-safe:starting:translate-y-(--title-space)",
           )}
-          // Below the last row, room for toasts to cover (see `useVirtualRows`).
-          style={{ height: layout.height + virtual.room }}
+          style={{
+            // Below the last row, room for toasts to cover (see `useVirtualRows`).
+            height: layout.height + virtual.room,
+            "--title-space": `${entryGeometry.header.height + entryGeometry.header.gap}px`,
+          }}
           onKeyDown={onKeyDown}
           onKeyUp={(event) => {
             const entry = previewOnRelease.current;
