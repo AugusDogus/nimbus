@@ -30,6 +30,14 @@ const server = Bun.serve({
       return new Response(new Uint8Array([0, 1, 2]), {
         headers: { "Content-Type": "application/octet-stream" },
       });
+    if (pathname === "/cut")
+      return new Response("café", {
+        status: 206,
+        headers: {
+          "Content-Range": "bytes 0-4/*",
+          "Content-Type": "text/plain; charset=utf-8",
+        },
+      });
     if (pathname === "/refused")
       return Response.json({ error: "Previews only." }, { status: 403 });
     const bytes = files.get(pathname);
@@ -63,6 +71,15 @@ describe("TextContent.load", () => {
       type: "text",
       text: "caf�",
       encoding: "other",
+    });
+  });
+
+  it("marks text cut short of a whole the server did not know the size of", async () => {
+    expect(await load("/cut")).toMatchObject({
+      type: "text",
+      text: "café",
+      size: 5,
+      truncated: true,
     });
   });
 

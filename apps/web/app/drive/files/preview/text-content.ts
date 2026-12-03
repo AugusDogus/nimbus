@@ -7,7 +7,10 @@ export type TextContent =
   | {
       type: "text";
       text: string;
-      /** Total size on the server, which may exceed what was loaded. */
+      /**
+       * Total size on the server, which may exceed what was loaded; what was loaded when the
+       * server does not know it, such as for a file read out of an archive.
+       */
       size: number;
       /** True when only the first `TEXT_LIMIT` bytes were loaded. */
       truncated: boolean;
@@ -28,9 +31,11 @@ export type TextContent =
 /** What a preview loads, which is also the largest file the editor opens. */
 export const TEXT_LIMIT = EditLimits.open;
 
+/** The whole file's size, or null when the server sent part of it without knowing it. */
 const totalSize = (response: Response, loaded: number) => {
-  const range = /\/(\d+)$/.exec(response.headers.get("content-range") ?? "");
-  return range ? Number(range[1]) : loaded;
+  const range = /\/(\d+|\*)$/.exec(response.headers.get("content-range") ?? "");
+  if (!range) return loaded;
+  return range[1] === "*" ? null : Number(range[1]);
 };
 
 /** NUL bytes never occur in UTF-8 text; their presence means a binary file. */
@@ -92,8 +97,9 @@ export const TextContent = {
           : "The preview could not be loaded. The file is unchanged; download it to open it on your device.",
       );
     const bytes = new Uint8Array(await response.arrayBuffer());
-    const size = totalSize(response, bytes.byteLength);
-    const truncated = size > bytes.byteLength;
+    const total = totalSize(response, bytes.byteLength);
+    const size = total ?? bytes.byteLength;
+    const truncated = total === null || total > bytes.byteLength;
     if (isBinaryPlist(bytes)) {
       const { binaryPlistToXml } = await import("./binary-plist");
       // Its index is at its end, so only a whole one reads.
