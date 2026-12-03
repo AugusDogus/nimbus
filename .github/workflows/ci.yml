@@ -152,8 +152,9 @@ jobs:
         env:
           LITMUS_DIR: ${{ runner.temp }}/litmus/litmus-0.18
 
-  # Tests share one server's administrator preferences, sharing settings and trash, so each shard
-  # runs one worker against its own server, data and sign-in. Shards run whole spec files,
+  # Each test runs as an administrator of its own (apps/web/e2e/helpers.ts), and those that change
+  # what every account shares run alone, so spec order and sharding do not matter. Each shard runs
+  # one worker against its own server and data. Shards run whole spec files,
   # balanced by the durations in scripts/e2e-timings.json; scripts/e2e-shards.ts plans them and
   # fails the shard unless every spec file Playwright discovers is in exactly one shard.
   e2e:
