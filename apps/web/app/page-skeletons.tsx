@@ -25,7 +25,6 @@ import {
   EntrySkeleton,
   type ListingHead,
 } from "./drive/files/loading-skeleton";
-import { ListGrouping } from "./drive/files/list-grouping";
 import { NewButton } from "./drive/files/new-button";
 import type { NavPlace } from "./drive/files/nav-place";
 import { AloneFolderTools, SplitToggle } from "./drive/files/split-toggle";
@@ -217,16 +216,9 @@ export function FilesSkeleton({
                 onSplitPress={nothing}
               />
             }
-            body={
-              <EntrySkeleton
-                view={page.prefs.view}
-                head={
-                  ListGrouping.resolve(page.prefs, "files") === "group"
-                    ? "title"
-                    : "columns"
-                }
-              />
-            }
+            // A folder grouped by type titles its groups only where it holds both, which no
+            // placeholder can know: it holds the place of a folder of one type, untitled.
+            body={<EntrySkeleton view={page.prefs.view} head="columns" />}
           />
         ) : page.shows === "trash" ? (
           <FolderCard

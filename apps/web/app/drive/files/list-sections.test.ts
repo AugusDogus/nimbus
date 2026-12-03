@@ -26,6 +26,17 @@ test("a folder groups its folders before its files, each in the folder's order",
   ]);
 });
 
+test("a folder of one type only is one untitled group", () => {
+  for (const entries of [
+    [
+      { name: "notes.md", type: "file" },
+      { name: "brief.pdf", type: "file" },
+    ],
+    [{ name: "Photos", type: "dir" }],
+  ])
+    expect(ListSections.byType(entries)).toEqual([{ title: "", entries }]);
+});
+
 test("Recent groups items by the calendar day each was last opened", () => {
   // Sunday 29 November 2026, 3 pm, local time.
   const now = new Date(2026, 10, 29, 15).getTime();

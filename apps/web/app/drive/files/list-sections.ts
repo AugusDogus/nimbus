@@ -9,13 +9,20 @@ import { When } from "./when";
  * list sorted by name lists each day's or owner's items by name.
  */
 
-/** A folder's items by type: its folders, then its files. */
+/**
+ * A folder's items by type: its folders, then its files. A folder of one type only is one group,
+ * untitled: a lone title would say nothing.
+ */
 function byType<T extends Pick<FileEntry, "type">>(
   entries: readonly T[],
 ): EntrySection<T>[] {
+  const folders = entries.filter((e) => e.type === "dir");
+  const files = entries.filter((e) => e.type !== "dir");
+  if (folders.length === 0 || files.length === 0)
+    return [{ title: "", entries }];
   return [
-    { title: "Folders", entries: entries.filter((e) => e.type === "dir") },
-    { title: "Files", entries: entries.filter((e) => e.type !== "dir") },
+    { title: "Folders", entries: folders },
+    { title: "Files", entries: files },
   ];
 }
 

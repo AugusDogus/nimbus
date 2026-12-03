@@ -142,9 +142,15 @@ test("lists are grouped by default: Recent by day, Starred by folder, a folder b
       `${tag}-Design`,
       `${tag}-Photos`,
     ]);
+    // A folder of files only has nothing to tell apart: one group, untitled. Both types are
+    // titled.
     await page.goto(`/browse/${home}/${tag}-Design`);
     await expect(row(page, budget)).toBeVisible();
-    await expect(titles(page)).toHaveText(["Files"]);
+    await expect(titles(page)).toHaveCount(0);
+    await writeFile(path.join(await dataRoot(), home, `${tag}.txt`), "loose");
+    await page.goto(`/browse/${home}`);
+    await expect(row(page, `${tag}.txt`)).toBeVisible();
+    await expect(titles(page)).toHaveText(["Folders", "Files"]);
   } finally {
     await close();
   }
@@ -353,7 +359,7 @@ test("grouped lists on a computer show the columns ungrouped ones do, under one 
     ).toBeVisible();
     await expect(titles(page).first()).toHaveText("Today");
     await page.goto(`/browse/${home}`);
-    await expect(titles(page).first()).toBeVisible();
+    await expect(row(page, `${tag}-Design`)).toBeVisible();
     await expect(
       columns.getByRole("button", { name: /^Modified/ }),
     ).toBeVisible();
