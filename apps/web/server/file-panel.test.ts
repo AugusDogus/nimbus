@@ -123,6 +123,21 @@ describe("file panel access", () => {
     expect(seen.links.map((entry) => entry.id)).toEqual([link]);
   });
 
+  test("a manager sees links others made to the item, and who made them", async () => {
+    await drive.write("team/plan.txt");
+    await drive.grant("team", "carol", "admin");
+    const link = await drive.share("team/plan.txt");
+    await drive.share("team");
+    const seen = await sharing("carol", "team/plan.txt");
+    if (seen.kind !== "manager") throw new Error("expected a manager view");
+    expect(seen.links.map((entry) => [entry.id, entry.madeBy])).toEqual([
+      [link, "owner"],
+    ]);
+    const own = await sharing("owner", "team/plan.txt");
+    if (own.kind !== "manager") throw new Error("expected a manager view");
+    expect(own.links.map((entry) => entry.madeBy)).toEqual([null]);
+  });
+
   test("a folder manager sees grants from the folders they manage, not from those above", async () => {
     await drive.write("team/sub/x.txt");
     await drive.grant("team", "alice", "read");

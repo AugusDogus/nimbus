@@ -282,7 +282,10 @@ function actorName(actor: ActivityEntry["actor"]) {
   }
 }
 
-/** A public link's facts: "Expires Dec 12 · Password · 3 of 10 opens". */
+/**
+ * A public link's facts: "Expires Dec 12 · Password · 3 of 10 opens", led by who made it when
+ * someone else did: "By Sam · No expiry".
+ */
 function linkFacts(
   link: Extract<Sharing, { kind: "manager" }>["links"][number],
   now = Date.now(),
@@ -303,9 +306,12 @@ function linkFacts(
         ? `${link.downloadCount} ${link.downloadCount === 1 ? "open" : "opens"}`
         : null
       : `${link.downloadCount} of ${link.maxDownloads} opens`;
-  return [expiry, link.passwordProtected ? "Password" : null, count].filter(
-    (part) => part !== null,
-  );
+  return [
+    link.madeBy === null ? null : `By ${link.madeBy}`,
+    expiry,
+    link.passwordProtected ? "Password" : null,
+    count,
+  ].filter((part) => part !== null);
 }
 
 export const FileFacts = {

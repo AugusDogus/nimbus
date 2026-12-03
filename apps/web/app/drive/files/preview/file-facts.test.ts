@@ -102,6 +102,7 @@ test("states a link's expiry, password and use", () => {
         passwordProtected: true,
         downloadCount: 3,
         maxDownloads: 10,
+        madeBy: null,
       },
       now,
     ),
@@ -116,8 +117,9 @@ test("states a link's expiry, password and use", () => {
         passwordProtected: false,
         downloadCount: 12,
         maxDownloads: null,
+        madeBy: "Sam",
       },
       now,
     ),
-  ).toEqual(["No expiry", "12 opens"]);
+  ).toEqual(["By Sam", "No expiry", "12 opens"]);
 });

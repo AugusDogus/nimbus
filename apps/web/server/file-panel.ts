@@ -190,8 +190,8 @@ function actorOf(
 }
 
 /**
- * The Sharing section: who can open the item and the caller's own links to it, for someone who
- * manages its sharing, as the share dialog and the Shared page show them today; for anyone
+ * The Sharing section: who can open the item and every public link to it, naming who made
+ * others' links, for someone who manages its sharing, as the share dialog shows them; for anyone
  * else, only their own access.
  */
 async function sharingOf(store: DriveStore, access: Access, relative: string) {
@@ -200,24 +200,31 @@ async function sharingOf(store: DriveStore, access: Access, relative: string) {
       kind: "viewer" as const,
       permission: permissionFor(access, relative),
     };
-  const [people, links] = await Promise.all([
+  const [people, { links }, users] = await Promise.all([
     peopleWithAccess(store, access, relative),
-    store.listShares(access.user.id),
+    store.sharingAt([relative]),
+    store.listUsers(),
   ]);
+  const madeBy = (id: string) => {
+    if (id === access.user.id) return null;
+    const found = users.find((entry) => entry.id === id);
+    // Links go with their creator's account, so one is always found.
+    return found ? found.name.trim() || found.email : "Another account";
+  };
   return {
     kind: "manager" as const,
     people,
-    links: links
-      .filter((link) => link.path === relative)
-      .map((link) => ({
-        id: link.id,
-        token: link.token,
-        mode: link.mode,
-        expiresAt: link.expiresAt,
-        passwordProtected: link.passwordHash !== null,
-        downloadCount: link.downloadCount,
-        maxDownloads: link.maxDownloads,
-      })),
+    links: links.map((link) => ({
+      id: link.id,
+      token: link.token,
+      mode: link.mode,
+      expiresAt: link.expiresAt,
+      passwordProtected: link.passwordHash !== null,
+      downloadCount: link.downloadCount,
+      maxDownloads: link.maxDownloads,
+      /** Who made the link when someone else did, or null for the caller's own. */
+      madeBy: madeBy(link.createdBy),
+    })),
   };
 }
 
