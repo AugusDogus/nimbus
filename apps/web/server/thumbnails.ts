@@ -35,7 +35,7 @@ export type ThumbnailRenderer = (
   signal: AbortSignal,
 ) => Promise<Uint8Array>;
 
-type RendererKind = "image" | "pdf" | "video";
+type RendererKind = "image" | "pdf" | "video" | "office";
 
 export { THUMBNAIL_SIZE };
 /**
@@ -65,6 +65,14 @@ export function thumbnailTag(
  */
 export class ThumbnailTimeout extends Error {
   override name = "ThumbnailTimeout";
+}
+
+/**
+ * The file has no picture to draw a thumbnail from, such as an office document saved without
+ * one. Remembered like a failure until the file changes, but not worth a warning.
+ */
+export class ThumbnailMissing extends Error {
+  override name = "ThumbnailMissing";
 }
 
 /** Resize an already decodable still image to the final WebP thumbnail. */
@@ -240,10 +248,11 @@ export function createThumbnailer({
           return { type: "unavailable" };
         }
         // Corrupt or hostile input, or a second timeout: remember it until the file changes.
-        console.warn(
-          `Nimbus could not create a thumbnail for "${source.relative}". The file is unchanged; a generic icon is shown instead.`,
-          error,
-        );
+        if (!(error instanceof ThumbnailMissing))
+          console.warn(
+            `Nimbus could not create a thumbnail for "${source.relative}". The file is unchanged; a generic icon is shown instead.`,
+            error,
+          );
         await store(`${tag}.failed`, new Uint8Array());
         return { type: "unavailable" };
       }
@@ -260,7 +269,10 @@ export function createThumbnailer({
     ): Promise<ThumbnailResult> {
       const kind = source.kind.type;
       const render =
-        kind === "image" || kind === "pdf" || kind === "video"
+        kind === "image" ||
+        kind === "pdf" ||
+        kind === "video" ||
+        kind === "office"
           ? renderers[kind]
           : source.kind.type === "unplayable" && source.kind.media === "video"
             ? renderers.video

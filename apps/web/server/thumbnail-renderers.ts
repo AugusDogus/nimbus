@@ -1,7 +1,9 @@
 import sharp from "sharp";
+import { FileSignature } from "@/lib/file-signature";
 import {
   finishThumbnail,
   THUMBNAIL_SIZE,
+  ThumbnailMissing,
   ThumbnailTimeout,
   type ThumbnailRenderer,
 } from "./thumbnails";
@@ -117,6 +119,52 @@ export const pdfRenderer =
         signal,
       ),
     );
+
+/**
+ * Pictures office documents keep of their first page or slide, where looked for: Office's
+ * (saved by PowerPoint, and by Word and Excel when asked), then OpenDocument's (always saved).
+ * Office may keep a Windows metafile instead, which is not drawn.
+ */
+const officeThumbnails = [
+  "docProps/thumbnail.jpeg",
+  "docProps/thumbnail.png",
+  "Thumbnails/thumbnail.png",
+] as const;
+
+/**
+ * An office document's own thumbnail, read out of its ZIP package by a bounded bsdtar. Only a
+ * file whose first bytes are a ZIP's is read.
+ */
+export const officeRenderer =
+  (bsdtar: string): ThumbnailRenderer =>
+  async (absolute, signal) => {
+    const head = new Uint8Array(
+      await Bun.file(absolute).slice(0, 4).arrayBuffer(),
+    );
+    if (FileSignature.identify(head, "").id !== "zip")
+      throw new ThumbnailMissing("The file is not a ZIP package.");
+    for (const entry of officeThumbnails) {
+      let picture: Buffer;
+      try {
+        picture = await runBounded(
+          [bsdtar, "-x", "-O", "-q", "-f", absolute, "--", entry],
+          {
+            timeoutMs: 5_000,
+            memoryBytes: 512 * 1024 * 1024,
+            cpuSeconds: 3,
+            maxOutputBytes: 4 * 1024 * 1024,
+          },
+          signal,
+        );
+      } catch (error) {
+        if (signal.aborted || error instanceof ThumbnailTimeout) throw error;
+        // Not in the package, or more than a thumbnail's worth: look for the next.
+        continue;
+      }
+      if (picture.byteLength > 0) return finishThumbnail(picture);
+    }
+    throw new ThumbnailMissing("The document keeps no thumbnail.");
+  };
 
 /** The size of a raw RGBA frame ending each row with one transparent pixel, or null. */
 export function paddedSize(

@@ -3,12 +3,19 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import { pdfRenderer, runBounded, videoRenderer } from "./thumbnail-renderers";
+import { zipSync } from "fflate";
+import {
+  officeRenderer,
+  pdfRenderer,
+  runBounded,
+  videoRenderer,
+} from "./thumbnail-renderers";
 import { fromVerifiedFile } from "./thumbnail-service";
-import { ThumbnailTimeout } from "./thumbnails";
+import { ThumbnailMissing, ThumbnailTimeout } from "./thumbnails";
 
 const pdftoppm = Bun.which("pdftoppm");
 const ffmpeg = Bun.which("ffmpeg");
+const bsdtar = Bun.which("bsdtar");
 const signal = () => new AbortController().signal;
 let root: string;
 
@@ -214,5 +221,61 @@ describe.skipIf(!ffmpeg)("video thumbnails (requires ffmpeg)", () => {
     const file = path.join(root, "fake.mp4");
     await writeFile(file, "not a video");
     await expect(videoRenderer(ffmpeg ?? "")(file, signal())).rejects.toThrow();
+  });
+});
+
+describe.skipIf(!bsdtar || !Bun.which("prlimit"))("officeRenderer", () => {
+  const picture = (format: "png" | "jpeg") =>
+    sharp({
+      create: {
+        width: 120,
+        height: 160,
+        channels: 3,
+        background: { r: 51, g: 102, b: 204 },
+      },
+    })
+      [format]()
+      .toBuffer();
+
+  test("draws an Office or OpenDocument package's own thumbnail", async () => {
+    for (const [name, files] of [
+      ["Deck.pptx", { "docProps/thumbnail.jpeg": await picture("jpeg") }],
+      ["Notes.odt", { "Thumbnails/thumbnail.png": await picture("png") }],
+    ] as const) {
+      const file = path.join(root, name);
+      await writeFile(
+        file,
+        zipSync({
+          "[Content_Types].xml": new TextEncoder().encode("<Types/>"),
+          ...Object.fromEntries(
+            Object.entries(files).map(([entry, bytes]) => [
+              entry,
+              new Uint8Array(bytes),
+            ]),
+          ),
+        }),
+      );
+      const thumbnail = await officeRenderer(bsdtar ?? "")(file, signal());
+      const { width, height, format } = await sharp(thumbnail).metadata();
+      expect({ width, height, format }).toEqual({
+        width: 120,
+        height: 160,
+        format: "webp",
+      });
+    }
+  });
+
+  test("says a package without one, or a file that is not one, has none", async () => {
+    const plain = path.join(root, "Plain.docx");
+    await writeFile(
+      plain,
+      zipSync({ "word/document.xml": new TextEncoder().encode("<w/>") }),
+    );
+    const fake = path.join(root, "Fake.docx");
+    await writeFile(fake, "Not a package\n");
+    for (const file of [plain, fake])
+      await expect(
+        officeRenderer(bsdtar ?? "")(file, signal()),
+      ).rejects.toBeInstanceOf(ThumbnailMissing);
   });
 });
