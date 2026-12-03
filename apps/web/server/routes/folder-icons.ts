@@ -3,7 +3,12 @@ import { gzipSync } from "node:zlib";
 import { FileListing } from "@nimbus/api/file-listing";
 import { FileIconResolver } from "@/lib/file-icon-resolver";
 import { fileListInput } from "@/lib/file-list-request";
-import { maxFolderIcons, type FolderIconsBody } from "@/lib/folder-icons";
+import {
+  FolderIcons,
+  maxFolderIcons,
+  maxResolvedEntries,
+  type FolderIconsBody,
+} from "@/lib/folder-icons";
 import { IconManifest } from "@/lib/icon-manifest";
 import { httpError } from "@/server/http-files";
 import { IconThemeFiles } from "@/server/icon-themes/icon-theme-files";
@@ -56,24 +61,33 @@ export async function GET(
     );
     if (!listing.ok) return plain(500, listing.error.message);
     // Both schemes: the server does not know which one the page shows.
-    const resolvers = [
-      FileIconResolver.create(manifest, "dark"),
-      ...(manifest.light ? [FileIconResolver.create(manifest, "light")] : []),
-    ];
-    const names = new Set<string>();
-    for (const entry of listing.entries) {
-      for (const resolver of resolvers) {
-        const index =
-          entry.type === "dir"
-            ? resolver.folder(entry.name)
-            : resolver.file(entry.name);
-        const icon = index === null ? undefined : manifest.icons[index];
-        if (icon !== undefined) names.add(icon);
-      }
-      if (names.size >= maxFolderIcons) break;
-    }
-    const body: FolderIconsBody = { icons: {} };
-    for (const name of [...names].slice(0, maxFolderIcons)) {
+    const dark = FileIconResolver.create(manifest, "dark");
+    const light = manifest.light
+      ? FileIconResolver.create(manifest, "light")
+      : dark;
+    const body: FolderIconsBody = { icons: {}, names: [], entries: {} };
+    const indexes = new Map<string, number>();
+    const indexIn = (
+      resolver: FileIconResolver,
+      entry: { type: string; name: string },
+    ) => {
+      const found =
+        entry.type === "dir"
+          ? resolver.folder(entry.name)
+          : resolver.file(entry.name);
+      const icon = found === null ? undefined : manifest.icons[found];
+      if (icon === undefined) return -1;
+      const known = indexes.get(icon);
+      if (known !== undefined) return known;
+      indexes.set(icon, body.names.length);
+      return body.names.push(icon) - 1;
+    };
+    for (const entry of listing.entries.slice(0, maxResolvedEntries))
+      body.entries[FolderIcons.key(entry.type, entry.name)] = [
+        indexIn(light, entry),
+        indexIn(dark, entry),
+      ];
+    for (const name of body.names.slice(0, maxFolderIcons)) {
       const file = Bun.file(path.join(directory, name));
       body.icons[name] = name.endsWith(".svg")
         ? await file.text()

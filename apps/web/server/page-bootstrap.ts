@@ -136,8 +136,9 @@ export const PageBootstrap = {
       kind: "page",
       data: { session, prefs, me, icons },
       folder: contents,
-      // A folder's listing waits for its icons, so the icon set's manifest and the folder's
-      // icons load beside it.
+      // A listing waits for its icons, so they load beside it: a folder's from its own icons
+      // response, which says what each entry resolves to, so the icon set's manifest loads only
+      // after it; other pages' from the manifest.
       requests: [
         ...(folder === null
           ? []
@@ -149,12 +150,9 @@ export const PageBootstrap = {
             ]),
         ...(icons.manifest === null
           ? []
-          : [
-              icons.manifest,
-              ...(folder === null
-                ? []
-                : [folderIconsUrl(icons.manifest, folder)]),
-            ]),
+          : folder === null
+            ? [icons.manifest]
+            : [folderIconsUrl(icons.manifest, folder)]),
       ],
     };
   },

@@ -8,7 +8,11 @@ import { IconChoice } from "@/lib/icon-choice";
 import { IconManifest } from "@/lib/icon-manifest";
 import { iconChoiceQuery } from "@/lib/icon-choice-query";
 import { queryClient } from "@/lib/trpc";
-import { FolderIcons, folderIconsUrl } from "@/lib/folder-icons";
+import {
+  FolderIcons,
+  folderIconsUrl,
+  type EntryIcons,
+} from "@/lib/folder-icons";
 import { readInlineJson } from "@/lib/inline-json";
 import { bootstrapElementId } from "@/client/bootstrap";
 import { entryGeometry } from "./entry-layout";
@@ -126,6 +130,30 @@ function firstScreen() {
   );
 }
 
+/**
+ * What entries resolved to in the folders' icons responses, by set manifest URL then entry key
+ * (see `FolderIcons.key`): rows draw from these until the set's manifest has loaded.
+ */
+const resolved = new Map<string, Map<string, EntryIcons>>();
+
+/**
+ * The icon URL `resolved` holds for an entry: null where Nimbus's own icon stands in, undefined
+ * when no folder's icons named it.
+ */
+function resolvedIcon(
+  url: string,
+  scheme: "light" | "dark",
+  type: string,
+  name: string,
+): string | null | undefined {
+  const icons = resolved.get(url)?.get(FolderIcons.key(type, name));
+  if (icons === undefined) return undefined;
+  const icon = icons[scheme];
+  return icon === null
+    ? null
+    : `${url.slice(0, url.lastIndexOf("/") + 1)}${icon}`;
+}
+
 /** Fetches a folder's icons in one response, for icons not loaded yet. */
 async function loadFolderIcons(manifestUrl: string, folder: string) {
   const response = await fetch(folderIconsUrl(manifestUrl, folder), {
@@ -133,10 +161,14 @@ async function loadFolderIcons(manifestUrl: string, folder: string) {
   });
   if (!response.ok) return;
   const base = manifestUrl.slice(0, manifestUrl.lastIndexOf("/") + 1);
-  for (const [name, blob] of FolderIcons.parse(await response.json())) {
+  const icons = FolderIcons.parse(await response.json());
+  for (const [name, blob] of icons.pictures) {
     const url = `${base}${name}`;
     if (!pictures.has(url)) pictures.set(url, URL.createObjectURL(blob));
   }
+  const known = resolved.get(manifestUrl) ?? new Map<string, EntryIcons>();
+  for (const [entry, icon] of icons.entries) known.set(entry, icon);
+  resolved.set(manifestUrl, known);
 }
 
 /** At most this long a listing waits for its icons; past it, rows show and icons follow. */
@@ -168,23 +200,38 @@ async function prepare(
   folder?: string,
 ): Promise<void> {
   const choice = await queryClient.ensureQueryData(accountChoice);
-  if (choice.manifest === null) return;
-  const manifest = await queryClient.ensureQueryData(
-    manifestQuery(choice.manifest),
-  );
+  const url = choice.manifest;
+  if (url === null) return;
   const scheme = resolvedScheme();
+  const shown = firstScreen();
+  const query = manifestQuery(url);
+  let manifest = queryClient.getQueryData(query.queryKey);
+  // Before the set's manifest has loaded, a folder's own icons response says what its entries
+  // resolve to: the rows show without waiting for the manifest, which loads after it.
+  if (manifest === undefined && folder !== undefined)
+    await loadFolderIcons(url, folder).catch(() => {
+      // Rows then wait for the manifest, and each picture loads on its own.
+    });
+  const iconOf = (entry: { type: string; name: string }) =>
+    manifest === undefined
+      ? resolvedIcon(url, scheme, entry.type, entry.name)
+      : themeIcon(url, manifest, scheme, entry.type, entry.name);
+  const loading =
+    manifest === undefined ? queryClient.ensureQueryData(query) : null;
+  if (
+    loading !== null &&
+    entries.slice(0, shown).some((entry) => iconOf(entry) === undefined)
+  )
+    manifest = await loading;
+  else
+    void loading?.catch(() => {
+      // Entries draw Nimbus's own icons until it loads; the next listing tries again.
+    });
   const urls = new Set<string>();
   const first = new Set<string>();
-  const shown = firstScreen();
   for (const [position, entry] of entries.entries()) {
-    const icon = themeIcon(
-      choice.manifest,
-      manifest,
-      scheme,
-      entry.type,
-      entry.name,
-    );
-    if (icon !== null) {
+    const icon = iconOf(entry);
+    if (icon !== null && icon !== undefined) {
       urls.add(icon);
       if (position < shown) first.add(icon);
     }
@@ -192,9 +239,9 @@ async function prepare(
   }
   if (
     folder !== undefined &&
-    [...urls].some((url) => !decoded.has(url) && !pictures.has(url))
+    [...urls].some((icon) => !decoded.has(icon) && !pictures.has(icon))
   )
-    await loadFolderIcons(choice.manifest, folder).catch(() => {
+    await loadFolderIcons(url, folder).catch(() => {
       // Each picture then loads on its own.
     });
   const awaited: Promise<void>[] = [];
@@ -228,12 +275,16 @@ export function EntryIcon({ type, name, className, manifest }: EntryIconProps) {
   const url = manifest === undefined ? choice.data?.manifest : manifest;
   const loaded = useQuery(manifestQuery(url ?? null));
   const scheme = useResolvedColorScheme();
-  if (url === undefined || (url !== null && loaded.isPending))
-    return <span aria-hidden className={className} />;
+  // Until the manifest loads, what the folder's icons response said; nothing where it said none.
   const icon =
-    url !== null && loaded.data
-      ? themeIcon(url, loaded.data, scheme, type, name)
-      : null;
+    url === undefined
+      ? undefined
+      : url === null || loaded.isError
+        ? null
+        : loaded.data
+          ? themeIcon(url, loaded.data, scheme, type, name)
+          : resolvedIcon(url, scheme, type, name);
+  if (icon === undefined) return <span aria-hidden className={className} />;
   if (icon !== null)
     return (
       <img

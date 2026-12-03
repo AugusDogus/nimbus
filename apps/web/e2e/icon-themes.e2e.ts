@@ -316,3 +316,28 @@ test("rows show their final icon in the first frame they appear, on a cold and a
   }
   await chooseView(page, "List view", isMobile);
 });
+
+test("a folder's rows show their icons before the icon set's manifest loads", async ({
+  page,
+}) => {
+  const folder = await sampleFolder(page);
+  const released = Promise.withResolvers<void>();
+  let held = 0;
+  await page.route(
+    /\/api\/icon-themes\/[^/]+\/manifest-[^/]*\.json$/,
+    async (route) => {
+      held++;
+      await released.promise;
+      await route.fallback();
+    },
+  );
+  await page.goto(`/browse/${folder}`);
+  const typescript = await themeIcon(page, "index.ts", "material");
+  await themeIcon(page, "src", "material");
+  await expect(entry(page, "notes.xyz").locator("svg text")).toHaveText("XYZ");
+  // The manifest still loads after the rows, for icons the folder's response did not name.
+  await expect.poll(() => held).toBe(1);
+  released.resolve();
+  await page.waitForTimeout(500);
+  expect(await themeIcon(page, "index.ts", "material")).toBe(typescript);
+});
