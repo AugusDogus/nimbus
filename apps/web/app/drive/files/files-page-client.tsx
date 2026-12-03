@@ -39,7 +39,7 @@ import { EntryColumns } from "./entry-columns";
 const folderColumns = (grouped: boolean): EntryColumns => ({
   location: null,
   when: { kind: "modified" },
-  phone: !grouped,
+  phone: grouped ? "folder" : "when-and-folder",
 });
 import { FolderError } from "./folder-error";
 import { FolderForbidden } from "./folder-forbidden";

@@ -117,7 +117,7 @@ export function SearchResultsPage({
       },
       when: { kind: "modified" },
       // Its rows name every item's folder already, with its matches marked.
-      phone: false,
+      phone: "none",
     }),
     [byPath],
   );

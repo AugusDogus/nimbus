@@ -26,8 +26,12 @@ export type EntryColumns = {
   when:
     | { kind: "opened"; at: (entry: FileEntry) => number | null }
     | { kind: "modified" };
-  /** Whether a phone's row shows when and repeated names' folders; a search shows its own. */
-  phone: boolean;
+  /**
+   * What a phone's row shows after the name: when, at the right, and the folder of a name another
+   * item in the list has (`when-and-folder`); that folder alone in a grouped list, whose titles
+   * say when or where (`folder`); or nothing, where a search shows its own (`none`).
+   */
+  phone: "when-and-folder" | "folder" | "none";
 };
 
 /** The orders a column's header gives, first press first; another press gives the second. */
@@ -149,7 +153,7 @@ function details(
     const where = BreadcrumbTrail.spell(folder, context.top);
     return (
       <>
-        {columns.phone && context.repeated.has(entry.name) && (
+        {columns.phone !== "none" && context.repeated.has(entry.name) && (
           <span
             title={where}
             className="flex min-w-[3em] shrink items-center gap-1 overflow-hidden text-[13px] text-muted-foreground md:hidden"
@@ -160,7 +164,7 @@ function details(
             </span>
           </span>
         )}
-        {columns.phone && at !== null && (
+        {columns.phone === "when-and-folder" && at !== null && (
           <span className="ml-auto shrink-0 pl-3 text-[13px] tabular-nums text-muted-foreground md:hidden">
             {When.short(at, context.now)}
           </span>

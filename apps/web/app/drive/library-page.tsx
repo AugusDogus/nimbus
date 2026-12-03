@@ -99,7 +99,8 @@ export function LibraryPage({
   }, [kind, shared.data, bookmarks.data, order, grouped, top, now]);
   const empty = sections.every((section) => section.entries.length === 0);
   // A list view shows each item's columns on a computer: its folder, when, and size, grouped or
-  // not. A phone's row shows when beside the name only without groups, which say when or where.
+  // not. A phone's row names the folder of a name that repeats in the list, and when only
+  // without groups, which say when or where.
   const columns = useMemo((): EntryColumns => {
     const opened = new Map(
       (bookmarks.data ?? []).map((entry) => [entry.path, entry.accessedAt]),
@@ -110,14 +111,16 @@ export function LibraryPage({
         kind === "recent"
           ? { kind: "opened", at: (entry) => opened.get(entry.path) ?? null }
           : { kind: "modified" },
-      phone: !grouped,
+      phone: grouped ? "folder" : "when-and-folder",
     };
   }, [kind, bookmarks.data, grouped]);
   const details = useMemo(
     () =>
       EntryColumns.details(columns, {
         top,
-        repeated: EntryColumns.repeatedNames(sections[0]?.entries ?? []),
+        repeated: EntryColumns.repeatedNames(
+          sections.flatMap((section) => section.entries),
+        ),
         now,
       }),
     [columns, top, sections, now],

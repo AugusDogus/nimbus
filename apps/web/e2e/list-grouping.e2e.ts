@@ -364,3 +364,42 @@ test("grouped lists on a computer show the columns ungrouped ones do, under one 
     await close();
   }
 });
+
+test("in groups too, items whose names repeat say which folder each is in", async ({
+  page: admin,
+  browser,
+  context,
+  isMobile,
+}) => {
+  const { page, tag, budget, close } = await opened(
+    browser,
+    context,
+    admin,
+    isMobile,
+  );
+  try {
+    // Both notes.md are under Today; the folder after each name tells them apart.
+    await page.goto("/recent");
+    await expect(titles(page).first()).toHaveText("Today");
+    for (const folder of ["Design", "Photos"])
+      await expect(
+        row(page, "notes.md").filter({ hasText: `${tag}-${folder}` }),
+      ).toContainText(`${tag}-${folder}`, { useInnerText: true });
+    // A name of its own needs no folder on a phone, where its group says when; a computer's
+    // Location column names every item's.
+    if (isMobile) {
+      await expect(row(page, budget)).toHaveText(budget, {
+        useInnerText: true,
+      });
+      await expect(row(page, "notes.md").first()).not.toContainText(
+        "Just now",
+        { useInnerText: true },
+      );
+    } else
+      await expect(row(page, budget)).toContainText(`${tag}-Design`, {
+        useInnerText: true,
+      });
+  } finally {
+    await close();
+  }
+});
