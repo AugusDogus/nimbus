@@ -15,6 +15,7 @@ import type { UserPreferences } from "@nimbus/api/context";
 import { useUploads } from "@/components/upload-provider";
 import { trpc } from "@/lib/trpc";
 import { collectDrop } from "@/lib/upload-sources";
+import { Arrivals } from "../arrivals";
 import { BreadcrumbTrail } from "../breadcrumb-trail";
 import { capabilitiesQueryOptions } from "../capabilities";
 import { TransferDialog } from "../entry-dialogs";
@@ -297,7 +298,11 @@ export const SplitController = memo(function SplitController({
     uploadInto: (transfer, path) => {
       if (!session) return;
       void collectDrop(transfer).then((collected) =>
-        upload.uploadFiles(collected, { path, userId: session.user.id }),
+        upload.uploadFiles(
+          collected,
+          { path, userId: session.user.id },
+          Arrivals.dropped(path, [paths.left, paths.right]),
+        ),
       );
     },
   });

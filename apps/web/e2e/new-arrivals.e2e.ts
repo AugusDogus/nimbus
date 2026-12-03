@@ -240,4 +240,28 @@ test.describe("files dropped from the computer", () => {
     await expectShown(page, "Design");
     await expect(page).toHaveURL(new RegExp(`/browse/${folder}$`));
   });
+
+  test("into a split pane scroll that pane to what arrives, far down", async ({
+    page,
+    context,
+  }) => {
+    const rpc = await client(context);
+    const root = `split-${randomUUID().slice(0, 8)}`;
+    await rpc.files.createFolder.mutate({ name: root });
+    for (const name of ["Short", "Long"])
+      await rpc.files.createFolder.mutate({ path: root, name });
+    await fill(context, `${root}/Long`);
+    await prefer(context, { view: "list", groupLists: false });
+    await page.goto(
+      `/browse/${root}/Short?right=${encodeURIComponent(`${root}/Long`)}&active=left&ratio=50`,
+    );
+    const right = page.locator('[data-pane="right"]');
+    await expect(
+      right.locator('[data-entry-name="Folder 000"]').filter({ visible: true }),
+    ).toBeVisible();
+    await watchArrivals(page);
+    await dropFile(right, "Zed.txt");
+    await expectShown(page, "Zed.txt");
+    await expect(page).toHaveURL(/active=left/);
+  });
 });
