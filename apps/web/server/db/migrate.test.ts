@@ -301,3 +301,39 @@ test("the access epoch keeps a single row, in the migrations and the schema", ()
     getTableConfig(schema.accessEpoch).checks.map((check) => check.name),
   ).toEqual(["nimbus_access_epoch_single_row"]);
 });
+
+test("the session epoch keeps a single row, and moves when a session or an account changes or goes", () => {
+  migrateDatabase(client);
+  expect(() =>
+    client.run("INSERT INTO nimbus_session_epoch (id, value) VALUES (1, 0)"),
+  ).toThrow("CHECK constraint failed");
+  expect(
+    getTableConfig(schema.sessionEpoch).checks.map((check) => check.name),
+  ).toEqual(["nimbus_session_epoch_single_row"]);
+  const epoch = () =>
+    client
+      .query<{ value: number }, []>(
+        "SELECT value FROM nimbus_session_epoch WHERE id = 0",
+      )
+      .get()?.value;
+  const now = Date.now();
+  client.run(
+    "INSERT INTO user (id, name, email, role, created_at, updated_at) VALUES ('alex', 'Alex', 'alex@example.test', 'admin', ?, ?), ('sam', 'Sam', 'sam@example.test', 'user', ?, ?)",
+    [now, now, now, now],
+  );
+  client.run(
+    "INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at) VALUES ('s1', 't1', 'sam', ?, ?, ?), ('s2', 't2', 'sam', ?, ?, ?)",
+    [now + 60_000, now, now, now + 60_000, now, now],
+  );
+  // A new session or account has nothing a server could have remembered.
+  expect(epoch()).toBe(0);
+  client.run("UPDATE session SET expires_at = ? WHERE id = 's1'", [now]);
+  expect(epoch()).toBe(1);
+  client.run("DELETE FROM session WHERE id = 's1'");
+  expect(epoch()).toBe(2);
+  client.run("UPDATE user SET role = 'admin' WHERE id = 'sam'");
+  expect(epoch()).toBe(3);
+  // The account and, through its foreign key, its remaining session.
+  client.run("DELETE FROM user WHERE id = 'sam'");
+  expect(epoch()).toBeGreaterThan(3);
+});

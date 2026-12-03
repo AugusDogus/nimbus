@@ -1,5 +1,11 @@
 import { relations, sql } from "drizzle-orm";
-import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
+import {
+  check,
+  sqliteTable,
+  text,
+  integer,
+  index,
+} from "drizzle-orm/sqlite-core";
 
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
@@ -45,6 +51,20 @@ export const session = sqliteTable(
       .references(() => user.id, { onDelete: "cascade" }),
   },
   (table) => [index("session_userId_idx").on(table.userId)],
+);
+
+/**
+ * One row (id 0) whose value triggers from migration 0030 bump whenever a session or an account
+ * changes or goes, by whatever writer: every server process reads it to know whether a session it
+ * looked up before still stands (see SessionCache).
+ */
+export const sessionEpoch = sqliteTable(
+  "nimbus_session_epoch",
+  {
+    id: integer("id").primaryKey(),
+    value: integer("value").notNull(),
+  },
+  () => [check("nimbus_session_epoch_single_row", sql`id = 0`)],
 );
 
 export const account = sqliteTable(
