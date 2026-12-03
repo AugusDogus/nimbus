@@ -3,6 +3,7 @@ import { Arrivals } from "./arrivals";
 import { FolderLink } from "./folder-link";
 import {
   memo,
+  useId,
   type DragEvent,
   type MouseEvent,
   type PointerEvent,
@@ -102,6 +103,10 @@ export const EntryRow = memo(function EntryRow({
   renderName,
   renderDetails,
 }: Props) {
+  // The row's name is its item's name alone; a list's columns, such as its date and size,
+  // describe it instead of joining its name.
+  const nameId = useId();
+  const detailsId = useId();
   // Handlers resolve at event time: the view's handlers do not exist during server rendering.
   const drag = !canDrag
     ? { draggable: false }
@@ -174,13 +179,17 @@ export const EntryRow = memo(function EntryRow({
       {view === "grid" ? (
         // Longer names truncate after two lines, and names without spaces break anywhere.
         <span className={EntryShape.cardName}>
-          <span className="line-clamp-2 min-w-0 text-center text-sm leading-5 [overflow-wrap:anywhere]">
+          <span
+            id={nameId}
+            className="line-clamp-2 min-w-0 text-center text-sm leading-5 [overflow-wrap:anywhere]"
+          >
             {renderName ? renderName(entry, view) : entry.name}
           </span>
         </span>
       ) : (
         <>
           <span
+            id={nameId}
             className={classes(
               EntryShape.listName,
               renderDetails !== undefined && "md:flex-1",
@@ -188,7 +197,11 @@ export const EntryRow = memo(function EntryRow({
           >
             {renderName ? renderName(entry, view) : entry.name}
           </span>
-          {renderDetails?.(entry)}
+          {renderDetails && (
+            <span id={detailsId} className="contents">
+              {renderDetails(entry)}
+            </span>
+          )}
         </>
       )}
     </>
@@ -221,6 +234,9 @@ export const EntryRow = memo(function EntryRow({
         "cursor-not-allowed ring-2 ring-inset ring-destructive/50",
     ),
     tabIndex: tabbable ? 0 : -1,
+    "aria-labelledby": nameId,
+    "aria-describedby":
+      view === "list" && renderDetails ? detailsId : undefined,
     "data-entry-name": entry.name,
     "data-entry-path": entry.path,
     "data-menu-open": menuOpen || undefined,

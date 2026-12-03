@@ -214,7 +214,7 @@ async function createAccount(context: BrowserContext, role: "user" | "admin") {
 /**
  * Signs `context` in as a new administrator of its own, in place of the shared one, for a test
  * that relies on its account's preferences: tests running beside it change the shared
- * administrator's, and with a list's groups turned off, each row's link names its details too.
+ * administrator's.
  */
 export async function signInAsNewAdmin(context: BrowserContext) {
   const { email } = await createAccount(context, "admin");

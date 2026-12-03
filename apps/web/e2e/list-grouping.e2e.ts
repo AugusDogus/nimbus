@@ -278,6 +278,11 @@ test("without groups, items say where they are: a Location column on a computer,
     await expect(
       row(page, "notes.md").filter({ hasText: `${tag}-Design` }),
     ).toBeVisible();
+    // A row is named by its item alone; what the row shows beside the name describes it.
+    await expect(row(page, budget)).toHaveAccessibleName(budget);
+    await expect(row(page, budget)).toHaveAccessibleDescription(
+      isMobile ? "Just now" : new RegExp(`${tag}-Design`),
+    );
     if (isMobile) {
       // Its name is its own: no folder, and when it was opened at the right. Read as shown: the
       // computer's columns are in the row too, hidden.
