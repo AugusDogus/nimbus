@@ -32,7 +32,56 @@ export type Outline =
   | { type: "encrypted" }
   | { type: "damaged" };
 
+/** Sections and blocks shown; a table's cells count as blocks. */
 export const OUTLINE_LIMITS = { sections: 500, blocks: 20_000 } as const;
+
+/**
+ * What is left to read, spent as the readers go, so reading stops where the outline would be
+ * cut rather than after the whole file. `more` says something was left unread.
+ */
+type Budget = { sections: number; blocks: number; more: boolean };
+
+const fullBudget = (): Budget => ({ ...OUTLINE_LIMITS, more: false });
+
+/** Whether one more section fits, spending it if so. */
+function takeSection(budget: Budget) {
+  if (budget.more || budget.sections === 0) {
+    budget.more = true;
+    return false;
+  }
+  budget.sections -= 1;
+  return true;
+}
+
+/** Adds `block` if it fits, and says whether reading may go on. */
+function add(budget: Budget, blocks: Block[], block: Block) {
+  if (budget.more || budget.blocks === 0) {
+    budget.more = true;
+    return false;
+  }
+  budget.blocks -= 1;
+  blocks.push(block);
+  return true;
+}
+
+/** A table of the rows whose cells fit, each row costing its cells; null when none fit. */
+function table(
+  budget: Budget,
+  rows: XmlElement[][],
+  text: (cell: XmlElement) => string,
+): Block | null {
+  const kept: string[][] = [];
+  for (const row of rows) {
+    const cost = Math.max(1, row.length);
+    if (budget.more || budget.blocks < cost) {
+      budget.more = true;
+      break;
+    }
+    budget.blocks -= cost;
+    kept.push(row.map(text));
+  }
+  return kept.length === 0 ? null : { type: "table", rows: kept };
+}
 
 const imageTypes: Record<string, string> = {
   png: "image/png",
@@ -85,23 +134,29 @@ function relationships(files: Record<string, Uint8Array>, part: string) {
 
 const clean = (text: string) => text.replace(/\s+/g, " ").trim();
 
-function pptxTable(table: XmlElement) {
-  return XmlTree.findAll(table, "a:tr").map((row) =>
-    XmlTree.findAll(row, "a:tc").map((cell) =>
+function pptxTable(budget: Budget, element: XmlElement) {
+  return table(
+    budget,
+    XmlTree.findAll(element, "a:tr").map((row) => XmlTree.findAll(row, "a:tc")),
+    (cell) =>
       XmlTree.findAll(cell, "a:p")
         .map((paragraph) => clean(XmlTree.textOf(paragraph)))
         .join("\n"),
-    ),
   );
 }
 
-function pptxSlide(files: Record<string, Uint8Array>, part: string): Section {
+function pptxSlide(
+  files: Record<string, Uint8Array>,
+  part: string,
+  budget: Budget,
+): Section {
   const slide = parse(files, part);
   const links = relationships(files, part);
   const blocks: Block[] = [];
   let title: string | null = null;
   const visit = (node: XmlElement) => {
     for (const child of node.children) {
+      if (budget.more) return;
       if (typeof child === "string") continue;
       if (child.name === "p:sp") {
         const placeholder = XmlTree.find(child, "p:ph")?.attributes.type;
@@ -117,20 +172,21 @@ function pptxSlide(files: Record<string, Uint8Array>, part: string): Section {
           const level = Number(
             XmlTree.find(paragraph, "a:pPr")?.attributes.lvl ?? 0,
           );
-          blocks.push({
+          const item: Block = {
             type: "item",
             level: Number.isFinite(level) ? level : 0,
             text,
-          });
+          };
+          if (!add(budget, blocks, item)) return;
         }
       } else if (child.name === "p:pic") {
         const id = XmlTree.find(child, "a:blip")?.attributes["r:embed"];
         const path = id === undefined ? undefined : links.get(id);
-        if (path !== undefined) blocks.push({ type: "image", path });
+        if (path !== undefined) add(budget, blocks, { type: "image", path });
       } else if (child.name === "p:graphicFrame") {
-        const table = XmlTree.find(child, "a:tbl");
-        if (table !== undefined)
-          blocks.push({ type: "table", rows: pptxTable(table) });
+        const element = XmlTree.find(child, "a:tbl");
+        const found = element && pptxTable(budget, element);
+        if (found) blocks.push(found);
       } else visit(child);
     }
   };
@@ -139,28 +195,40 @@ function pptxSlide(files: Record<string, Uint8Array>, part: string): Section {
   return { title, blocks };
 }
 
-function pptx(files: Record<string, Uint8Array>): Section[] {
+function pptx(files: Record<string, Uint8Array>, budget: Budget): Section[] {
   const part = "ppt/presentation.xml";
   const links = relationships(files, part);
-  return XmlTree.findAll(parse(files, part), "p:sldId").flatMap((slide) => {
+  const sections: Section[] = [];
+  for (const slide of XmlTree.findAll(parse(files, part), "p:sldId")) {
     const id = slide.attributes["r:id"];
     const path = id === undefined ? undefined : links.get(id);
-    return path === undefined || files[path] === undefined
-      ? []
-      : [pptxSlide(files, path)];
-  });
+    if (path === undefined || files[path] === undefined) continue;
+    // Each slide is a part of its own: past the budget, the rest are never parsed.
+    if (budget.blocks === 0 || !takeSection(budget)) {
+      budget.more = true;
+      break;
+    }
+    sections.push(pptxSlide(files, path, budget));
+  }
+  return sections;
 }
 
 /** OpenDocument text, headings, lists, tables and pictures inside `node`, in order. */
-function odfBlocks(node: XmlElement, blocks: Block[], level = 0) {
+function odfBlocks(
+  node: XmlElement,
+  budget: Budget,
+  blocks: Block[],
+  level = 0,
+) {
   for (const child of node.children) {
+    if (budget.more) break;
     if (typeof child === "string") continue;
     switch (child.name) {
       case "text:h": {
         const text = clean(XmlTree.textOf(child));
         const outline = Number(child.attributes["text:outline-level"] ?? 1);
         if (text !== "")
-          blocks.push({
+          add(budget, blocks, {
             type: "heading",
             level: Number.isFinite(outline)
               ? Math.min(Math.max(outline, 1), 6)
@@ -173,11 +241,16 @@ function odfBlocks(node: XmlElement, blocks: Block[], level = 0) {
         for (const image of XmlTree.findAll(child, "draw:image")) {
           const path = image.attributes["xlink:href"];
           if (path !== undefined && !/^[a-z]+:/i.test(path))
-            blocks.push({ type: "image", path: path.replace(/^\.\//, "") });
+            add(budget, blocks, {
+              type: "image",
+              path: path.replace(/^\.\//, ""),
+            });
         }
         const text = clean(XmlTree.textOf(child));
         if (text !== "")
-          blocks.push(
+          add(
+            budget,
+            blocks,
             level > 0
               ? { type: "item", level: level - 1, text }
               : { type: "paragraph", text },
@@ -186,86 +259,100 @@ function odfBlocks(node: XmlElement, blocks: Block[], level = 0) {
       }
       case "text:list":
         for (const item of child.children)
-          if (typeof item !== "string") odfBlocks(item, blocks, level + 1);
+          if (typeof item !== "string")
+            odfBlocks(item, budget, blocks, level + 1);
         break;
-      case "table:table":
-        blocks.push({
-          type: "table",
-          rows: XmlTree.findAll(child, "table:table-row").map((row) =>
-            XmlTree.findAll(row, "table:table-cell").map((cell) =>
-              clean(XmlTree.textOf(cell)),
-            ),
+      case "table:table": {
+        const found = table(
+          budget,
+          XmlTree.findAll(child, "table:table-row").map((row) =>
+            XmlTree.findAll(row, "table:table-cell"),
           ),
-        });
+          (cell) => clean(XmlTree.textOf(cell)),
+        );
+        if (found) blocks.push(found);
         break;
+      }
       case "draw:image": {
         const path = child.attributes["xlink:href"];
         if (path !== undefined && !/^[a-z]+:/i.test(path))
-          blocks.push({ type: "image", path: path.replace(/^\.\//, "") });
+          add(budget, blocks, {
+            type: "image",
+            path: path.replace(/^\.\//, ""),
+          });
         break;
       }
       default:
-        odfBlocks(child, blocks, level);
+        odfBlocks(child, budget, blocks, level);
     }
   }
   return blocks;
 }
 
-function odp(files: Record<string, Uint8Array>): Section[] {
-  return XmlTree.findAll(parse(files, "content.xml"), "draw:page").map(
-    (page) => {
-      let title: string | null = null;
-      const blocks: Block[] = [];
-      for (const frame of XmlTree.findAll(page, "draw:frame")) {
-        if (
-          frame.attributes["presentation:class"] === "title" &&
-          title === null
-        ) {
-          title = clean(XmlTree.textOf(frame));
-          continue;
-        }
-        odfBlocks(frame, blocks);
+function odp(files: Record<string, Uint8Array>, budget: Budget): Section[] {
+  const sections: Section[] = [];
+  for (const page of XmlTree.findAll(
+    parse(files, "content.xml"),
+    "draw:page",
+  )) {
+    if (budget.blocks === 0 || !takeSection(budget)) {
+      budget.more = true;
+      break;
+    }
+    let title: string | null = null;
+    const blocks: Block[] = [];
+    for (const frame of XmlTree.findAll(page, "draw:frame")) {
+      if (budget.more) break;
+      if (
+        frame.attributes["presentation:class"] === "title" &&
+        title === null
+      ) {
+        title = clean(XmlTree.textOf(frame));
+        continue;
       }
-      return { title, blocks };
-    },
-  );
+      odfBlocks(frame, budget, blocks);
+    }
+    sections.push({ title, blocks });
+  }
+  return sections;
 }
 
-function odt(files: Record<string, Uint8Array>): Section[] {
+function odt(files: Record<string, Uint8Array>, budget: Budget): Section[] {
   const body = XmlTree.find(parse(files, "content.xml"), "office:text");
+  takeSection(budget);
   return [
-    { title: null, blocks: body === undefined ? [] : odfBlocks(body, []) },
+    {
+      title: null,
+      blocks: body === undefined ? [] : odfBlocks(body, budget, []),
+    },
   ];
 }
 
 const readers: Record<
   "pptx" | "odp" | "odt",
-  (files: Record<string, Uint8Array>) => Section[]
+  (files: Record<string, Uint8Array>, budget: Budget) => Section[]
 > = {
   pptx,
   odp,
   odt,
 };
 
-/** Sections cut to the outline's limits. */
-function bounded(all: Section[]) {
-  let budget: number = OUTLINE_LIMITS.blocks;
-  const sections = all.slice(0, OUTLINE_LIMITS.sections).map((section) => {
-    const blocks = section.blocks.slice(0, Math.max(0, budget));
-    budget -= blocks.length;
-    return { ...section, blocks };
-  });
-  return {
-    sections,
-    moreSections:
-      all.length > OUTLINE_LIMITS.sections ||
-      all.reduce((count, section) => count + section.blocks.length, 0) >
-        OUTLINE_LIMITS.blocks,
-  };
+/** Sections of paragraphs, cut to the outline's limits. */
+function bounded(all: { title: string | null; paragraphs: string[] }[]) {
+  const budget = fullBudget();
+  const sections: Section[] = [];
+  for (const each of all) {
+    if (budget.blocks === 0 || !takeSection(budget)) {
+      budget.more = true;
+      break;
+    }
+    const blocks: Block[] = [];
+    for (const text of each.paragraphs)
+      if (!add(budget, blocks, { type: "paragraph", text })) break;
+    sections.push({ title: each.title, blocks });
+  }
+  return { sections, moreSections: budget.more };
 }
-
-const paragraphBlocks = (paragraphs: string[]): Block[] =>
-  paragraphs.map((text) => ({ type: "paragraph", text }));
 
 function read(bytes: Uint8Array, format: OutlineFormat): Outline {
   if (format === "doc") {
@@ -273,7 +360,7 @@ function read(bytes: Uint8Array, format: OutlineFormat): Outline {
     if (word.type !== "ready") return word;
     return {
       type: "ready",
-      ...bounded([{ title: null, blocks: paragraphBlocks(word.paragraphs) }]),
+      ...bounded([{ title: null, paragraphs: word.paragraphs }]),
       images: {},
     };
   }
@@ -282,12 +369,7 @@ function read(bytes: Uint8Array, format: OutlineFormat): Outline {
     if (slides.type !== "ready") return slides;
     return {
       type: "ready",
-      ...bounded(
-        slides.slides.map((slide) => ({
-          title: slide.title,
-          blocks: paragraphBlocks(slide.paragraphs),
-        })),
-      ),
+      ...bounded(slides.slides),
       images: {},
     };
   }
@@ -304,8 +386,9 @@ function read(bytes: Uint8Array, format: OutlineFormat): Outline {
   const unpacked = OfficePackage.read(bytes);
   if (unpacked.type !== "ready") return unpacked;
   try {
-    const all = readers[format](unpacked.files);
-    const { sections, moreSections } = bounded(all);
+    const budget = fullBudget();
+    const sections = readers[format](unpacked.files, budget);
+    const moreSections = budget.more;
     const images: Record<string, { mime: string; bytes: Uint8Array }> = {};
     for (const section of sections)
       for (const block of section.blocks) {

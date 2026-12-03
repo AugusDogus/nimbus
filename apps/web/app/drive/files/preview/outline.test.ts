@@ -1,6 +1,39 @@
 import { describe, expect, it } from "bun:test";
+import { strToU8, zipSync } from "fflate";
 import { doc, odp, odt, ppt, pptx } from "@/e2e/office-files";
-import { Outline } from "./outline";
+import { OUTLINE_LIMITS, Outline } from "./outline";
+
+/** A presentation of `count` slides of one bullet each; slide `damaged`, if any, is not XML. */
+function slides(count: number, damaged?: number) {
+  const files: Record<string, Uint8Array> = {};
+  const ids: string[] = [];
+  const links: string[] = [];
+  for (let index = 1; index <= count; index++) {
+    ids.push(`<p:sldId id="${255 + index}" r:id="rId${index}"/>`);
+    links.push(
+      `<Relationship Id="rId${index}" Type="slide" Target="slides/slide${index}.xml"/>`,
+    );
+    files[`ppt/slides/slide${index}.xml`] = strToU8(
+      index === damaged
+        ? "<p:sld>"
+        : `<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Point ${index}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+    );
+  }
+  files["ppt/presentation.xml"] = strToU8(
+    `<p:presentation><p:sldIdLst>${ids.join("")}</p:sldIdLst></p:presentation>`,
+  );
+  files["ppt/_rels/presentation.xml.rels"] = strToU8(
+    `<Relationships>${links.join("")}</Relationships>`,
+  );
+  return zipSync(files);
+}
+
+const text = (body: string) =>
+  zipSync({
+    "content.xml": strToU8(
+      `<office:document-content><office:body><office:text>${body}</office:text></office:body></office:document-content>`,
+    ),
+  });
 
 const ready = (outline: Outline) => {
   if (outline.type !== "ready") throw new Error(outline.type);
@@ -106,5 +139,57 @@ describe("Outline.read", () => {
     expect(Outline.read(new Uint8Array([1, 2, 3]), "pptx")).toEqual({
       type: "damaged",
     });
+  });
+
+  it("stops reading slides once the section limit is spent, never parsing the rest", () => {
+    const outline = ready(
+      Outline.read(
+        slides(OUTLINE_LIMITS.sections + 2, OUTLINE_LIMITS.sections + 2),
+        "pptx",
+      ),
+    );
+    expect(outline.sections).toHaveLength(OUTLINE_LIMITS.sections);
+    expect(outline.moreSections).toBe(true);
+    const exact = ready(Outline.read(slides(3), "pptx"));
+    expect(exact.sections).toHaveLength(3);
+    expect(exact.moreSections).toBe(false);
+  });
+
+  it("counts a table's cells against the block limit, keeping the rows that fit", () => {
+    const columns = 200;
+    const row = `<table:table-row>${"<table:table-cell><text:p>1</text:p></table:table-cell>".repeat(columns)}</table:table-row>`;
+    const outline = ready(
+      Outline.read(
+        text(
+          `<text:p>Before</text:p><table:table>${row.repeat(150)}</table:table><text:p>After</text:p>`,
+        ),
+        "odt",
+      ),
+    );
+    const blocks = outline.sections[0]?.blocks ?? [];
+    expect(blocks.map((block) => block.type)).toEqual(["paragraph", "table"]);
+    const rows = blocks[1]?.type === "table" ? blocks[1].rows : [];
+    expect(rows).toHaveLength(
+      Math.floor((OUTLINE_LIMITS.blocks - 1) / columns),
+    );
+    expect(outline.moreSections).toBe(true);
+  });
+
+  it("stops at the block limit within a document", () => {
+    const outline = ready(
+      Outline.read(
+        text("<text:p>Line</text:p>".repeat(OUTLINE_LIMITS.blocks + 1)),
+        "odt",
+      ),
+    );
+    expect(outline.sections[0]?.blocks).toHaveLength(OUTLINE_LIMITS.blocks);
+    expect(outline.moreSections).toBe(true);
+    const exact = ready(
+      Outline.read(
+        text("<text:p>Line</text:p>".repeat(OUTLINE_LIMITS.blocks)),
+        "odt",
+      ),
+    );
+    expect(exact.moreSections).toBe(false);
   });
 });
