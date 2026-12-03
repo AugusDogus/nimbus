@@ -169,16 +169,80 @@ function unescapeOutsideStrings(text: string) {
   return out;
 }
 
+const isSpace = (char: string) =>
+  char === " " ||
+  char === "\t" ||
+  char === "\n" ||
+  char === "\r" ||
+  char === "\f";
+
+/** `text` without `@import` rules, each up to its `;` or the end. */
+function withoutImports(text: string) {
+  const lower = text.toLowerCase();
+  let out = "";
+  let at = 0;
+  for (let found = lower.indexOf("@import"); found !== -1;) {
+    out += text.slice(at, found);
+    const end = text.indexOf(";", found);
+    at = end === -1 ? text.length : end + 1;
+    found = lower.indexOf("@import", at);
+  }
+  return out + text.slice(at);
+}
+
+/**
+ * `text` with each `url(...)` that is not an inline image replaced by `none`. A cursor moves
+ * past each one once: a quoted url ends at its quote followed by `)`, an unquoted one at the
+ * first `)`, and one never closed runs to the end, as CSS reads it, and is removed.
+ */
+function withoutUrls(text: string) {
+  const lower = text.toLowerCase();
+  let out = "";
+  let at = 0;
+  for (let found = lower.indexOf("url("); found !== -1;) {
+    out += text.slice(at, found);
+    let cursor = found + 4;
+    while (cursor < text.length && isSpace(text.charAt(cursor))) cursor += 1;
+    const quote = text.charAt(cursor);
+    let value: string | null = null;
+    let end = text.length;
+    if (quote === '"' || quote === "'") {
+      for (let close = text.indexOf(quote, cursor + 1); close !== -1;) {
+        let after = close + 1;
+        while (after < text.length && isSpace(text.charAt(after))) after += 1;
+        if (text.charAt(after) === ")") {
+          value = text.slice(cursor + 1, close);
+          end = after + 1;
+          break;
+        }
+        close = text.indexOf(quote, close + 1);
+      }
+    } else {
+      const close = text.indexOf(")", cursor);
+      if (close !== -1) {
+        value = text.slice(cursor, close);
+        end = close + 1;
+      }
+    }
+    out +=
+      value !== null && isInlineImage(value) ? text.slice(found, end) : "none";
+    at = end;
+    found = lower.indexOf("url(", at);
+  }
+  return out + text.slice(at);
+}
+
+/** The longest CSS kept, in a style element or attribute; longer CSS is dropped whole. */
+const MAX_CSS = 4 * 1024 * 1024;
+
 /**
  * CSS with every `url()` other than an inline image, every `@import` and every other image
  * source removed. `<` is escaped, so a style element's text can never end the element early.
+ * CSS longer than `MAX_CSS` is dropped whole.
  */
 function cleanCss(text: string) {
-  return unescapeOutsideStrings(text)
-    .replace(/@import[^;]*;?/gi, "")
-    .replace(/url\(\s*(['"]?)(.*?)\1\s*\)/gis, (match, _quote, value) =>
-      isInlineImage(String(value)) ? match : "none",
-    )
+  if (text.length > MAX_CSS) return "";
+  return withoutUrls(withoutImports(unescapeOutsideStrings(text)))
     .replace(/(?:-webkit-)?image-set\(|\bsrc\(/gi, "none(")
     .replace(/</g, "\\3c ");
 }
@@ -244,4 +308,10 @@ function page(body: string, css: string, fontOrigin: string) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css.replace(/</g, "\\3c ")}</style></head><body>${body}</body></html>`;
 }
 
-export const InertHtml = { clean, cleanCss, isInlineImage, page } as const;
+export const InertHtml = {
+  clean,
+  cleanCss,
+  isInlineImage,
+  page,
+  MAX_CSS,
+} as const;
