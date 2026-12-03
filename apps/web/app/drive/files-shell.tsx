@@ -170,26 +170,26 @@ export function FilesShell({ session, children }: FilesShellProps) {
       void navigate({ href: fileHref(newTarget.path) });
   }, [navigate, newTarget]);
   const uploadTo = useCallback(
-    (collected: CollectedUpload, path: string, arrive: boolean) => {
+    (collected: CollectedUpload, path: string) => {
       if (session)
         void upload.uploadFiles(
           collected,
           { path, userId: session.user.id },
-          arrive ? Arrivals.batch() : undefined,
+          Arrivals.batch(),
         );
     },
     [upload, session],
   );
   // Dropped files go to the folder shown, only ever on a folder page.
   const uploadFiles = useCallback(
-    (collected: CollectedUpload) => uploadTo(collected, currentPath, false),
+    (collected: CollectedUpload) => uploadTo(collected, currentPath),
     [uploadTo, currentPath],
   );
   const uploadNew = useCallback(
     (collected: CollectedUpload) => {
       if (newPath === null) return;
       goHome();
-      uploadTo(collected, newPath, true);
+      uploadTo(collected, newPath);
     },
     [uploadTo, newPath, goHome],
   );

@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { expect, type BrowserContext, type Page } from "@playwright/test";
+import {
+  expect,
+  type BrowserContext,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import type { UserPreferences } from "@nimbus/api/context";
 import {
   arrived,
@@ -11,9 +16,9 @@ import {
 } from "./helpers";
 
 /**
- * What New makes is scrolled into view where it lands and highlighted there, also far down a
- * folder too long to draw every row: past 300 items a listing draws only the rows near what is
- * shown, so the new item would not be on the page at all.
+ * What New makes or the person drops is scrolled into view where it lands and highlighted there,
+ * also far down a folder too long to draw every row: past 300 items a listing draws only the rows
+ * near what is shown, so the new item would not be on the page at all.
  */
 
 /** Items a folder holds before New adds one: more than a listing draws at once. */
@@ -64,6 +69,18 @@ async function uploadNew(page: Page, isMobile: boolean, name: string) {
   await (
     await chooser
   ).setFiles({ name, mimeType: "text/plain", buffer: Buffer.from(name) });
+}
+
+/** Drops a text file named `name` from the computer onto `target`. */
+async function dropFile(target: Locator, name: string) {
+  const files = await target.page().evaluateHandle((name) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([name], name, { type: "text/plain" }));
+    return transfer;
+  }, name);
+  await target.dispatchEvent("dragover", { dataTransfer: files });
+  await target.dispatchEvent("drop", { dataTransfer: files });
+  await files.dispose();
 }
 
 /**
@@ -169,4 +186,30 @@ test("Upload file inside a long folder scrolls to it, far down", async ({
   await watchArrivals(page);
   await uploadNew(page, isMobile, "Zed.txt");
   await expectShown(page, "Zed.txt");
+});
+
+test.describe("files dropped from the computer", () => {
+  test.skip(({ isMobile }) => isMobile, "Phones have nothing to drag from.");
+
+  test("onto a long folder scroll to what arrives, far down", async ({
+    page,
+    context,
+  }) => {
+    const folder = `long-${randomUUID().slice(0, 8)}`;
+    await (await client(context)).files.createFolder.mutate({ name: folder });
+    await fill(context, folder);
+    await prefer(context, { view: "list", groupLists: false });
+    await page.goto(`/browse/${folder}`);
+    await expect(
+      page.locator('[data-entry-name="Folder 000"]').filter({ visible: true }),
+    ).toBeVisible();
+    await whenCanCreate(page);
+    await watchArrivals(page);
+    // Dropped on the page around the listing, which takes it into the folder shown.
+    await dropFile(
+      page.getByRole("button", { name: "Sort files", exact: true }),
+      "Zed.txt",
+    );
+    await expectShown(page, "Zed.txt");
+  });
 });
