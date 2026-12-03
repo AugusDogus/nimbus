@@ -166,6 +166,24 @@ describe.skipIf(!installed)(
       });
     });
 
+    it("marks a listing cut short by a damaged archive as incomplete", async () => {
+      const source = at("many");
+      await mkdir(source);
+      for (let index = 0; index < 40; index++)
+        await writeFile(
+          path.join(source, `Photo ${index}.bin`),
+          new Uint8Array(2000),
+        );
+      await shell(["bsdtar", "-cf", at("whole.tar"), "."], source);
+      const whole = await Bun.file(at("whole.tar")).bytes();
+      await writeFile(at("cut.tar"), whole.subarray(0, whole.length / 2));
+      const result = await listing("cut.tar", "tar");
+      if (result.type !== "entries") throw new Error("cut.tar was not listed");
+      expect(result.entries.length).toBeGreaterThan(0);
+      expect(result.entries.length).toBeLessThan(40);
+      expect(result.truncated).toBe("damaged");
+    });
+
     it("never hands bsdtar a file whose bytes are not an archive", async () => {
       expect(await listing("console.iso", "iso")).toEqual({
         type: "unreadable",

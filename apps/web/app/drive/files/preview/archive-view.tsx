@@ -261,6 +261,8 @@ const truncation = {
   entries:
     "Showing the first entries only. Download the archive to see all of it.",
   time: "Showing the entries read in time. Download the archive to see all of it.",
+  damaged:
+    "Showing the entries read before an error. The archive may be damaged or incomplete.",
 } as const;
 
 function Entries({

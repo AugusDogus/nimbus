@@ -13,6 +13,11 @@ describe("FileInspection", () => {
       downloads: false,
     };
     expect(FileInspection.parse(archive)).toEqual(archive);
+    const cutShort: FileInspection = {
+      ...archive,
+      listing: { type: "entries", entries: [], truncated: "damaged" },
+    };
+    expect(FileInspection.parse(cutShort)).toEqual(cutShort);
     const bytes: FileInspection = {
       type: "bytes",
       size: 2,

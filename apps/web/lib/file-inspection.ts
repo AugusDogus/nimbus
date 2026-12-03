@@ -24,8 +24,11 @@ export type ArchiveListing =
   | {
       type: "entries";
       entries: ArchiveItem[];
-      /** Why the list stops early: too many entries, or too long to read. */
-      truncated: "entries" | "time" | null;
+      /**
+       * Why the list stops early: too many entries or names, too long to read, or an error
+       * partway, as in an archive cut short.
+       */
+      truncated: "entries" | "time" | "damaged" | null;
     }
   | {
       type: "compressed";
@@ -91,7 +94,12 @@ function parseListing(value: unknown): ArchiveListing | null {
   if (
     value.type !== "entries" ||
     !Array.isArray(entries) ||
-    !(truncated === null || truncated === "entries" || truncated === "time")
+    !(
+      truncated === null ||
+      truncated === "entries" ||
+      truncated === "time" ||
+      truncated === "damaged"
+    )
   )
     return null;
   const items: ArchiveItem[] = [];

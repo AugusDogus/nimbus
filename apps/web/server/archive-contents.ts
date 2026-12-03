@@ -300,7 +300,9 @@ async function listEntries(file: OpenedArchive, signal: AbortSignal) {
         ? ("entries" as const)
         : result.outcome === "timeout"
           ? ("time" as const)
-          : null,
+          : result.code !== 0
+            ? ("damaged" as const)
+            : null,
   };
 }
 
