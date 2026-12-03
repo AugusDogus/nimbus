@@ -292,14 +292,13 @@ function read(bytes: Uint8Array, format: OutlineFormat): Outline {
     };
   }
   if (format === "rtf") {
-    const rtf = Rtf.read(bytes);
+    const rtf = Rtf.read(bytes, OUTLINE_LIMITS.blocks);
     if (rtf.type !== "ready") return rtf;
-    const blocks = rtf.blocks.slice(0, OUTLINE_LIMITS.blocks);
     return {
       type: "ready",
-      sections: [{ title: null, blocks }],
+      sections: [{ title: null, blocks: rtf.blocks }],
       images: rtf.images,
-      moreSections: rtf.blocks.length > blocks.length,
+      moreSections: rtf.more,
     };
   }
   const unpacked = OfficePackage.read(bytes);

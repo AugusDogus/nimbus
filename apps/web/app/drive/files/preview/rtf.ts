@@ -10,6 +10,8 @@ export type RtfRead =
       type: "ready";
       blocks: Block[];
       images: Record<string, { mime: string; bytes: Uint8Array }>;
+      /** Whether reading stopped at the block limit, with more of the document after it. */
+      more: boolean;
     }
   | { type: "too-large" }
   | { type: "damaged" };
@@ -63,18 +65,28 @@ function hexBytes(hex: string) {
   return bytes;
 }
 
-function read(bytes: Uint8Array): RtfRead {
+/**
+ * Reads `bytes` up to `limit` blocks: past it, reading stops, so a document of many small
+ * pictures or paragraphs costs no more than the blocks shown.
+ */
+function read(bytes: Uint8Array, limit = Number.POSITIVE_INFINITY): RtfRead {
   const text = windows1252.decode(bytes);
   if (!text.startsWith("{\\rtf")) return { type: "damaged" };
   const blocks: Block[] = [];
   const images: Record<string, { mime: string; bytes: Uint8Array }> = {};
+  let pictures = 0;
+  let more = false;
+  const add = (block: Block) => {
+    if (blocks.length < limit) blocks.push(block);
+    else more = true;
+  };
   const stack: State[] = [];
   let state: State = { skip: false, uc: 1, picture: null };
   let paragraph = "";
   let skipFallback = 0;
   const flush = () => {
     const trimmed = paragraph.replace(/[ \t]+\n/g, "\n").trim();
-    if (trimmed !== "") blocks.push({ type: "paragraph", text: trimmed });
+    if (trimmed !== "") add({ type: "paragraph", text: trimmed });
     paragraph = "";
   };
   const emit = (value: string) => {
@@ -85,7 +97,7 @@ function read(bytes: Uint8Array): RtfRead {
     if (!state.skip) paragraph += value;
   };
   let index = 0;
-  while (index < text.length) {
+  while (index < text.length && !more) {
     const char = text.charAt(index);
     if (char === "{") {
       stack.push(state);
@@ -97,12 +109,15 @@ function read(bytes: Uint8Array): RtfRead {
       const picture = state.picture;
       if (picture !== null && picture.mime !== null) {
         flush();
-        const path = `picture-${Object.keys(images).length + 1}`;
-        images[path] = {
-          mime: picture.mime,
-          bytes: hexBytes(picture.hex.join("")),
-        };
-        blocks.push({ type: "image", path });
+        if (blocks.length < limit) {
+          pictures += 1;
+          const path = `picture-${pictures}`;
+          images[path] = {
+            mime: picture.mime,
+            bytes: hexBytes(picture.hex.join("")),
+          };
+          blocks.push({ type: "image", path });
+        } else more = true;
       }
       const previous = stack.pop();
       if (previous === undefined) break;
@@ -145,14 +160,19 @@ function read(bytes: Uint8Array): RtfRead {
         else if (next === "_") emit("-");
         index += 2;
       }
+    } else if (state.picture !== null) {
+      // A picture's data runs to the next group or control word, taken whole.
+      let end = index + 1;
+      while (end < text.length && !"{}\\".includes(text.charAt(end))) end += 1;
+      state.picture.hex.push(text.slice(index, end));
+      index = end;
     } else {
-      if (state.picture !== null) state.picture.hex.push(char);
-      else if (char !== "\r" && char !== "\n") emit(char);
+      if (char !== "\r" && char !== "\n") emit(char);
       index += 1;
     }
   }
   flush();
-  return { type: "ready", blocks, images };
+  return { type: "ready", blocks, images, more };
 }
 
 export const Rtf = { read } as const;

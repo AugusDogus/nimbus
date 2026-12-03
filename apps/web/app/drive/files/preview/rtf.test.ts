@@ -45,4 +45,24 @@ describe("Rtf.read", () => {
     });
     expect(Rtf.read(encode("plain text"))).toEqual({ type: "damaged" });
   });
+
+  it("numbers many pictures in linear time and stops reading at the block limit", () => {
+    const pictures = (count: number) =>
+      encode(`{\\rtf1 ${"{\\pict\\pngblip 89504e47}".repeat(count)}}`);
+    const started = performance.now();
+    const all = Rtf.read(pictures(40_000));
+    expect(performance.now() - started).toBeLessThan(1000);
+    if (all.type !== "ready") throw new Error(all.type);
+    expect(all.more).toBe(false);
+    expect(all.blocks.at(-1)).toEqual({ type: "image", path: "picture-40000" });
+    expect(Object.keys(all.images).length).toBe(40_000);
+
+    const cut = Rtf.read(pictures(40_000), 100);
+    if (cut.type !== "ready") throw new Error(cut.type);
+    expect(cut.more).toBe(true);
+    expect(cut.blocks.length).toBe(100);
+    expect(Object.keys(cut.images).length).toBe(100);
+    const exact = Rtf.read(pictures(100), 100);
+    expect(exact.type === "ready" && exact.more).toBe(false);
+  });
 });
