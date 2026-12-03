@@ -449,3 +449,31 @@ test("a public folder link draws each item's icon by its type, as the app does, 
         .locator(`svg.${icon}`),
     ).toBeVisible();
 });
+
+test("a public folder link with many items shows every item's icon before its own code runs", async ({
+  page,
+  context,
+}) => {
+  const folder = `many-${randomUUID()}`;
+  const rpc = await client(context);
+  await rpc.files.createFolder.mutate({ name: folder });
+  const root = await dataRoot();
+  // Enough items that the server sends parts of the page after the rest, which a script of
+  // the page's own puts in place.
+  for (let index = 10; index < 90; index++)
+    await writeFile(path.join(root, folder, `notes-${index}.md`), "# Notes");
+  const { token } = await rpc.shares.create.mutate({
+    path: folder,
+    expiresAt: null,
+  });
+  const entry = /\/(assets\/share-[^/]+\.js|client\/share-main\.tsx)$/;
+  await page.route(entry, (route) => route.abort());
+  await page.goto(`/s/${token}`);
+  await expect(
+    page
+      .getByRole("main")
+      .getByRole("listitem")
+      .filter({ hasText: "notes-89.md" })
+      .locator("svg.lucide-file-pen-line"),
+  ).toBeVisible();
+});

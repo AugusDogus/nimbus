@@ -151,13 +151,15 @@ export const PublicPages = {
     },
   ): Promise<{ html: string; headers: Headers }> {
     // Waits for lazy parts such as the theme styles, which `renderToString` would leave for the
-    // browser, logging a recoverable error as it hydrates.
+    // browser, logging a recoverable error as it hydrates. The scripts React adds to put such
+    // parts in place before hydration carry the page's nonce, so they run.
+    const nonce = SecurityHeaders.nonce();
     const stream = await renderToReadableStream(
       <PublicRoot queryClient={queryClient}>{content}</PublicRoot>,
+      { nonce },
     );
     await stream.allReady;
     const markup = await new Response(stream).text();
-    const nonce = SecurityHeaders.nonce();
     const html = await shell.publicHtml(
       name,
       nonce,
