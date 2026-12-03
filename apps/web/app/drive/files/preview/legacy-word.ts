@@ -50,8 +50,14 @@ function pieces(
   check(fcClx + lcbClx <= table.length);
   const clx = viewOf(table.subarray(fcClx, fcClx + lcbClx));
   let at = 0;
-  // Prc entries of property changes come first; the Pcdt follows.
-  while (clx.getUint8(at) === 0x01) at += 3 + clx.getInt16(at + 1, true);
+  // Prc entries of property changes come first; the Pcdt follows. Each one's length is signed
+  // and the file's word, so it is checked to move forward within the CLX, or the loop could
+  // run back over records forever.
+  while (clx.getUint8(at) === 0x01) {
+    const length = clx.getInt16(at + 1, true);
+    check(length >= 0 && length <= 0x3fa2 && at + 3 + length < clx.byteLength);
+    at += 3 + length;
+  }
   check(clx.getUint8(at) === 0x02);
   const size = clx.getUint32(at + 1, true);
   const plc = viewOf(table.subarray(fcClx + at + 5, fcClx + at + 5 + size));

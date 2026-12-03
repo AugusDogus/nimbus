@@ -185,7 +185,12 @@ export async function rtf() {
  */
 export function doc(
   text: string,
-  { compressed = true, encrypted = false } = {},
+  {
+    compressed = true,
+    encrypted = false,
+    /** Property change records (Prc) put before the piece table in the CLX. */
+    prc = new Uint8Array(0),
+  } = {},
 ) {
   // Past the FIB, which takes 32 + 2 + 14 * 2 + 2 + 22 * 4 + 2 + 93 * 8 bytes.
   const textAt = 1024;
@@ -206,15 +211,16 @@ export function doc(
   document.set(encoded, textAt);
 
   // The table stream: a CLX of one Pcdt, whose PlcPcd holds one piece.
-  const table = new Uint8Array(64);
-  const clx = new DataView(table.buffer);
+  const table = new Uint8Array(64 + prc.length);
+  table.set(prc);
+  const clx = new DataView(table.buffer, prc.length);
   clx.setUint8(0, 0x02);
   clx.setUint32(1, 4 * 2 + 8, true);
   clx.setUint32(5, 0, true);
   clx.setUint32(9, text.length, true);
   clx.setUint32(13 + 2, compressed ? (textAt * 2) | 0x40000000 : textAt, true);
   fib.setUint32(rgFcLcb + 2 + 33 * 8, 0, true);
-  fib.setUint32(rgFcLcb + 2 + 33 * 8 + 4, 5 + 16, true);
+  fib.setUint32(rgFcLcb + 2 + 33 * 8 + 4, prc.length + 5 + 16, true);
   return compoundFile({ WordDocument: document, "1Table": table });
 }
 

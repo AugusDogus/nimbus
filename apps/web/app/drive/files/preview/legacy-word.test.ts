@@ -23,6 +23,29 @@ describe("LegacyWord.read", () => {
       type: "damaged",
     });
   });
+
+  it("reads past property change records, and calls one that does not move forward damaged", () => {
+    // A Prc: clxt 0x01, then cbGrpprl, a signed 16-bit length, then that many bytes.
+    const prc = (length: number, body = 0) => {
+      const bytes = new Uint8Array(3 + body);
+      bytes[0] = 0x01;
+      new DataView(bytes.buffer).setInt16(1, length, true);
+      return bytes;
+    };
+    expect(LegacyWord.read(word97("Budget\r", { prc: prc(2, 2) }))).toEqual({
+      type: "ready",
+      paragraphs: ["Budget"],
+    });
+    // A length of -3 points back at the same record, and -6 at the one before it.
+    for (const length of [-3, -6, -1, 0x3fa3])
+      expect(
+        LegacyWord.read(
+          word97("Budget\r", {
+            prc: new Uint8Array([...prc(0), ...prc(length)]),
+          }),
+        ),
+      ).toEqual({ type: "damaged" });
+  });
 });
 
 describe("LegacyWord.paragraphs", () => {
