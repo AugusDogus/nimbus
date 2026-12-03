@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { layoutJson } from "./json-layout";
+import { JSON_LAYOUT_LIMITS, layoutJson } from "./json-layout";
 
 describe("layoutJson", () => {
   it("lays out compact JSON as JSON.stringify does", () => {
@@ -32,5 +32,34 @@ describe("layoutJson", () => {
     const laid = layoutJson(map);
     expect(performance.now() - started).toBeLessThan(500);
     expect(laid.split("\n").length).toBe(2006);
+  });
+
+  it("stops indenting past a depth, so deep nesting lays out in linear time", () => {
+    const depth = 2_000;
+    const text = "[".repeat(depth) + "1" + "]".repeat(depth);
+    const started = performance.now();
+    const laid = layoutJson(text);
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(laid.replace(/\s/g, "")).toBe(text);
+    const indents = laid
+      .split("\n")
+      .map((line) => line.length - line.trimStart().length);
+    expect(Math.max(...indents)).toBe(2 * JSON_LAYOUT_LIMITS.depth);
+  });
+
+  it("gives back the text as it was when laying it out would make it too long", () => {
+    // Every value a line of its own, each indented the most: far longer than the text.
+    const deep = "[".repeat(JSON_LAYOUT_LIMITS.depth);
+    const wide =
+      deep +
+      "1,".repeat(1_000_000) +
+      "1" +
+      "]".repeat(JSON_LAYOUT_LIMITS.depth);
+    const nested = "[".repeat(100_000) + "1" + "]".repeat(100_000);
+    for (const text of [wide, nested]) {
+      const started = performance.now();
+      expect(layoutJson(text)).toBe(text);
+      expect(performance.now() - started).toBeLessThan(500);
+    }
   });
 });
