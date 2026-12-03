@@ -215,8 +215,8 @@ export function useVirtualRows<T>({
   );
 
   /**
-   * Scroll `rowIndex` to the middle of the area below sticky content, unless it shows fully there
-   * already: to point out an item, where `revealRow` follows the keyboard.
+   * Scroll `rowIndex` to the middle of the area between sticky content and any toasts, unless it
+   * shows fully there already: to point out an item, where `revealRow` follows the keyboard.
    */
   const showRow = useCallback(
     (rowIndex: number, behavior: ScrollBehavior) => {
@@ -226,10 +226,11 @@ export function useVirtualRows<T>({
       const { scroller, offset, obstruction } = measured;
       const top = offset + row.top;
       const covered = Math.min(obstruction(), scroller.clientHeight / 2);
-      const visible = scroller.clientHeight - covered;
+      const toasts = Math.min(toastCover(scroller), scroller.clientHeight / 4);
+      const visible = scroller.clientHeight - covered - toasts;
       if (
         top >= scroller.scrollTop + covered &&
-        top + row.height <= scroller.scrollTop + scroller.clientHeight
+        top + row.height <= scroller.scrollTop + covered + visible
       )
         return;
       scroller.scrollTo({

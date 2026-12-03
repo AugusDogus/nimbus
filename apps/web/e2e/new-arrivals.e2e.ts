@@ -86,7 +86,7 @@ async function dropFile(target: Locator, name: string) {
 
 /**
  * The item is on screen, uncovered by the page's sticky header, and was highlighted. A toast may
- * pass over it for a moment: at the very end of a phone's page the upload's toast does.
+ * pass over it for a moment as it slides in.
  */
 async function expectShown(page: Page, name: string) {
   const row = page
@@ -187,6 +187,56 @@ test("Upload file inside a long folder scrolls to it, far down", async ({
   await watchArrivals(page);
   await uploadNew(page, isMobile, "Zed.txt");
   await expectShown(page, "Zed.txt");
+});
+
+test("Upload file at the end of a folder shows it clear of the upload's toast", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const rpc = await client(context);
+  const folder = `end-${randomUUID().slice(0, 8)}`;
+  await rpc.files.createFolder.mutate({ name: folder });
+  await Promise.all(
+    Array.from({ length: 40 }, (_, index) =>
+      rpc.files.createFolder.mutate({
+        path: folder,
+        name: `Folder ${String(index).padStart(2, "0")}`,
+      }),
+    ),
+  );
+  await prefer(context, { view: "list", groupLists: false });
+  await page.goto(`/browse/${folder}`);
+  await expect(
+    page.locator('[data-entry-name="Folder 00"]').filter({ visible: true }),
+  ).toBeVisible();
+  await watchArrivals(page);
+  await uploadNew(page, isMobile, "Zed.txt");
+  const toast = page.locator('[data-slot="toast"]', {
+    hasText: "Uploaded 1 file",
+  });
+  await expect(toast).toBeVisible();
+  const row = page
+    .locator('[data-entry-name="Zed.txt"]')
+    .filter({ visible: true });
+  await expect(row).toBeInViewport({ ratio: 1 });
+  expect(await arrived(page)).toContain("Zed.txt");
+  // Once the page has settled where it scrolled, the toast is below the row, not over it.
+  await expect
+    .poll(async () => {
+      const [item, cover] = await Promise.all([
+        row.boundingBox(),
+        toast.boundingBox(),
+      ]);
+      return item && cover ? cover.y - (item.y + item.height) : null;
+    })
+    .toBeGreaterThanOrEqual(0);
+  // The room kept for the toast stays once it goes, so nothing moves.
+  const before = await row.boundingBox();
+  // A tap leaves the pointer where it was, which may be over the toast, holding its time.
+  await page.mouse.move(1, 1);
+  await expect(toast).toBeHidden();
+  expect(await row.boundingBox()).toEqual(before);
 });
 
 test.describe("files dropped from the computer", () => {
