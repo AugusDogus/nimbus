@@ -19,21 +19,32 @@ import { FileVersion } from "@/server/file-version";
 import { httpError } from "@/server/http-error";
 import type { Authorized } from "@/server/pdf-pages-route";
 import { SharePolicy } from "@/server/share-policy";
+import { SqliteContents } from "@/server/sqlite-contents";
 
 /**
  * What the inspect endpoints answer: `?path=` alone an archive's entries, `&bytes=<n>` a file's
  * first bytes for a hex view, and `&entry=<name>` one file out of an archive, shown inline when
  * it is text or an image, or with `&download=1` as a download. A file compressed on its own
- * holds one file, which any entry name answers with.
+ * holds one file, which any entry name answers with. For a database, `?path=` alone answers its
+ * tables, and `&table=<name>` that table's first rows.
  */
 type Target =
-  | { type: "archive" }
+  | { type: "contents" }
   | { type: "head"; bytes: number }
-  | { type: "entry"; name: string; download: boolean };
+  | { type: "entry"; name: string; download: boolean }
+  | { type: "table"; name: string };
 
 function target(url: URL): Target | null {
   const bytes = url.searchParams.get("bytes");
   const entry = url.searchParams.get("entry");
+  const table = url.searchParams.get("table");
+  if (table !== null)
+    return bytes !== null ||
+      entry !== null ||
+      table === "" ||
+      table.length > 4096
+      ? null
+      : { type: "table", name: table };
   if (bytes !== null)
     return entry === null && FileInspection.isHeadSize(Number(bytes))
       ? { type: "head", bytes: Number(bytes) }
@@ -46,8 +57,16 @@ function target(url: URL): Target | null {
           name: entry,
           download: url.searchParams.get("download") === "1",
         };
-  return { type: "archive" };
+  return { type: "contents" };
 }
+
+/** Which kinds each request reads: contents of both, entries of archives, tables of databases. */
+const reads = (wanted: Target, kind: FileKind) =>
+  wanted.type === "head" ||
+  (wanted.type === "contents" &&
+    (kind.type === "archive" || kind.type === "database")) ||
+  (wanted.type === "entry" && kind.type === "archive") ||
+  (wanted.type === "table" && kind.type === "database");
 
 const json = (status: number, error: string) =>
   Response.json(
@@ -120,7 +139,7 @@ async function serve(
     if (!wanted)
       return json(
         400,
-        `Ask for an archive's entries, one entry by name, or the first ${FileInspection.headSizes.join(" or ")} bytes.`,
+        `Ask for an archive's entries or a database's tables, one entry or table by name, or the first ${FileInspection.headSizes.join(" or ")} bytes.`,
       );
     const authorized = await authorize(url);
     if (authorized instanceof Response) return authorized;
@@ -128,8 +147,8 @@ async function serve(
     access.require(relative, "read");
     const name = path.basename(relative);
     const kind = FileKind.of(name);
-    if (wanted.type !== "head" && kind.type !== "archive")
-      return json(415, "Only archives have entries to list.");
+    if (!reads(wanted, kind))
+      return json(415, "Only archives and databases have contents to list.");
     if (wanted.type === "entry" && wanted.download && share?.mode === "view")
       return json(
         403,
@@ -144,8 +163,17 @@ async function serve(
       const viewed =
         share !== null &&
         SharePolicy.continuesTransfer(request, share, relative, version);
-      if (wanted.type === "entry" && share !== null && !viewed)
-        return json(403, "Reload the page to open files in this archive.");
+      if (
+        (wanted.type === "entry" || wanted.type === "table") &&
+        share !== null &&
+        !viewed
+      )
+        return json(
+          403,
+          wanted.type === "entry"
+            ? "Reload the page to open files in this archive."
+            : "Reload the page to open tables in this database.",
+        );
       if (share !== null && !viewed) {
         if (SharePolicy.availability(share, Date.now()).kind === "exhausted")
           return json(404, DeadShareMessage.exhausted);
@@ -224,9 +252,22 @@ async function respond(
       { headers },
     );
   }
-  if (kind.type !== "archive")
+  if (kind.type === "database")
+    return Response.json(
+      wanted.type === "table"
+        ? ({
+            type: "table",
+            rows: await SqliteContents.rows(file, wanted.name, request.signal),
+          } satisfies FileInspection)
+        : ({
+            type: "database",
+            listing: await SqliteContents.tables(file, request.signal),
+          } satisfies FileInspection),
+      { headers },
+    );
+  if (kind.type !== "archive" || wanted.type === "table")
     return json(415, "Only archives have entries to list.");
-  if (wanted.type === "archive")
+  if (wanted.type === "contents")
     return Response.json(
       {
         type: "archive",

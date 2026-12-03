@@ -1,8 +1,13 @@
+import {
+  DatabaseContents,
+  type DatabaseListing,
+  type DatabaseRows,
+} from "./database-contents";
 import { FileKind } from "./file-kind";
 
 /**
- * What the server reads about a file no browser shows by itself: an archive's entries, or a
- * file's first bytes for a hex view. Shared by the inspect endpoints and the views that show
+ * What the server reads about a file no browser shows by itself: an archive's entries, a
+ * database's tables and rows, or a file's first bytes for a hex view. Shared by the inspect endpoints and the views that show
  * them, which load this module only once such a file is opened.
  */
 export type ArchiveItem = {
@@ -39,6 +44,8 @@ export type FileInspection =
       /** Whether this viewer may download an entry, not only preview it. */
       downloads: boolean;
     }
+  | { type: "database"; listing: DatabaseListing }
+  | { type: "table"; rows: DatabaseRows }
   | {
       type: "bytes";
       /** The whole file's size and modification time. */
@@ -103,6 +110,14 @@ function parse(body: unknown): FileInspection {
       const listing = parseListing(body.listing);
       if (listing !== null)
         return { type: "archive", listing, downloads: body.downloads };
+    }
+    if (body.type === "database") {
+      const listing = DatabaseContents.parseListing(body.listing);
+      if (listing !== null) return { type: "database", listing };
+    }
+    if (body.type === "table") {
+      const rows = DatabaseContents.parseRows(body.rows);
+      if (rows !== null) return { type: "table", rows };
     }
     const { size, mtime, label, head } = body;
     if (
@@ -186,8 +201,11 @@ export const FileInspection = {
   endpoint,
   /** An inspect endpoint's answer, checked. */
   parse,
-  /** An archive's entries, from the inspect endpoint `url`. */
+  /** An archive's entries or a database's tables, from the inspect endpoint `url`. */
   archive: (url: string, signal?: AbortSignal) => load(url, signal),
+  /** The first rows of a database's table `table`, from the inspect endpoint `url`. */
+  table: (url: string, table: string, signal?: AbortSignal) =>
+    load(`${url}&${new URLSearchParams({ table })}`, signal),
   /** The first `bytes` of a file, from the inspect endpoint `url`. */
   head: (url: string, bytes: HeadSize, signal?: AbortSignal) =>
     load(`${url}&bytes=${bytes}`, signal),

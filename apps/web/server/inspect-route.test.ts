@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +9,7 @@ import { createTestDriveStore } from "@nimbus/api/testing";
 import { EditLimits } from "@/lib/edit-limits";
 import { FileInspection } from "@/lib/file-inspection";
 import { InspectRoute } from "./inspect-route";
+import { SqliteContents } from "./sqlite-contents";
 
 const bsdtar =
   Bun.which("bsdtar") !== null &&
@@ -25,6 +27,10 @@ describe("the inspect endpoint", () => {
       path.join(root, "tool.exe"),
       new Uint8Array([0x4d, 0x5a, 1, 2, 3]),
     );
+    const db = new Database(path.join(root, "Budget.db"));
+    db.run("CREATE TABLE items (name TEXT)");
+    db.run("INSERT INTO items VALUES ('Paper')");
+    db.close();
     if (bsdtar) {
       const source = path.join(root, ".source");
       await mkdir(path.join(source, "Design"), { recursive: true });
@@ -143,6 +149,42 @@ describe("the inspect endpoint", () => {
       type: "bytes",
       label: "Windows executable",
       head: null,
+    });
+  });
+
+  describe.skipIf(!SqliteContents.available())("a database", () => {
+    test("lists its tables and reads one's first rows", async () => {
+      const { ask } = await inspecting("Budget.db", null);
+      expect(await inspection(await ask(""))).toEqual({
+        type: "database",
+        listing: {
+          type: "tables",
+          tables: [{ name: "items", rows: 1, moreRows: false }],
+          moreTables: false,
+        },
+      });
+      expect(await inspection(await ask("&table=items"))).toEqual({
+        type: "table",
+        rows: {
+          type: "rows",
+          columns: ["name"],
+          rows: [["Paper"]],
+          moreRows: false,
+          moreColumns: false,
+        },
+      });
+      expect((await ask("&entry=items")).status).toBe(415);
+    });
+
+    test("reads a link's tables within its counted view, on preview-only links too", async () => {
+      const { ask, count } = await inspecting("Budget.db", "view");
+      expect((await ask("&table=items")).status).toBe(403);
+      const listed = await ask("");
+      expect(listed.status).toBe(200);
+      expect(await count()).toBe(1);
+      const rows = await ask("&table=items", cookieOf(listed));
+      expect(await inspection(rows)).toMatchObject({ type: "table" });
+      expect(await count()).toBe(1);
     });
   });
 
