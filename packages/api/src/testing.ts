@@ -22,6 +22,7 @@ import { createSearchIndex, type SearchIndex } from "./search-index";
 import type { SearchService } from "./search-service";
 import { ContentIndex, type ContentIndexReader } from "./content-index";
 import { ContentSearch, type ContentSearchService } from "./content-search";
+import type { ContentVectorsReader } from "./content-vectors";
 import type { TransferOutcome } from "./routers";
 
 const matchesShare = (share: Share, link: ShareRef) =>
@@ -495,8 +496,17 @@ export function crawlingSearchService(root: string): SearchService {
   };
 }
 
-/** Searches inside files answered from the content index file `file`, as the search worker does. */
-export function indexedContentSearch(file: string): ContentSearchService {
+/**
+ * Searches inside files answered from the content index file `file`, as the search worker does;
+ * with `meaning`, also by the vectors its store holds and `embed` gives a search.
+ */
+export function indexedContentSearch(
+  file: string,
+  meaning?: {
+    open: () => ContentVectorsReader | null;
+    embed: (text: string) => Float32Array | null;
+  },
+): ContentSearchService {
   const withReader = <T>(read: (reader: ContentIndexReader | null) => T) => {
     const reader = ContentIndex.openReader(file);
     try {
@@ -507,7 +517,19 @@ export function indexedContentSearch(file: string): ContentSearchService {
   };
   return {
     search: async (request) =>
-      withReader((reader) => ContentSearch.answer(reader, request)),
+      withReader((reader) => {
+        const vectors = meaning?.open() ?? null;
+        try {
+          const vector = meaning?.embed(request.text) ?? null;
+          return ContentSearch.answer(
+            reader,
+            request,
+            vectors && vector ? { vectors, vector } : null,
+          );
+        } finally {
+          vectors?.close();
+        }
+      }),
     snippets: async (query, hits) =>
       withReader((reader) => ContentSearch.snippets(reader, query, hits)),
   };

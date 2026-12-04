@@ -1,4 +1,4 @@
-import type { ContentHit } from "@nimbus/api/content-index";
+import type { FusedHit } from "@nimbus/api/content-fusion";
 import type { ContentQuery, ContentSnippet } from "@nimbus/api/content-query";
 import type { ContentAnswer, ContentRequest } from "@nimbus/api/content-search";
 import type { SearchRequest } from "@nimbus/api/search-index";
@@ -6,8 +6,16 @@ import type { SearchAnswer } from "@nimbus/api/search-service";
 
 /** Messages to the search worker. */
 export type SearchInbound =
-  /** `contentIndex` is the content index's database file, read for searches inside files. */
-  | { type: "start"; root: string; contentIndex: string }
+  /**
+   * `contentIndex` is the content index's database file, read for searches inside files, and
+   * `contentVectors` the vector store beside it, read for their meaning.
+   */
+  | {
+      type: "start";
+      root: string;
+      contentIndex: string;
+      contentVectors: string;
+    }
   | { type: "changed"; path: string }
   /** `caller` (a user id) is who waits for it; the worker serves callers in turn. */
   | { type: "search"; id: number; caller: string; request: SearchRequest }
@@ -23,7 +31,7 @@ export type SearchInbound =
       type: "snippets";
       id: number;
       query: ContentQuery;
-      hits: ContentHit[];
+      hits: FusedHit[];
     }
   /** Nobody waits for this search any more: drop it if it has not run yet. */
   | { type: "cancel"; id: number }

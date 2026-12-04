@@ -3,7 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ContentIndex, CRAWLED_KEY } from "@nimbus/api/content-index";
+import { ContentVectors } from "@nimbus/api/content-vectors";
 import type { SearchRequest } from "@nimbus/api/search-index";
+import { SemanticAssets } from "@nimbus/api/semantic-assets";
+import { ContentEmbedder } from "./content-embedder";
 import { createSearchBridge, type SearchWorkerPort } from "./search-bridge";
 import type { SearchInbound, SearchOutbound } from "./search-protocol";
 
@@ -64,6 +67,7 @@ function bridge(options: Partial<Parameters<typeof createSearchBridge>[0]>) {
     },
     root: () => "/data",
     contentIndex: () => "/config/content-index.db",
+    contentVectors: () => "/config/content-vectors.db",
     ...options,
   });
   return { ...created, workers };
@@ -187,6 +191,7 @@ describe("searches inside files", () => {
   const query = { words: ["deposit"], prefix: false };
   const contentRequest = {
     query,
+    text: "deposit",
     filter: { root: "", scope: { type: "all" as const } },
     limit: 10,
     offset: 0,
@@ -204,7 +209,7 @@ describe("searches inside files", () => {
     if (sent?.type !== "content") throw new Error("No content search sent");
     expect(sent.request.deadline).toBeNumber();
     const answer = {
-      hits: [{ id: 1, path: "a.txt" }],
+      hits: [{ id: 1, path: "a.txt", match: { type: "words" as const } }],
       total: 1,
       complete: true,
     };
@@ -215,12 +220,13 @@ describe("searches inside files", () => {
   it("asks for snippets of the hits given, and none for no hits", async () => {
     const { contentService, workers } = bridge({});
     expect(await contentService.snippets(query, [])).toEqual([]);
-    const snippets = contentService.snippets(query, [{ id: 1, path: "a.txt" }]);
+    const hit = { id: 1, path: "a.txt", match: { type: "words" as const } };
+    const snippets = contentService.snippets(query, [hit]);
     const sent = workers[0]?.sent.find(
       (message) => message.type === "snippets",
     );
     if (sent?.type !== "snippets") throw new Error("No snippets asked for");
-    expect(sent.hits).toEqual([{ id: 1, path: "a.txt" }]);
+    expect(sent.hits).toEqual([hit]);
     workers[0]?.answer({
       type: "snippets",
       id: sent.id,
@@ -252,13 +258,19 @@ describe("search worker", () => {
     };
     const contentRequest = {
       query: { words: ["deposit"], prefix: false },
+      text: "deposit",
       filter: { root: "", scope: { type: "all" as const } },
       limit: 10,
       offset: 0,
       deadline: Date.now() + 60_000,
     };
     try {
-      worker.postMessage({ type: "start", root, contentIndex });
+      worker.postMessage({
+        type: "start",
+        root,
+        contentIndex,
+        contentVectors: path.join(directory, "content-vectors.db"),
+      });
       expect(
         await ask({
           type: "content",
@@ -312,3 +324,147 @@ describe("search worker", () => {
     }
   });
 });
+
+const extension = SemanticAssets.sqliteVec();
+const model = SemanticAssets.model();
+
+describe.skipIf(extension === null || model === null)(
+  "search worker with search by meaning (run scripts/semantic-assets.sh)",
+  () => {
+    it("embeds a search and fuses files found by meaning with files found by words", async () => {
+      if (!extension || !model) return;
+      const directory = mkdtempSync(path.join(tmpdir(), "nimbus-meaning-"));
+      const contentIndex = path.join(directory, "content-index.db");
+      const contentVectors = path.join(directory, "content-vectors.db");
+      const texts = {
+        "puppy.txt": "Kibble and treats for the puppy, bought weekly.",
+        "recipe.txt": "Whisk two eggs with flour and milk for pancakes.",
+        "walker.txt": "Receipts for Sam's dog walker.",
+      };
+      const writer = ContentIndex.openWriter(contentIndex);
+      writer.write(
+        Object.entries(texts).map(([file, text], index) => ({
+          path: file,
+          dev: 1,
+          ino: index + 1,
+          size: text.length,
+          mtimeMs: 1,
+          extractor: 1,
+          state: "text" as const,
+          text,
+        })),
+      );
+      writer.setMeta(CRAWLED_KEY, "1");
+      const vectors = ContentVectors.openWriter(
+        { file: contentVectors, contentIndex, extension },
+        ContentEmbedder.vectorModel(model),
+      );
+      const embedder = ContentEmbedder.create({
+        model,
+        threads: 1,
+        priority: "normal",
+      });
+      const pending = vectors.pending(10);
+      const embedded = await embedder.documents(
+        pending.map((doc) => ({ id: doc.id, text: writer.text(doc.id) ?? "" })),
+        60_000,
+      );
+      embedder.close();
+      if (embedded.type !== "done") throw new Error(embedded.message);
+      vectors.write(
+        pending.map((doc, index) => ({
+          doc,
+          type: "chunks" as const,
+          chunks: embedded.value[index]?.chunks ?? [],
+        })),
+      );
+      vectors.close();
+      writer.close();
+      const worker = new Worker(
+        new URL("./search.worker.ts", import.meta.url),
+        { type: "module" },
+      );
+      const replies = new Map<number, PromiseWithResolvers<SearchOutbound>>();
+      worker.onmessage = (event: MessageEvent<SearchOutbound>) => {
+        const message = event.data;
+        if ("id" in message) replies.get(message.id)?.resolve(message);
+      };
+      const ask = (message: SearchInbound & { id: number }) => {
+        const reply = Promise.withResolvers<SearchOutbound>();
+        replies.set(message.id, reply);
+        worker.postMessage(message);
+        return reply.promise;
+      };
+      const query = { words: ["dog", "food"], prefix: false };
+      const request = {
+        query,
+        text: "dog food",
+        filter: { root: "", scope: { type: "all" as const } },
+        limit: 10,
+        offset: 0,
+        deadline: Date.now() + 60_000,
+      };
+      try {
+        worker.postMessage({
+          type: "start",
+          root: directory,
+          contentIndex,
+          contentVectors,
+        });
+        // The first search may start the embedding process; ask until its vector is in.
+        let found: SearchOutbound | null = null;
+        for (let id = 1; id <= 20; id++) {
+          found = await ask({ type: "content", id, caller: "a", request });
+          if (
+            found.type === "content" &&
+            found.answer.hits.some((hit) => hit.match.type !== "words")
+          )
+            break;
+        }
+        if (found?.type !== "content") throw new Error("No answer");
+        // The walker's file has a word and means it; the puppy's only means it; the recipe
+        // neither has the words nor means them.
+        expect(found.answer).toEqual({
+          hits: [
+            {
+              id: 3,
+              path: "walker.txt",
+              match: {
+                type: "both",
+                passage: { start: 0, end: texts["walker.txt"].length },
+              },
+            },
+            {
+              id: 1,
+              path: "puppy.txt",
+              match: {
+                type: "meaning",
+                passage: { start: 0, end: texts["puppy.txt"].length },
+              },
+            },
+          ],
+          total: 2,
+          complete: true,
+        });
+        expect(
+          await ask({
+            type: "snippets",
+            id: 100,
+            query,
+            hits: found.answer.hits,
+          }),
+        ).toEqual({
+          type: "snippets",
+          id: 100,
+          snippets: [
+            { text: texts["walker.txt"], ranges: [[19, 22]] },
+            { text: texts["puppy.txt"], ranges: [] },
+          ],
+        });
+      } finally {
+        worker.terminate();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }, 120_000);
+  },
+);

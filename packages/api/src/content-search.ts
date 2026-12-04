@@ -1,24 +1,24 @@
 import { TRPCError } from "@trpc/server";
 import type { Access } from "./access";
-import type {
-  ContentFilter,
-  ContentHit,
-  ContentIndexReader,
-} from "./content-index";
+import { ContentFusion, type FusedHit } from "./content-fusion";
+import type { ContentFilter, ContentIndexReader } from "./content-index";
 import { ContentQuery, type ContentSnippet } from "./content-query";
+import type { ContentVectorsReader } from "./content-vectors";
 import { entryAt, type FileEntry } from "./file-browser";
 import { isApiError } from "./safe-path";
 
-/** A search for words inside files, as the index answers it. */
+/** A search inside files, as the index answers it. */
 export type ContentRequest = {
   query: ContentQuery;
+  /** The words as typed, for their meaning. */
+  text: string;
   filter: ContentFilter;
   limit: number;
   offset: number;
 };
 
 export type ContentAnswer = {
-  hits: ContentHit[];
+  hits: FusedHit[];
   /** Matches inside the filter, on this page and every other. */
   total: number;
   /** False until the first crawl has read every file. */
@@ -38,7 +38,7 @@ export type ContentSearchService = {
   /** Each hit's snippet for `query`, or null for one no longer at its path. */
   snippets: (
     query: ContentQuery,
-    hits: readonly ContentHit[],
+    hits: readonly FusedHit[],
   ) => Promise<(ContentSnippet | null)[]>;
 };
 
@@ -75,10 +75,10 @@ const unstatable = (error: unknown) =>
   (error instanceof Error && "syscall" in error);
 
 /**
- * Files inside `root` whose text has the words of `typed`, for one caller. The index limits
- * matches to the caller's grants before it ranks, counts or pages them; every hit is then
- * checked again and stated from disk, and only the hits that pass get a snippet, so a stale
- * index can never show a word of a file the caller cannot read.
+ * Files inside `root` whose text has the words of `typed`, or means what it says, for one
+ * caller. The indexes limit matches to the caller's grants before they rank, count or page them;
+ * every hit is then checked again and stated from disk, and only the hits that pass get a
+ * snippet, so a stale index can never show a word of a file the caller cannot read.
  */
 export async function searchContent(
   access: Access,
@@ -99,6 +99,7 @@ export async function searchContent(
   const answer = await service.search(
     {
       query,
+      text: typed,
       filter: {
         root,
         scope: access.isAdmin
@@ -149,33 +150,98 @@ export async function searchContent(
   };
 }
 
+/** Passages compared with a search's vector: enough for some fifty files in most drives. */
+const PASSAGES = 100;
+/** More when those passages are from too few files (long files have many each). */
+const MORE_PASSAGES = 400;
+const FEW_FILES = 25;
+
+/** The vector store and a search's vector, for finding files by meaning as well as words. */
+export type Meaning = { vectors: ContentVectorsReader; vector: Float32Array };
+
 /**
  * How a connection to the index answers a request and its snippets, or nothing at all while
  * the indexer has not created the index yet. Shared by the search worker and tests.
+ *
+ * With `meaning`, files with any of the words (ranked by BM25) and files with passages near the
+ * search's vector are fused (content-fusion.ts). Enough of the words' ranking is read that the
+ * page is exact: a file below `offset + limit` plus the files found by meaning cannot rank on
+ * the page. `total` counts files with any of the words, and those found by meaning alone.
+ * Without it (no vectors, or no vector in time), files must have every word, as before.
  */
 export const ContentSearch = {
   answer(
     reader: ContentIndexReader | null,
     request: ContentRequest,
+    meaning: Meaning | null = null,
   ): ContentAnswer {
     if (reader === null) return { hits: [], total: 0, complete: false };
+    const { query, filter, limit, offset } = request;
+    const complete = reader.crawled();
+    if (meaning === null) {
+      const found = reader.search(query, filter, limit, offset);
+      return {
+        hits: found.hits.map((hit) => ({ ...hit, match: { type: "words" } })),
+        total: found.total,
+        complete,
+      };
+    }
+    let passages = meaning.vectors.nearest(meaning.vector, filter, PASSAGES);
+    let near = ContentFusion.nearestPerFile(passages);
+    if (passages.length === PASSAGES && near.length < FEW_FILES) {
+      passages = meaning.vectors.nearest(meaning.vector, filter, MORE_PASSAGES);
+      near = ContentFusion.nearestPerFile(passages);
+    }
+    const words = reader.search(
+      query,
+      filter,
+      offset + limit + near.length,
+      0,
+      "any",
+    );
+    const listed = new Set(words.hits.map((hit) => hit.id));
+    // Files found by meaning whose words rank too low to be read here have them all the same.
+    const lower = reader.matching(
+      query,
+      near.filter((file) => !listed.has(file.id)).map((file) => file.id),
+    );
+    const fused = ContentFusion.rank(words.hits, near).map((hit): FusedHit =>
+      hit.match.type === "meaning" && lower.has(hit.id)
+        ? { ...hit, match: { type: "both", passage: hit.match.passage } }
+        : hit,
+    );
+    const meaningOnly = near.filter(
+      (file) => !listed.has(file.id) && !lower.has(file.id),
+    ).length;
     return {
-      ...reader.search(
-        request.query,
-        request.filter,
-        request.limit,
-        request.offset,
-      ),
-      complete: reader.crawled(),
+      hits: fused.slice(offset, offset + limit),
+      total: words.total + meaningOnly,
+      complete,
     };
   },
+  /**
+   * Each hit's snippet: around its words, or from the passage that matched its meaning, with
+   * the words marked where they are in it; a passage without them shows its opening words. A
+   * file found by both shows its words if its passage has none of them.
+   */
   snippets(
     reader: ContentIndexReader | null,
     query: ContentQuery,
-    hits: readonly ContentHit[],
+    hits: readonly FusedHit[],
   ): (ContentSnippet | null)[] {
-    return hits.map((hit) =>
-      reader === null ? null : reader.snippet(hit.id, hit.path, query),
-    );
+    return hits.map((hit) => {
+      if (reader === null) return null;
+      if (hit.match.type === "words")
+        return reader.snippet(hit.id, hit.path, query);
+      const passage = reader.snippet(
+        hit.id,
+        hit.path,
+        query,
+        hit.match.passage,
+      );
+      return hit.match.type === "both" && passage?.ranges.length === 0
+        ? reader.snippet(hit.id, hit.path, query)
+        : passage;
+    });
   },
 } as const;

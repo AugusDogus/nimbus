@@ -11,7 +11,7 @@ import {
   type SearchAnswer,
   type SearchService,
 } from "@nimbus/api/search-service";
-import { contentIndexFile } from "./content-index-bridge";
+import { contentIndexFile, contentVectorsFile } from "./content-index-bridge";
 import { RateLimiter, type RateLimitRule } from "./rate-limit";
 import type { SearchInbound, SearchOutbound } from "./search-protocol";
 
@@ -29,6 +29,8 @@ export type SearchBridgeOptions = {
   root: () => string;
   /** The content index's database file, which the worker reads for searches inside files. */
   contentIndex: () => string;
+  /** The vector store beside it, read for searches by meaning. */
+  contentVectors: () => string;
   /** How long a search may take before its caller gets an error and the worker drops it. */
   queryTimeoutMs?: number;
   /** The first crawl of a large drive takes seconds; usage waits for it. */
@@ -199,6 +201,7 @@ export function createSearchBridge(options: SearchBridgeOptions) {
       type: "start",
       root: options.root(),
       contentIndex: options.contentIndex(),
+      contentVectors: options.contentVectors(),
     });
     return state;
   }
@@ -397,6 +400,7 @@ const server = createSearchBridge({
     }),
   root: getDataRoot,
   contentIndex: contentIndexFile,
+  contentVectors: contentVectorsFile,
   unreadable: (folders) => unreadableListener(folders),
 });
 

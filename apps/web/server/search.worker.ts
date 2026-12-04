@@ -8,6 +8,11 @@ import {
 } from "@nimbus/api/content-index";
 import { ContentSearch, type ContentRequest } from "@nimbus/api/content-search";
 import {
+  ContentVectors,
+  type ContentVectorsReader,
+} from "@nimbus/api/content-vectors";
+import { SemanticAssets } from "@nimbus/api/semantic-assets";
+import {
   applyChange,
   crawl,
   reconcile,
@@ -26,6 +31,8 @@ import {
   type SearchOutbound,
 } from "./search-protocol";
 import { SearchQueue } from "./search-queue";
+import { ContentEmbedder } from "./content-embedder";
+import { createQueryVectors, type QueryVectors } from "./content-query-vectors";
 
 declare const self: Worker;
 
@@ -37,6 +44,60 @@ let root = "";
 let contentFile = "";
 let contentReader: ContentIndexReader | null = null;
 const content = () => (contentReader ??= ContentIndex.openReader(contentFile));
+/** The vector store, and searches' vectors, where the semantic assets are installed. */
+let vectorsFile = "";
+let vectorsReader: ContentVectorsReader | null = null;
+let queryVectors: QueryVectors | null = null;
+let meaningOff = false;
+
+/**
+ * The vector store and a way to embed searches, or null where search by meaning cannot run:
+ * no assets, or a store that would not open (said once; searches then match words only).
+ */
+function meaningTools() {
+  if (meaningOff) return null;
+  const dir = SemanticAssets.dir();
+  const extension = SemanticAssets.sqliteVec(dir);
+  const model = SemanticAssets.model(dir);
+  if (extension === null || model === null) {
+    meaningOff = true;
+    return null;
+  }
+  try {
+    vectorsReader ??= ContentVectors.openReader(
+      { file: vectorsFile, contentIndex: contentFile, extension },
+      ContentEmbedder.vectorModel(model),
+    );
+  } catch (error) {
+    meaningOff = true;
+    report(
+      new Error(
+        `Search by meaning is off until restart: the vector store ${vectorsFile} could not be opened (${error instanceof Error ? error.message : String(error)}). Search inside files still finds words`,
+      ),
+    );
+    return null;
+  }
+  if (vectorsReader === null) return null;
+  if (queryVectors === null) {
+    // One thread at normal priority: a search is one short passage, embedded in a few ms.
+    const embedder = ContentEmbedder.create({
+      model,
+      threads: 1,
+      priority: "normal",
+      idleMs: 10 * 60_000,
+    });
+    queryVectors = createQueryVectors({
+      embed: (text) => embedder.query(text, 15_000),
+      failed: (message) =>
+        report(
+          new Error(
+            `A search's meaning could not be embedded (${message}); searches match words only for a minute`,
+          ),
+        ),
+    });
+  }
+  return { vectors: vectorsReader, queryVectors };
+}
 let live: SearchIndex = createSearchIndex(1 << 16);
 let complete = false;
 let queued: string[] | null = null;
@@ -169,11 +230,17 @@ async function rebuild(reason: "startup" | "reconcile") {
  */
 const searches = SearchQueue.create<
   | { kind: "names"; request: SearchRequest }
-  | { kind: "content"; request: ContentRequest & { deadline: number } }
+  | {
+      kind: "content";
+      request: ContentRequest & { deadline: number };
+      arrivedAt: number;
+    }
 >();
 let searchScheduled = false;
 /** The search being answered, so a cancel can stop its scan workers. */
 let answering: number | null = null;
+/** Whether it was cancelled: a search inside files then skips its answer once its vector comes. */
+let answeringCancelled = false;
 
 /**
  * Scan workers for large searches: one fewer than the CPUs this process may
@@ -211,18 +278,32 @@ async function runNextSearch() {
     return;
   }
   if (item.kind === "content") {
+    answering = id;
+    answeringCancelled = false;
     try {
-      post({
-        type: "content",
-        id,
-        answer: ContentSearch.answer(content(), item.request),
-      });
+      const tools = meaningTools();
+      const vector = tools
+        ? await tools.queryVectors.vector(item.request.text, item.arrivedAt)
+        : null;
+      // Cancelled while its words were embedded: nobody waits for it.
+      if (!answeringCancelled)
+        post({
+          type: "content",
+          id,
+          answer: ContentSearch.answer(
+            content(),
+            item.request,
+            tools && vector ? { vectors: tools.vectors, vector } : null,
+          ),
+        });
     } catch (error) {
       post({
         type: "error",
         id,
         message: error instanceof Error ? error.message : String(error),
       });
+    } finally {
+      answering = null;
     }
     scheduleSearch();
     return;
@@ -258,6 +339,7 @@ self.onmessage = (event: MessageEvent<SearchInbound>) => {
     case "start":
       root = message.root;
       contentFile = message.contentIndex;
+      vectorsFile = message.contentVectors;
       void rebuild("startup").catch(report);
       // Catches anything the watcher missed: dropped events, edits while stopped.
       setInterval(
@@ -290,9 +372,12 @@ self.onmessage = (event: MessageEvent<SearchInbound>) => {
       scheduleSearch();
       return;
     case "content":
+      // Its words are embedded while it waits its turn.
+      meaningTools()?.queryVectors.start(message.request.text);
       searches.add(message.id, message.caller, {
         kind: "content",
         request: message.request,
+        arrivedAt: Date.now(),
       });
       scheduleSearch();
       return;
@@ -318,7 +403,10 @@ self.onmessage = (event: MessageEvent<SearchInbound>) => {
       return;
     case "cancel":
       searches.remove(message.id);
-      if (answering === message.id) pool?.stop();
+      if (answering === message.id) {
+        pool?.stop();
+        answeringCancelled = true;
+      }
       return;
   }
 };

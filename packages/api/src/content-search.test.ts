@@ -7,6 +7,8 @@ import {
   provideContentSearch,
   type ContentSearchService,
 } from "./content-search";
+import { ContentVectors, type ContentVectorsWriter } from "./content-vectors";
+import { SemanticAssets } from "./semantic-assets";
 import { appRouter } from "./routers";
 import { createTestDriveStore, indexedContentSearch } from "./testing";
 
@@ -173,3 +175,159 @@ describe("catalog.searchText", () => {
     ).toMatchObject({ entries: [], total: 0 });
   });
 });
+
+const extension = SemanticAssets.sqliteVec();
+
+describe.skipIf(extension === null)(
+  "catalog.searchText by meaning (run scripts/semantic-assets.sh)",
+  () => {
+    const model = { id: "test", dimensions: 3 };
+    let directory: string;
+    let root: string;
+    let paths: { file: string; contentIndex: string; extension: string };
+    let writer: ContentIndexWriter;
+    let vectors: ContentVectorsWriter;
+    let previousRoot: string | undefined;
+    let memory: ReturnType<typeof createTestDriveStore>;
+    const caller = (id: string) =>
+      appRouter.createCaller({
+        headers: new Headers(),
+        session: { user: { id } },
+        sessionStillValid: async () => true,
+        drive: memory.store,
+        preferences: {
+          getUserPreferences: async () => null,
+          setUserPreferences: async (_id, value) => value,
+        },
+      });
+    const unit = (...values: number[]) => {
+      const length = Math.hypot(...values);
+      return new Float32Array(values.map((value) => value / length));
+    };
+    /** What each search means, as a direction: housing costs point east. */
+    const meanings: Record<string, Float32Array> = {
+      "housing costs": unit(1, 0, 0),
+      "rent housing": unit(1, 0.2, 0),
+    };
+    const opening =
+      "Monthly payment for the flat is due on the first day of each month.";
+
+    /** A file on disk, indexed with its text and one passage pointing `direction`. */
+    async function indexed(
+      relative: string,
+      text: string,
+      direction: Float32Array,
+    ) {
+      const at = path.join(root, relative);
+      await mkdir(path.dirname(at), { recursive: true });
+      await writeFile(at, text);
+      const stats = await stat(at);
+      writer.write([
+        {
+          path: relative,
+          dev: stats.dev,
+          ino: stats.ino,
+          size: stats.size,
+          mtimeMs: stats.mtimeMs,
+          extractor: 1,
+          state: "text",
+          text,
+        },
+      ]);
+      vectors.write(
+        vectors.pending(10).map((doc) => ({
+          doc,
+          type: "chunks" as const,
+          chunks: [{ start: 0, end: text.length, vector: direction }],
+        })),
+      );
+    }
+
+    beforeEach(async () => {
+      previousRoot = process.env.NIMBUS_DATA_ROOT;
+      directory = await mkdtemp(path.join(os.tmpdir(), "nimbus-meaning-"));
+      root = path.join(directory, "data");
+      await mkdir(root);
+      process.env.NIMBUS_DATA_ROOT = root;
+      paths = {
+        file: path.join(directory, "content-vectors.db"),
+        contentIndex: path.join(directory, "content-index.db"),
+        extension: extension ?? "",
+      };
+      writer = ContentIndex.openWriter(paths.contentIndex);
+      vectors = ContentVectors.openWriter(paths, model);
+      provideContentSearch(
+        indexedContentSearch(paths.contentIndex, {
+          open: () => ContentVectors.openReader(paths, model),
+          embed: (text) => meanings[text.trim()] ?? null,
+        }),
+      );
+      memory = createTestDriveStore();
+      memory.grants.set("shared", {
+        id: "shared",
+        subject: { type: "user", id: "reader" },
+        path: "Shared",
+        permission: "read",
+      });
+      await indexed("Shared/Lease.txt", opening, unit(1, 0.1, 0));
+      await indexed("Private/Lease.txt", opening, unit(1, 0, 0.1));
+      await indexed("Shared/Rent.txt", "Rent receipts for Sam.", unit(0, 1, 0));
+      await indexed("Shared/Recipe.txt", "Pancakes with eggs.", unit(0, 0, 1));
+    });
+
+    afterEach(async () => {
+      vectors.close();
+      writer.close();
+      await rm(directory, { recursive: true, force: true });
+      if (previousRoot === undefined) delete process.env.NIMBUS_DATA_ROOT;
+      else process.env.NIMBUS_DATA_ROOT = previousRoot;
+    });
+
+    it("finds a file by meaning alone, only for callers who can read it, showing its passage's opening words", async () => {
+      const found = await caller("reader").catalog.searchText({
+        query: "housing costs",
+      });
+      expect(found.entries.map((entry) => entry.path)).toEqual([
+        "Shared/Lease.txt",
+      ]);
+      expect(found.total).toBe(1);
+      expect(found.entries[0]?.snippet).toEqual({ text: opening, ranges: [] });
+      const admin = await caller("user-1").catalog.searchText({
+        query: "housing costs",
+      });
+      expect(admin.entries.map((entry) => entry.path).sort()).toEqual([
+        "Private/Lease.txt",
+        "Shared/Lease.txt",
+      ]);
+    });
+
+    it("fuses files with any of the words and files found by meaning, marking the words", async () => {
+      const found = await caller("reader").catalog.searchText({
+        query: "rent housing",
+      });
+      // Rent.txt has one of the words; Lease.txt means them. Each is first in its list.
+      expect(found.entries.map((entry) => entry.path)).toEqual([
+        "Shared/Lease.txt",
+        "Shared/Rent.txt",
+      ]);
+      expect(found.total).toBe(2);
+      expect(found.entries[1]?.snippet).toEqual({
+        text: "Rent receipts for Sam.",
+        ranges: [[0, 4]],
+      });
+    });
+
+    it("matches every word, as before, for a search whose meaning is not known", async () => {
+      const found = await caller("reader").catalog.searchText({
+        query: "rent receipts",
+      });
+      expect(found.entries.map((entry) => entry.path)).toEqual([
+        "Shared/Rent.txt",
+      ]);
+      expect(
+        (await caller("reader").catalog.searchText({ query: "rent flat" }))
+          .total,
+      ).toBe(0);
+    });
+  },
+);

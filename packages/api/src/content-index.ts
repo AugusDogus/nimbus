@@ -14,6 +14,7 @@
  */
 import { Database, type Statement } from "bun:sqlite";
 import { chmodSync, closeSync, existsSync, openSync } from "node:fs";
+import type { Passage } from "./content-fusion";
 import { ContentQuery, type ContentSnippet } from "./content-query";
 import type { SearchScope } from "./search-index";
 
@@ -426,13 +427,16 @@ function openReader(file: string) {
       return new Set(found.map((row) => row.id));
     },
     /**
-     * The snippet of the file `id` for `query`, or null when that id is no longer the file at
-     * `path` (it was read again or moved since the search found it).
+     * The snippet of the file `id` for `query`, from its whole text or from one `passage` of it,
+     * or null when that id is no longer the file at `path` (it was read again or moved since the
+     * search found it). A passage's offsets are for the text the vectors were made from, which
+     * the search checked is the text stored.
      */
     snippet(
       id: number,
       path: string,
       query: ContentQuery,
+      passage: Passage | null = null,
     ): ContentSnippet | null {
       if (!ready()) return null;
       const row = db
@@ -440,7 +444,22 @@ function openReader(file: string) {
           "SELECT t.z AS z FROM content_text t JOIN content_doc d ON d.id = t.id WHERE t.id = ? AND d.path = ?",
         )
         .get(id, path);
-      return row ? ContentQuery.snippet(decompress(row.z), query) : null;
+      if (!row) return null;
+      const text = decompress(row.z);
+      if (passage === null) return ContentQuery.snippet(text, query);
+      const cut = ContentQuery.snippet(
+        text.slice(passage.start, passage.end),
+        query,
+      );
+      // A passage inside the text is marked as cut where it is.
+      const before = passage.start > 0 && !cut.text.startsWith("…");
+      const after = passage.end < text.length && !cut.text.endsWith("…");
+      return {
+        text: `${before ? "…" : ""}${cut.text}${after ? "…" : ""}`,
+        ranges: before
+          ? cut.ranges.map(([from, to]) => [from + 1, to + 1])
+          : cut.ranges,
+      };
     },
     /** Whether the first crawl has read every file, so a search misses none. */
     crawled: () =>

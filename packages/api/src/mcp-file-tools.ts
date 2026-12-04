@@ -108,7 +108,7 @@ const search = defineTool({
   name: "search_files",
   title: "Search files",
   description:
-    "Find files and folders by name under a folder you can read, using Nimbus's filename index (case-insensitive). Names containing the whole query come first; then items whose name holds some of its words and whose folders hold the rest, so `2024 invoice` finds Finance/2024/invoice-0042.pdf. With searchIn `text`, find files whose text (documents, PDFs, spreadsheets, text and code) has every word of the query instead, best first, each with a snippet of the text that matched; the last word also matches longer words it begins. total counts every match; page through all of them with nextCursor. complete is false while an index is still being built, so some matches may be missing.",
+    "Find files and folders by name under a folder you can read, using Nimbus's filename index (case-insensitive). Names containing the whole query come first; then items whose name holds some of its words and whose folders hold the rest, so `2024 invoice` finds Finance/2024/invoice-0042.pdf. With searchIn `text`, find files by their text (documents, PDFs, spreadsheets, text and code) instead: files with the query's words and, where the server has search by meaning, files whose text means what the query says, best first, each with a snippet of the passage that matched; the last word also matches longer words it begins. Without search by meaning, files must have every word. total counts every match; page through all of them with nextCursor. complete is false while an index is still being built, so some matches may be missing.",
   scope: McpScope.read,
   annotations: readOnly,
   input: z.object({

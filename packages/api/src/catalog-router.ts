@@ -122,10 +122,11 @@ export const catalogRouter = router({
       };
     }),
   /**
-   * Files under `path` whose text has every word of `query`, best first, each with the line
-   * that matched. Only files the caller can read are searched, counted or shown. The query is
-   * kept as typed: a last word not yet followed by a space also finds the longer words it
-   * begins.
+   * Files under `path` found by their text, best first, each with the passage that matched:
+   * by the words of `query` and, where the server has search by meaning, by what it means
+   * (content-search.ts). Only files the caller can read are searched, counted or shown. The
+   * query is kept as typed: a last word not yet followed by a space also finds the longer words
+   * it begins.
    */
   searchText: protectedProcedure
     .input(
