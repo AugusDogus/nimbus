@@ -333,6 +333,12 @@ function openWriter(file: string) {
 
 export type ContentIndexWriter = ReturnType<typeof openWriter>;
 
+/**
+ * A word more than this share of the files with text have tells nothing about which to show:
+ * searches for any of the words leave it out (ContentQuery.matchAny).
+ */
+const COMMON_SHARE = 0.5;
+
 /** The meta key set once the first crawl has read every file. */
 export const CRAWLED_KEY = "crawled";
 
@@ -353,12 +359,36 @@ function openReader(file: string) {
       .get()?.n === tables.length;
   const statement = <Row>(sql: string): Statement<Row, string[]> =>
     db.query<Row, string[]>(sql);
+  /** The query's words that more than `COMMON_SHARE` of the files with text have. */
+  const common = (query: ContentQuery) => {
+    // The word index's terms with how many files have each, in the connection's own temporary
+    // schema, as it cannot write the file.
+    db.run(
+      "CREATE VIRTUAL TABLE IF NOT EXISTS temp.content_vocab USING fts5vocab(main, content_fts, row)",
+    );
+    const files =
+      db
+        .query<{ n: number }, []>(
+          "SELECT count(*) AS n FROM content_doc WHERE state IN ('text', 'partial')",
+        )
+        .get()?.n ?? 0;
+    const lookup = db.query<{ doc: number }, [string]>(
+      "SELECT doc FROM temp.content_vocab WHERE term = ?",
+    );
+    return new Set(
+      query.words.filter(
+        (word) => (lookup.get(word)?.doc ?? 0) > files * COMMON_SHARE,
+      ),
+    );
+  };
+  const any = (query: ContentQuery) =>
+    ContentQuery.matchAny(query, common(query));
 
   return {
     /**
-     * Files whose text has every word of `query` (or, with `words: "any"`, any of them), inside
-     * `filter`, best first by BM25, and how many there are there in all. The filter applies
-     * before ranking, counting and paging.
+     * Files whose text has every word of `query` (or, with `words: "any"`, any of its words that
+     * are not in most files), inside `filter`, best first by BM25, and how many there are there
+     * in all. The filter applies before ranking, counting and paging.
      */
     search(
       query: ContentQuery,
@@ -369,9 +399,7 @@ function openReader(file: string) {
     ): { hits: ContentHit[]; total: number } {
       if (!ready()) return { hits: [], total: 0 };
       const params: string[] = [
-        words === "all"
-          ? ContentQuery.match(query)
-          : ContentQuery.matchAny(query),
+        words === "all" ? ContentQuery.match(query) : any(query),
       ];
       const where = `content_fts MATCH ? AND ${filterSql(filter, params)}`;
       const from =
@@ -387,14 +415,14 @@ function openReader(file: string) {
       ).all(...params);
       return { hits, total };
     },
-    /** Which of the files `ids` have any word of `query`. */
+    /** Which of the files `ids` have any word of `query`, common words aside as in `search`. */
     matching(query: ContentQuery, ids: readonly number[]): Set<number> {
       if (!ready() || ids.length === 0) return new Set();
       const found = db
         .query<{ id: number }, (string | number)[]>(
           `SELECT rowid AS id FROM content_fts WHERE content_fts MATCH ? AND rowid IN (${ids.map(() => "?").join(", ")})`,
         )
-        .all(ContentQuery.matchAny(query), ...ids);
+        .all(any(query), ...ids);
       return new Set(found.map((row) => row.id));
     },
     /**

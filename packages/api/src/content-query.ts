@@ -70,10 +70,20 @@ function match(query: ContentQuery) {
 /**
  * The query in FTS5's syntax with any of its words enough, for ranking files by words beside
  * their meaning (content-fusion.ts): BM25 weighs each word by how rare it is, so a file with
- * the telling words ranks first even without the common ones.
+ * the telling words ranks first even without the others. Words in `common` (in most files, so
+ * telling nothing) are left out, unless every word is one; a word being typed never is.
  */
-function matchAny(query: ContentQuery) {
-  return terms(query).join(" OR ");
+function matchAny(
+  query: ContentQuery,
+  common: ReadonlySet<string> = new Set(),
+) {
+  const all = terms(query);
+  const telling = all.filter(
+    (_, index) =>
+      !common.has(query.words[index] ?? "") ||
+      (query.prefix && index === all.length - 1),
+  );
+  return (telling.length > 0 ? telling : all).join(" OR ");
 }
 
 /** Whether a folded word of the text matches word `index` of the query. */

@@ -50,6 +50,20 @@ describe("ContentQuery.match", () => {
       '"near" OR "or" OR "deposit" OR "plan"*',
     );
   });
+
+  it("leaves out common words, unless all are, but never the word being typed", () => {
+    const query = ContentQuery.parse("the rent for");
+    if (!query) throw new Error("No query");
+    expect(ContentQuery.matchAny(query, new Set(["the", "for"]))).toBe(
+      '"rent" OR "for"*',
+    );
+    const done = ContentQuery.parse("the rent for ");
+    if (!done) throw new Error("No query");
+    expect(ContentQuery.matchAny(done, new Set(["the", "for"]))).toBe('"rent"');
+    expect(ContentQuery.matchAny(done, new Set(["the", "rent", "for"]))).toBe(
+      '"the" OR "rent" OR "for"',
+    );
+  });
 });
 
 describe("ContentQuery.snippet", () => {

@@ -76,7 +76,7 @@ describe("ContentIndex", () => {
     });
   });
 
-  it("finds files having any of the words, those with rarer words first, and says which have any", () => {
+  it("finds files having any of the words most files lack, and says which have any", () => {
     writer.write([
       doc("a.txt", "the rent and the rent again"),
       doc("b.txt", "the deposit"),
@@ -87,16 +87,17 @@ describe("ContentIndex", () => {
     const reader = ContentIndex.openReader(file);
     if (!query || !reader) throw new Error("No query or index");
     try {
+      // "the" is in three of the four files: it tells nothing, so d.txt is not found by it.
       const found = reader.search(query, everywhere, 10, 0, "any");
-      expect(found.total).toBe(3);
-      expect(
-        found.hits
-          .map((hit) => hit.path)
-          .slice(0, 2)
-          .sort(),
-      ).toEqual(["a.txt", "b.txt"]);
-      expect(found.hits.at(-1)?.path).toBe("d.txt");
+      expect(found.total).toBe(2);
+      expect(found.hits.map((hit) => hit.path).sort()).toEqual([
+        "a.txt",
+        "b.txt",
+      ]);
       expect(reader.search(query, everywhere, 10, 0).total).toBe(0);
+      const common = ContentQuery.parse("the ");
+      if (!common) throw new Error("No query");
+      expect(reader.search(common, everywhere, 10, 0, "any").total).toBe(3);
       const ids = ["b.txt", "c.txt"].map((each) => writer.get(each)?.id ?? 0);
       expect(reader.matching(query, ids)).toEqual(new Set([ids[0] ?? 0]));
       expect(reader.matching(query, [])).toEqual(new Set());
