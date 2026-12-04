@@ -7,9 +7,12 @@ import { BreadcrumbTrail } from "../files/breadcrumb-trail";
 export function Highlighted({
   text,
   ranges,
+  markClassName = "text-inherit",
 }: {
   text: string;
   ranges: readonly (readonly [number, number])[];
+  /** The marked words' color, by default the text's own. */
+  markClassName?: string;
 }) {
   if (!ranges.length) return text;
   const parts: ReactNode[] = [];
@@ -18,7 +21,7 @@ export function Highlighted({
     if (start < at || end > text.length || start >= end) continue;
     if (start > at) parts.push(text.slice(at, start));
     parts.push(
-      <mark key={start} className="rounded-xs bg-primary/20 text-inherit">
+      <mark key={start} className={`rounded-xs bg-primary/20 ${markClassName}`}>
         {text.slice(start, end)}
       </mark>,
     );

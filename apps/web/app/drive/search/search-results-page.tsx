@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { TransferDialog } from "../files/entry-dialogs";
 import { EntriesView } from "../files/entries-view";
 import type { FileEntry } from "../files/types";
+import type { EntrySection } from "../files/entry-layout";
 import {
   useClashChoices,
   useClashHandoff,
@@ -25,6 +26,11 @@ import { Highlighted, Location } from "./highlight";
 import { SearchTitle } from "./search-title";
 import { PageLayout } from "@/components/page-layout";
 import { useSearch, type SearchResultEntry } from "./use-search";
+import {
+  useContentSearch,
+  type ContentResultEntry,
+} from "./use-content-search";
+import { Device } from "@/lib/device";
 import { DriveRoot } from "@nimbus/api/drive-root";
 import { EntrySkeleton } from "../files/loading-skeleton";
 import { ListOrder } from "../files/list-order";
@@ -34,12 +40,27 @@ import { FiltersRow } from "../files/filters-row";
 import { FolderCard, useBackOnly, useToolbarSlot } from "../files/folder-card";
 
 const PAGE = 200;
+/** Matches inside files loaded at once (use-content-search.ts). */
+const TEXT_PAGE = 50;
+/**
+ * List rows of files found by their words: the name's line, then a line of their text below
+ * 768 px two (`Device.useNarrow`, as `md:` in the row's classes).
+ */
+const textRow = { wide: 60, narrow: 76 } as const;
 /**
  * The most matches an order other than relevance sorts. Sorting needs every match, not the
  * pages shown so far, so they all load first; past this many, the search should be narrowed.
  */
 const sortCap = 2000;
 const count = new Intl.NumberFormat();
+
+/** How a result was found: by its name, with its matches marked, or by its words. */
+type Found =
+  | { kind: "name"; entry: SearchResultEntry }
+  | { kind: "text"; entry: ContentResultEntry };
+
+const highlightOf = (found: Found | undefined) =>
+  found?.kind === "name" ? found.entry.highlight : null;
 
 export function SearchResultsPage({
   query,
@@ -50,6 +71,9 @@ export function SearchResultsPage({
   sort: string | undefined;
 }) {
   const search = useSearch(query, PAGE);
+  // After the names, so typing stays as quick and the two never share a request.
+  const content = useContentSearch(query, search.named);
+  const narrow = Device.useNarrow();
   const { order, prefs, filters } = useListFilters("search", sort);
   const view = prefs.view;
   // An order of its own needs every match. Until they have all loaded, or where there are too
@@ -64,23 +88,55 @@ export function SearchResultsPage({
     if (gathering && exact && !loadingMore && !problem) loadMore();
   }, [gathering, exact, loadingMore, problem, loadMore, search.entries.length]);
   const shownOrder = gathering || tooMany ? ListOrder.defaults.search : order;
+  // A file found by its name and by its words shows once, among the names.
+  const textEntries = useMemo(() => {
+    const named = new Set(search.entries.map((entry) => entry.path));
+    return content.entries.filter((entry) => !named.has(entry.path));
+  }, [search.entries, content.entries]);
   const byPath = useMemo(
     () =>
-      new Map<string, SearchResultEntry>(
-        search.entries.map((entry) => [entry.path, entry]),
-      ),
-    [search.entries],
+      new Map<string, Found>([
+        ...textEntries.map((entry): [string, Found] => [
+          entry.path,
+          { kind: "text", entry },
+        ]),
+        ...search.entries.map((entry): [string, Found] => [
+          entry.path,
+          { kind: "name", entry },
+        ]),
+      ]),
+    [search.entries, textEntries],
   );
   // Stable while the results are, so memoized rows re-render only when their own data changes.
   const renderName = useCallback(
     (entry: FileEntry, view: "list" | "grid") => {
-      const hit = byPath.get(entry.path);
+      const found = byPath.get(entry.path);
+      const hit = found?.kind === "name" ? found.entry : null;
       const name = (
         <Highlighted text={entry.name} ranges={hit?.highlight.name ?? []} />
       );
       const place = (
         <Location path={entry.path} ranges={hit?.highlight.folder ?? []} />
       );
+      // A file found by its words: the line of its text that has them, under its name.
+      if (found?.kind === "text" && view === "list")
+        return (
+          <>
+            <span className="block truncate">
+              {name}
+              <span className="ml-2 text-xs text-muted-foreground md:hidden">
+                {place}
+              </span>
+            </span>
+            <span className="mt-0.5 line-clamp-2 whitespace-normal text-xs leading-4 text-muted-foreground [overflow-wrap:anywhere] md:line-clamp-1">
+              <Highlighted
+                text={found.entry.snippet.text}
+                ranges={found.entry.snippet.ranges}
+                markClassName="text-foreground"
+              />
+            </span>
+          </>
+        );
       // A card's two lines: the name on one and its folder on the next, so a long folder never
       // pushes the name out.
       return view === "grid" ? (
@@ -110,7 +166,7 @@ export function SearchResultsPage({
         cell: (entry) => (
           <Location
             path={entry.path}
-            ranges={byPath.get(entry.path)?.highlight.folder ?? []}
+            ranges={highlightOf(byPath.get(entry.path))?.folder ?? []}
             folderOnly
           />
         ),
@@ -147,19 +203,65 @@ export function SearchResultsPage({
     const similar = search.entries.findIndex(
       (entry) => entry.match === "fuzzy",
     );
-    return (
+    const names: EntrySection<FileEntry>[] = (
       similar < 0
         ? [{ title: "", entries: search.entries }]
         : [
             { title: "", entries: search.entries.slice(0, similar) },
             { title: "Similar names", entries: search.entries.slice(similar) },
-          ].filter((section) => section.entries.length > 0)
-    ).map((section) => ({
+          ]
+    ).filter((section) => section.entries.length > 0);
+    // Files found by their words follow the names, headed apart when both are shown.
+    const both = names.length > 0 && textEntries.length > 0;
+    return [
+      ...names.map((section, index) =>
+        both && index === 0 && section.title === ""
+          ? { ...section, title: "Names" }
+          : section,
+      ),
+      ...(textEntries.length > 0
+        ? [
+            {
+              title: both ? "Inside files" : "",
+              entries: textEntries,
+              listHeight: narrow ? textRow.narrow : textRow.wide,
+            },
+          ]
+        : []),
+    ].map((section) => ({
       ...section,
       entries: ListOrder.apply(section.entries, shownOrder),
     }));
-  }, [search.entries, shownOrder]);
+  }, [search.entries, textEntries, shownOrder, narrow]);
   const total = search.total;
+  const shown = search.entries.length + textEntries.length;
+  const more = search.more || content.more;
+  // Text matches also found by name are counted once, as far as they have loaded.
+  const matches =
+    total === null
+      ? null
+      : {
+          count:
+            total.count +
+            content.total -
+            (content.entries.length - textEntries.length),
+          exact: total.exact && content.settled,
+        };
+  const failure = search.problem ?? content.problem;
+  const retry = search.problem ? search.retry : content.retry;
+  // Names load first, then the files found by their words.
+  const showMore = search.more
+    ? {
+        count: Math.min(PAGE, (total?.count ?? 0) - search.entries.length),
+        ready: total?.exact === true && !search.loadingMore,
+        load: search.loadMore,
+      }
+    : {
+        count: Math.min(TEXT_PAGE, content.total - content.entries.length),
+        ready: !content.loadingMore,
+        load: content.loadMore,
+      };
+  const loadingAny = search.loadingMore || content.loadingMore;
   // Searched from a split view: folders opened from here go to its active pane.
   const split = useCarriedSplit();
   const links = useMemo(
@@ -186,12 +288,12 @@ export function SearchResultsPage({
         actions={actions}
         onClose={() => onDialog(null)}
       />
-      {(search.pending || !search.settled) &&
+      {(search.pending || !search.settled || !content.settled) &&
       query &&
-      !search.entries.length &&
-      !search.problem ? (
+      !shown &&
+      !failure ? (
         <EntrySkeleton view={view} head="columns" />
-      ) : search.entries.length ? (
+      ) : shown ? (
         <EntriesView
           view={view}
           sections={sections}
@@ -211,11 +313,11 @@ export function SearchResultsPage({
           dialog={dialog}
           onDialog={onDialog}
         />
-      ) : search.problem ? null : (
+      ) : failure ? null : (
         <EmptyListing
           icon={SearchX}
           title="No matching files"
-          description="Try a different filename."
+          description="Try other words."
           action={
             <Button variant="tertiary" render={<Link to="/" />}>
               Open {DriveRoot.label}
@@ -231,20 +333,20 @@ export function SearchResultsPage({
         </p>
       )}
       {/* Results already shown stay; the problem is said below them, calmly when a moment fixes it. */}
-      {search.problem && (
+      {failure && (
         <div className="flex flex-wrap items-center gap-3">
           <p
-            role={search.problem.kind === "failed" ? "alert" : "status"}
+            role={failure.kind === "failed" ? "alert" : "status"}
             className={cn(
               "text-pretty text-sm",
-              search.problem.kind === "failed"
+              failure.kind === "failed"
                 ? "text-destructive"
                 : "text-muted-foreground",
             )}
           >
-            {search.problem.message}
+            {failure.message}
           </p>
-          <Button variant="tertiary" size="compact" onClick={search.retry}>
+          <Button variant="tertiary" size="compact" onClick={retry}>
             Search again
           </Button>
         </div>
@@ -262,17 +364,23 @@ export function SearchResultsPage({
           be missing; search again in a minute.
         </p>
       )}
-      {total && search.entries.length > 0 && (
+      {search.complete && content.settled && !content.complete && (
+        <p role="status" className="text-pretty text-sm text-muted-foreground">
+          Nimbus is still reading your files. Some matches inside files may be
+          missing.
+        </p>
+      )}
+      {matches && shown > 0 && (
         <div className="flex flex-wrap items-center gap-3">
           <p
             role="status"
             className="text-pretty text-sm text-muted-foreground"
           >
-            {search.more
-              ? `Showing ${count.format(search.entries.length)} of ${count.format(total.count)}${total.exact ? "" : " or more"} matches.`
-              : `${count.format(search.entries.length)} ${search.entries.length === 1 ? "match" : "matches"}.`}
+            {more
+              ? `Showing ${count.format(shown)} of ${count.format(matches.count)}${matches.exact ? "" : " or more"} matches.`
+              : `${count.format(shown)} ${shown === 1 ? "match" : "matches"}.`}
           </p>
-          {search.more && (
+          {more && (
             <Button
               variant="tertiary"
               size="compact"
@@ -282,14 +390,14 @@ export function SearchResultsPage({
               render={
                 <ButtonPrimitive
                   focusableWhenDisabled
-                  disabled={!total.exact || search.loadingMore}
-                  onClick={search.loadMore}
+                  disabled={!showMore.ready}
+                  onClick={showMore.load}
                 />
               }
             >
-              {search.loadingMore
+              {loadingAny
                 ? "Loading…"
-                : `Show ${count.format(Math.min(PAGE, total.count - search.entries.length))} more`}
+                : `Show ${count.format(showMore.count)} more`}
             </Button>
           )}
         </div>
