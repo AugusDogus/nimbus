@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import type { Access } from "./access";
-import { ContentFusion, type FusedHit } from "./content-fusion";
+import { ContentFusion, MEANING_FLOOR, type FusedHit } from "./content-fusion";
 import type { ContentFilter, ContentIndexReader } from "./content-index";
 import { ContentQuery, type ContentSnippet } from "./content-query";
 import type { ContentVectorsReader } from "./content-vectors";
@@ -188,7 +188,12 @@ export const ContentSearch = {
     }
     let passages = meaning.vectors.nearest(meaning.vector, filter, PASSAGES);
     let near = ContentFusion.nearestPerFile(passages);
-    if (passages.length === PASSAGES && near.length < FEW_FILES) {
+    // Only when the last passage read is still near enough: more could be too.
+    if (
+      passages.length === PASSAGES &&
+      (passages.at(-1)?.similarity ?? 0) >= MEANING_FLOOR &&
+      near.length < FEW_FILES
+    ) {
       passages = meaning.vectors.nearest(meaning.vector, filter, MORE_PASSAGES);
       near = ContentFusion.nearestPerFile(passages);
     }
