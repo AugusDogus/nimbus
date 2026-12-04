@@ -20,6 +20,8 @@ import { FileVersions } from "./file-versions";
 import { crawl, reconcile } from "./search-crawler";
 import { createSearchIndex, type SearchIndex } from "./search-index";
 import type { SearchService } from "./search-service";
+import { ContentIndex, type ContentIndexReader } from "./content-index";
+import { ContentSearch, type ContentSearchService } from "./content-search";
 import type { TransferOutcome } from "./routers";
 
 const matchesShare = (share: Share, link: ShareRef) =>
@@ -490,6 +492,24 @@ export function crawlingSearchService(root: string): SearchService {
     async usage() {
       return (await current()).bytesAt("") ?? 0;
     },
+  };
+}
+
+/** Searches inside files answered from the content index file `file`, as the search worker does. */
+export function indexedContentSearch(file: string): ContentSearchService {
+  const withReader = <T>(read: (reader: ContentIndexReader | null) => T) => {
+    const reader = ContentIndex.openReader(file);
+    try {
+      return read(reader);
+    } finally {
+      reader?.close();
+    }
+  };
+  return {
+    search: async (request) =>
+      withReader((reader) => ContentSearch.answer(reader, request)),
+    snippets: async (query, hits) =>
+      withReader((reader) => ContentSearch.snippets(reader, query, hits)),
   };
 }
 

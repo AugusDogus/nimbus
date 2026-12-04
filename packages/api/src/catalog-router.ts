@@ -7,6 +7,7 @@ import type { Bookmark } from "./drive-store";
 import type { HistoryEntry } from "./search-index";
 import { MAX_SEALED_CURSOR } from "./search-cursor";
 import { searchEntries } from "./search-service";
+import { searchContent } from "./content-search";
 import { safePath } from "./file-operations";
 import { Homes } from "./homes";
 import { isApiError, isWithinPath } from "./safe-path";
@@ -109,6 +110,52 @@ export const catalogRouter = router({
           ),
           signal,
         },
+      );
+      const isFixed = await Homes.protection(ctx.drive);
+      return {
+        ...result,
+        entries: result.entries.map((entry) => ({
+          ...entry,
+          permission: permissionFor(ctx.access, entry.path),
+          fixed: isFixed(entry.path),
+        })),
+      };
+    }),
+  /**
+   * Files under `path` whose text has every word of `query`, best first, each with the line
+   * that matched. Only files the caller can read are searched, counted or shown. The query is
+   * kept as typed: a last word not yet followed by a space also finds the longer words it
+   * begins.
+   */
+  searchText: protectedProcedure
+    .input(
+      z.object({
+        query: z
+          .string()
+          .max(200)
+          .refine((query) => query.trim() !== "", "Type something to search."),
+        path: z.string().default(""),
+        limit: z.number().int().min(1).max(100).default(50),
+        /** How many matches earlier pages showed. */
+        offset: z.number().int().min(0).max(10_000).default(0),
+      }),
+    )
+    .query(async ({ ctx, input, signal }) => {
+      // As in `search`: a folder the caller may not browse is answered from its path alone.
+      const written = path.posix
+        .normalize(input.path)
+        .replace(/^(\.\/|\/)+|\/+$/g, "");
+      const relative = written === "." ? "" : written;
+      const outside = relative === ".." || relative.startsWith("../");
+      if (!outside && !ctx.access.canBrowse(relative))
+        return { entries: [], total: 0, more: false, complete: true };
+      const target = await safePath(input.path);
+      const result = await searchContent(
+        ctx.access,
+        target.relative,
+        input.query,
+        { limit: input.limit, offset: input.offset },
+        signal,
       );
       const isFixed = await Homes.protection(ctx.drive);
       return {
