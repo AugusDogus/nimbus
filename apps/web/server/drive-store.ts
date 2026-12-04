@@ -31,6 +31,7 @@ import {
 } from "./file-request-store";
 import { createFileVersionStore } from "./file-version-store";
 import { FileActivityStore } from "./file-activity-store";
+import { notifyContentMove } from "./content-index-bridge";
 import { atOrUnder, relocated } from "./db/path-prefix";
 import {
   appPasswords,
@@ -790,6 +791,8 @@ export function createDriveStore(database: Database): DriveStore {
           .where(atOrUnder(libraryItems.path, from))
           .run();
       });
+      // The words index keeps its own rows: they move too, so nothing is read again.
+      notifyContentMove(from, to);
     },
     async homeOf(userId) {
       const [row] = await database
