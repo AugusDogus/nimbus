@@ -98,12 +98,20 @@ async function shapesAt(page: Page, at: readonly number[]) {
   for (const width of at) {
     await page.setViewportSize({ width, height: height(width) });
     // A resize can start the sidebar's own motion, such as its rail giving way to the drawer:
-    // measure once the parts hold still from one frame to the next.
+    // measure once the parts hold still from one frame to the next. A transition, such as the
+    // inset's margin returning past the drawer's width, can hold its first value for more than
+    // a frame before it starts, so each frame also waits for the transitions under way to end.
     let last = "";
     for (let frame = 0; frame < 120; frame++) {
-      await page.evaluate(
-        () => new Promise((resolve) => requestAnimationFrame(resolve)),
-      );
+      await page.evaluate(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        await Promise.allSettled(
+          document
+            .getAnimations()
+            .filter((animation) => animation instanceof CSSTransition)
+            .map((transition) => transition.finished),
+        );
+      });
       const now = await page.evaluate(boxes);
       const text = JSON.stringify(now);
       shapes[width] = now;
