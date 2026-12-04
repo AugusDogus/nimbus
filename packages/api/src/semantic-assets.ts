@@ -49,4 +49,27 @@ function sqliteVec(
   return existsSync(portable) ? portable : null;
 }
 
-export const SemanticAssets = { dir, sqliteVec } as const;
+/** The embedding model the script fetched: its files, and the id it records for its vectors. */
+export type ModelFiles = { onnx: string; vocab: string; id: string };
+
+/** The model in the folder `from`, or null when it was not fetched (or its record is unreadable). */
+function model(from = dir()): ModelFiles | null {
+  const folder = path.join(from, "model");
+  const onnx = path.join(folder, "model.onnx");
+  const vocab = path.join(folder, "vocab.txt");
+  if (!existsSync(onnx) || !existsSync(vocab)) return null;
+  try {
+    const record: unknown = JSON.parse(
+      readFileSync(path.join(folder, "model.json"), "utf8"),
+    );
+    const id =
+      typeof record === "object" && record !== null && "id" in record
+        ? record.id
+        : null;
+    return typeof id === "string" && id !== "" ? { onnx, vocab, id } : null;
+  } catch {
+    return null;
+  }
+}
+
+export const SemanticAssets = { dir, sqliteVec, model } as const;

@@ -35,8 +35,8 @@ import {
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 /** Packages with native binaries: the image provides them, at the version the bundle names. */
-const nativePackages = ["sharp"];
-const nativeStore = /^(sharp@|@img\+)/;
+const nativePackages = ["onnxruntime-node", "sharp"];
+const nativeStore = /^(onnxruntime-node@|sharp@|@img\+)/;
 /** What the image leaves out too (.dockerignore), and what only development uses. */
 const excluded = [
   "e2e",

@@ -45,6 +45,22 @@ describe("SemanticAssets.sqliteVec", () => {
     expect(SemanticAssets.sqliteVec(folder, cpu("x64", "avx2 fma"))).toBeNull();
   });
 
+  it("finds the model with the id its record gives, and nothing without the record", () => {
+    mkdirSync(path.join(folder, "model"));
+    for (const name of ["model.onnx", "vocab.txt"])
+      writeFileSync(path.join(folder, "model", name), "");
+    expect(SemanticAssets.model(folder)).toBeNull();
+    writeFileSync(
+      path.join(folder, "model", "model.json"),
+      JSON.stringify({ id: "repo@revision/model.onnx" }),
+    );
+    expect(SemanticAssets.model(folder)).toEqual({
+      onnx: path.join(folder, "model", "model.onnx"),
+      vocab: path.join(folder, "model", "vocab.txt"),
+      id: "repo@revision/model.onnx",
+    });
+  });
+
   it("reads NIMBUS_SEMANTIC_DIR, else the user's cache folder", () => {
     const saved = {
       dir: process.env.NIMBUS_SEMANTIC_DIR,

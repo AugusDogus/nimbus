@@ -12,4 +12,5 @@ export const BUNDLE_ENTRIES = [
   "server/sqlite-read.child.ts",
   "server/content-index.worker.ts",
   "server/content-extract.child.ts",
+  "server/content-embed.child.ts",
 ] as const;

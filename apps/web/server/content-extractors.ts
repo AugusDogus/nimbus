@@ -33,7 +33,7 @@ export type ExtractorOptions = {
 const defaultScript = path.join(import.meta.dir, "content-extract.child.ts");
 
 /** `nice -n 19` and `ionice -c3` where installed: lowest CPU priority, idle-only disk time. */
-function lowPriority() {
+export function lowPriority() {
   const prefix: string[] = [];
   const nice = Bun.which("nice");
   const ionice = Bun.which("ionice");
