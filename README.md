@@ -17,7 +17,7 @@ Files stay on your filesystem. Accounts, permissions, links, and preferences are
 - Install Nimbus as an app from supporting browsers.
 - Preview images, PDF, audio, video, rendered Markdown, CSV and TSV tables, and syntax-highlighted code. Step through a folder with the arrow keys or by swiping. Edit text files in the browser. Download folders as ZIP archives.
 - Thumbnails for images, PDFs, videos, and Office and OpenDocument files that keep a picture of their first page, in grid view and on public links.
-- Search filenames as you type and keep starred and recently opened items.
+- Search filenames as you type, find files by the words inside them, and keep starred and recently opened items.
 - Share files and folders with existing users or groups using read, write, or sharing-management permissions.
 - Create read-only public links with optional passwords, expiration, download limits, and a preview-only mode. Edit or revoke them later.
 - Request files: share an upload link so people without an account can add files to a folder without seeing its contents.
@@ -320,6 +320,8 @@ Text, Markdown, and code previews load the first 1 MB of a file. Markdown is ren
 Users with write permission can edit text files of up to 1 MB from the preview, and save them at up to 5 MB, so edits can make a file larger. Saving checks that the file has not changed since it was opened; if it has, the save is refused, the file on disk is kept, and your edits stay in the editor, where you can overwrite the file with them or discard them to see the current text. Saves also respect WebDAV locks held by other clients, and the previous content is kept as a [version](#versions).
 
 Search matches file and folder names anywhere in the drive that you can read. Nimbus indexes names in memory at startup, keeps the index current from filesystem changes, and re-checks the whole drive every 30 minutes to catch changes made while it was stopped. Until the first index completes, the search page says results may be incomplete. One-letter searches match the beginning of names.
+
+The search page also lists files whose text has every word you searched for, below the name matches, each with the line that matched. Nimbus reads text, Markdown, code, subtitles, Word, PowerPoint, OpenDocument, RTF, Excel and OpenDocument spreadsheets, and PDFs with a text layer (scanned PDFs have none), keeping up to 1,000,000 characters of each. It skips PDFs over 200 MB, documents over 50 MB and spreadsheets over 20 MB. Files are read in separate processes with memory, CPU and time limits, at the lowest CPU and disk priority, and at most about 20 MB per second; the first reading of the drive starts 15 seconds after startup, resumes where it stopped after a restart, and the search page says while it is still running. Changed files are read again about two seconds after they change; moved and renamed files keep what was read. Only files you can read are searched, counted and shown; public links and file requests never search. The words are kept in `<config root>/content-index.db`, readable only by the Nimbus user and left out of database backups. It holds the text of every file it read: deleting it, with Nimbus stopped, removes that text, and Nimbus reads the files again at its next start. The MCP `search_files` tool searches inside files too, with `searchIn: "text"`.
 
 ## Trash and retention
 
