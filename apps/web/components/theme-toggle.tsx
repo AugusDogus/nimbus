@@ -14,15 +14,12 @@ type ThemeToggleProps = { side?: ThemeMenuProps["side"] };
 /** The toggle's button, the same before and after its menu has loaded. */
 export function ThemeToggleButton(props: ComponentProps<typeof Button>) {
   return (
-    <Button
-      variant="ghost"
-      size="icon"
-      aria-label="Toggle theme"
-      className="relative"
-      {...props}
-    >
-      <Sun className="size-4 scale-100 rotate-0 transition-all dark:scale-0 dark:-rotate-90" />
-      <Moon className="absolute size-4 scale-0 rotate-90 transition-all dark:scale-100 dark:rotate-0" />
+    <Button variant="ghost" size="icon" aria-label="Toggle theme" {...props}>
+      {/* Both icons share one grid cell, so whichever shows sits where the other would. */}
+      <span className="grid *:col-start-1 *:row-start-1">
+        <Sun className="size-4 scale-100 rotate-0 transition-all dark:scale-0 dark:-rotate-90" />
+        <Moon className="size-4 scale-0 rotate-90 transition-all dark:scale-100 dark:rotate-0" />
+      </span>
       <span className="sr-only">Toggle theme</span>
     </Button>
   );

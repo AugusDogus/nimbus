@@ -509,3 +509,65 @@ test("a public folder link with many items shows every item's icon before its ow
       .locator("svg.lucide-file-pen-line"),
   ).toBeVisible();
 });
+
+test("the theme button's icon sits in its middle, and the button in the middle of the header, in both themes, open or closed", async ({
+  page,
+  context,
+}) => {
+  const folder = `theme-${randomUUID()}`;
+  const rpc = await client(context);
+  await rpc.files.createFolder.mutate({ name: folder });
+  const share = await rpc.shares.create.mutate({
+    path: folder,
+    expiresAt: null,
+  });
+  const request = await rpc.fileRequests.create.mutate({
+    path: folder,
+    note: "",
+    expiresAt: null,
+    maxFileBytes: null,
+    maxFiles: null,
+    maxTotalBytes: null,
+  });
+  // How far, in pixels, the shown icon's middle is from the button's, and the button's from the
+  // middle of the header above its bottom line.
+  const offsets = (icon: string) =>
+    page.evaluate((icon) => {
+      const button = document.querySelector(
+        'button[aria-label="Toggle theme"]',
+      );
+      const shown = button?.querySelector(`svg.${icon}`);
+      const header = button?.closest("header");
+      if (!button || !shown || !header) return null;
+      const middle = (rect: DOMRect) => ({
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      });
+      const box = middle(button.getBoundingClientRect());
+      const glyph = middle(shown.getBoundingClientRect());
+      const bar = header.getBoundingClientRect().top + header.clientHeight / 2;
+      const round = (value: number) => Math.round(Math.abs(value));
+      return [
+        round(glyph.x - box.x),
+        round(glyph.y - box.y),
+        round(box.y - bar),
+      ];
+    }, icon);
+  for (const link of [`/s/${share.token}`, `/r/${request.token}`])
+    for (const [scheme, icon] of [
+      ["light", "lucide-sun"],
+      ["dark", "lucide-moon"],
+    ] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.goto(link);
+      const toggle = page.getByRole("button", { name: "Toggle theme" });
+      await expect(toggle).toBeVisible();
+      await expect(page.locator("html")).toHaveClass(
+        new RegExp(`\\b${scheme}\\b`),
+      );
+      await expect.poll(() => offsets(icon)).toEqual([0, 0, 0]);
+      await toggle.click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      await expect.poll(() => offsets(icon)).toEqual([0, 0, 0]);
+    }
+});
