@@ -1,3 +1,4 @@
+import { domAnimation, LazyMotion } from "motion/react";
 import { useEffect, useRef, type ComponentProps } from "react";
 
 import {
@@ -6,7 +7,6 @@ import {
   DropdownTrigger,
 } from "@/components/ui/dropdown";
 import { MenuItem } from "@/components/ui/menu-item";
-import { MotionFeatures } from "@/components/motion-features";
 import { useColorScheme } from "@/lib/color-scheme";
 import { ThemeToggleButton } from "./theme-toggle";
 
@@ -25,9 +25,10 @@ export function ThemeMenu({ side, defaultOpen, focusTrigger }: ThemeMenuProps) {
   useEffect(() => {
     if (focusTrigger && !defaultOpen) trigger.current?.focus();
   }, [focusTrigger, defaultOpen]);
-  // Public pages have no motion features around them; the menu brings its own.
+  // Public pages have no motion features around them; the menu, itself loaded late, brings
+  // them with it, so it opens animated at once.
   return (
-    <MotionFeatures>
+    <LazyMotion features={domAnimation} strict>
       <DropdownMenu defaultOpen={defaultOpen}>
         <DropdownTrigger render={<ThemeToggleButton ref={trigger} />} />
         <DropdownContent
@@ -49,6 +50,6 @@ export function ThemeMenu({ side, defaultOpen, focusTrigger }: ThemeMenuProps) {
           />
         </DropdownContent>
       </DropdownMenu>
-    </MotionFeatures>
+    </LazyMotion>
   );
 }
