@@ -33,11 +33,11 @@ let indexer: ContentIndexer | null = null;
 let meaning: VectorIndexer | null = null;
 
 /**
- * Threads for embedding: a quarter of the CPUs, from one to four. It runs at the lowest
- * priority, so they are taken only from idle time.
+ * Threads for embedding: half the CPUs this process may use (Bun counts a container's CPU
+ * quota), from one to four. It runs at the lowest priority, so they take only idle time.
  */
 const embedThreads = () =>
-  Math.max(1, Math.min(4, Math.floor(availableParallelism() / 4)));
+  Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2)));
 
 /** Embedding what `writer` holds into `file`, or null where it cannot run (said why). */
 function startMeaning(
