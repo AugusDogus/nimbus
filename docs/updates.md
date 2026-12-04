@@ -8,7 +8,8 @@ update path; the README says how to use it.
 ## Pieces
 
 - **Image.** The container image built by CI. It carries Bun, the native modules (sharp and
-  libvips), FFmpeg and Poppler, the supervisor, the built-in release, and the **trust root**: the
+  libvips, ONNX Runtime), FFmpeg and Poppler, sqlite-vec and the embedding model that search by
+  meaning uses, the supervisor, the built-in release, and the **trust root**: the
   public keys release bundles must be signed with (`apps/web/release-keys.json`). The supervisor
   always runs the image's code; a bundle never replaces it.
 - **Release bundle.** One build of the server and its built client, as a gzip-compressed tar:

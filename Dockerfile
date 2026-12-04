@@ -36,6 +36,16 @@ RUN curl -fsSLo ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSI
     && make -j"$(nproc)" ffmpeg \
     && strip ffmpeg
 
+# Search by meaning: sqlite-vec built from pinned source (with an AVX2 and FMA build beside the
+# portable one on x86-64, loaded only on CPUs that have them) and the all-MiniLM-L6-v2 embedding
+# model, each checked by the SHA-256 in the script. Nothing is downloaded at run time.
+FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS semantic
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential ca-certificates curl libsqlite3-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/semantic-assets.sh /src/semantic-assets.sh
+RUN sh /src/semantic-assets.sh /opt/nimbus-semantic
+
 FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS build
 WORKDIR /app
 COPY . .
@@ -44,6 +54,13 @@ RUN bun run build
 # The server runs from source with Bun; it needs only production dependencies and the built client.
 RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules .turbo apps/*/.turbo packages/*/.turbo \
     && bun install --frozen-lockfile --production
+# ONNX Runtime ships binaries for every platform (~250 MB); keep only this image's.
+RUN arch=$(case "$(uname -m)" in x86_64) echo x64 ;; aarch64) echo arm64 ;; esac) \
+    && for napi in node_modules/.bun/onnxruntime-node@*/node_modules/onnxruntime-node/bin/napi-v*; do \
+         find "$napi" -mindepth 1 -maxdepth 1 ! -name linux -exec rm -rf {} + \
+         && find "$napi/linux" -mindepth 1 -maxdepth 1 ! -name "$arch" -exec rm -rf {} + \
+         && test -f "$napi/linux/$arch/onnxruntime_binding.node"; \
+       done
 # Which build this is, so it can take part in in-app updates (docs/updates.md). CI passes these;
 # an image built without them has no build metadata and looks for no update.
 ARG NIMBUS_REPOSITORY=""
@@ -66,8 +83,12 @@ RUN apt-get update \
 COPY --from=ffmpeg /src/ffmpeg /usr/local/bin/ffmpeg
 COPY --from=ffmpeg /src/LICENSE.md /src/COPYING.LGPLv2.1 /usr/local/share/licenses/ffmpeg/
 COPY --from=ffmpeg /src/dav1d/COPYING /usr/local/share/licenses/dav1d/
+COPY --from=semantic /opt/nimbus-semantic/sqlite-vec /usr/local/lib/nimbus-semantic/sqlite-vec
+COPY --from=semantic /opt/nimbus-semantic/model /usr/local/lib/nimbus-semantic/model
+COPY --from=semantic /opt/nimbus-semantic/licenses /usr/local/share/licenses/nimbus-semantic/
 WORKDIR /app
-ENV NODE_ENV=production NIMBUS_DATA_ROOT=/data NIMBUS_CONFIG_ROOT=/config PORT=3000
+ENV NODE_ENV=production NIMBUS_DATA_ROOT=/data NIMBUS_CONFIG_ROOT=/config PORT=3000 \
+    NIMBUS_SEMANTIC_DIR=/usr/local/lib/nimbus-semantic
 # Application files stay owned by root and read-only to the PUID:PGID the server runs as.
 COPY --from=build /app /app
 COPY --chmod=755 scripts/docker-entrypoint.sh /usr/local/bin/nimbus-entrypoint
