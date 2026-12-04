@@ -295,10 +295,12 @@ function openReader(
       if (!ContentFilter.everything(filter)) {
         const filterParams: string[] = [];
         const where = ContentFilter.sql(filter, filterParams);
+        // From the files the filter admits (the path index), to their passages: never a scan
+        // of every passage. CROSS JOIN keeps that order.
         allowed = `AND v.rowid IN (
-          SELECT c.id FROM vec_chunk c JOIN vec_doc e ON e.id = c.doc
-          JOIN content.content_doc d ON d.id = c.doc
-          WHERE ${current} AND ${hasText} AND ${where})`;
+          SELECT c.id FROM content.content_doc d CROSS JOIN vec_doc e ON e.id = d.id
+          CROSS JOIN vec_chunk c ON c.doc = d.id
+          WHERE ${where} AND ${hasText} AND ${current})`;
         params.push(...filterParams);
       }
       const rows = db
