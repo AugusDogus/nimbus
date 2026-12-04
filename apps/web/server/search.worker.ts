@@ -3,6 +3,11 @@
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import {
+  ContentIndex,
+  type ContentIndexReader,
+} from "@nimbus/api/content-index";
+import { ContentSearch, type ContentRequest } from "@nimbus/api/content-search";
+import {
   applyChange,
   crawl,
   reconcile,
@@ -28,6 +33,10 @@ declare const self: Worker;
 const MAX_QUEUED = 100_000;
 
 let root = "";
+/** The content index's file, and a read-only connection once the indexer has created it. */
+let contentFile = "";
+let contentReader: ContentIndexReader | null = null;
+const content = () => (contentReader ??= ContentIndex.openReader(contentFile));
 let live: SearchIndex = createSearchIndex(1 << 16);
 let complete = false;
 let queued: string[] | null = null;
@@ -158,7 +167,10 @@ async function rebuild(reason: "startup" | "reconcile") {
  * removes its search before it runs, and one caller's burst never makes
  * everyone else's searches wait behind it.
  */
-const searches = SearchQueue.create<SearchRequest>();
+const searches = SearchQueue.create<
+  | { kind: "names"; request: SearchRequest }
+  | { kind: "content"; request: ContentRequest & { deadline: number } }
+>();
 let searchScheduled = false;
 /** The search being answered, so a cancel can stop its scan workers. */
 let answering: number | null = null;
@@ -189,12 +201,33 @@ async function runNextSearch() {
   searchScheduled = false;
   const next = searches.take();
   if (!next) return;
-  const { id, item: request } = next;
+  const { id, item } = next;
   // Its caller has stopped waiting already; the bridge's cancel is on the way.
-  if (request.deadline !== undefined && Date.now() > request.deadline) {
+  if (
+    item.request.deadline !== undefined &&
+    Date.now() > item.request.deadline
+  ) {
     scheduleSearch();
     return;
   }
+  if (item.kind === "content") {
+    try {
+      post({
+        type: "content",
+        id,
+        answer: ContentSearch.answer(content(), item.request),
+      });
+    } catch (error) {
+      post({
+        type: "error",
+        id,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+    scheduleSearch();
+    return;
+  }
+  const request = item.request;
   answering = id;
   try {
     const answer = await searchWithPool(() => live, request, pool);
@@ -224,6 +257,7 @@ self.onmessage = (event: MessageEvent<SearchInbound>) => {
   switch (message.type) {
     case "start":
       root = message.root;
+      contentFile = message.contentIndex;
       void rebuild("startup").catch(report);
       // Catches anything the watcher missed: dropped events, edits while stopped.
       setInterval(
@@ -249,8 +283,38 @@ self.onmessage = (event: MessageEvent<SearchInbound>) => {
       );
       return;
     case "search":
-      searches.add(message.id, message.caller, message.request);
+      searches.add(message.id, message.caller, {
+        kind: "names",
+        request: message.request,
+      });
       scheduleSearch();
+      return;
+    case "content":
+      searches.add(message.id, message.caller, {
+        kind: "content",
+        request: message.request,
+      });
+      scheduleSearch();
+      return;
+    case "snippets":
+      // A page's worth of hits, each a small decompression: answered at once.
+      try {
+        post({
+          type: "snippets",
+          id: message.id,
+          snippets: ContentSearch.snippets(
+            content(),
+            message.query,
+            message.hits,
+          ),
+        });
+      } catch (error) {
+        post({
+          type: "error",
+          id: message.id,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
       return;
     case "cancel":
       searches.remove(message.id);

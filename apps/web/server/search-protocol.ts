@@ -1,12 +1,30 @@
+import type { ContentHit } from "@nimbus/api/content-index";
+import type { ContentQuery, ContentSnippet } from "@nimbus/api/content-query";
+import type { ContentAnswer, ContentRequest } from "@nimbus/api/content-search";
 import type { SearchRequest } from "@nimbus/api/search-index";
 import type { SearchAnswer } from "@nimbus/api/search-service";
 
 /** Messages to the search worker. */
 export type SearchInbound =
-  | { type: "start"; root: string }
+  /** `contentIndex` is the content index's database file, read for searches inside files. */
+  | { type: "start"; root: string; contentIndex: string }
   | { type: "changed"; path: string }
   /** `caller` (a user id) is who waits for it; the worker serves callers in turn. */
   | { type: "search"; id: number; caller: string; request: SearchRequest }
+  /** A search inside files, taken in turn with name searches. */
+  | {
+      type: "content";
+      id: number;
+      caller: string;
+      request: ContentRequest & { deadline: number };
+    }
+  /** Snippets of hits the server checked the caller may read. */
+  | {
+      type: "snippets";
+      id: number;
+      query: ContentQuery;
+      hits: ContentHit[];
+    }
   /** Nobody waits for this search any more: drop it if it has not run yet. */
   | { type: "cancel"; id: number }
   | { type: "usage"; id: number }
@@ -16,6 +34,8 @@ export type SearchInbound =
 /** Messages from the search worker. */
 export type SearchOutbound =
   | { type: "result"; id: number; answer: SearchAnswer }
+  | { type: "content"; id: number; answer: ContentAnswer }
+  | { type: "snippets"; id: number; snippets: (ContentSnippet | null)[] }
   | { type: "usage"; id: number; bytes: number }
   | { type: "error"; id: number; message: string }
   | {

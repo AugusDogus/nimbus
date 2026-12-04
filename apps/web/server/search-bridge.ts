@@ -1,10 +1,17 @@
 import { TRPCError } from "@trpc/server";
 import { getDataRoot } from "@nimbus/api/data-root";
+import type { ContentSnippet } from "@nimbus/api/content-query";
+import {
+  provideContentSearch,
+  type ContentAnswer,
+  type ContentSearchService,
+} from "@nimbus/api/content-search";
 import {
   provideSearchService,
   type SearchAnswer,
   type SearchService,
 } from "@nimbus/api/search-service";
+import { contentIndexFile } from "./content-index-bridge";
 import { RateLimiter, type RateLimitRule } from "./rate-limit";
 import type { SearchInbound, SearchOutbound } from "./search-protocol";
 
@@ -20,6 +27,8 @@ export type SearchBridgeOptions = {
   spawn: () => SearchWorkerPort;
   /** The data root the worker indexes, read when it starts. */
   root: () => string;
+  /** The content index's database file, which the worker reads for searches inside files. */
+  contentIndex: () => string;
   /** How long a search may take before its caller gets an error and the worker drops it. */
   queryTimeoutMs?: number;
   /** The first crawl of a large drive takes seconds; usage waits for it. */
@@ -41,6 +50,19 @@ type Pending =
       kind: "search";
       caller: string;
       resolve: (answer: SearchAnswer) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  | {
+      kind: "content";
+      caller: string;
+      resolve: (answer: ContentAnswer) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  | {
+      kind: "snippets";
+      resolve: (snippets: (ContentSnippet | null)[]) => void;
       reject: (error: Error) => void;
       timer: ReturnType<typeof setTimeout>;
     }
@@ -93,7 +115,7 @@ export function createSearchBridge(options: SearchBridgeOptions) {
     if (!pending) return null;
     state.pending.delete(id);
     clearTimeout(pending.timer);
-    if (pending.kind === "search") {
+    if (pending.kind === "search" || pending.kind === "content") {
       searching--;
       const count = (inFlight.get(pending.caller) ?? 1) - 1;
       if (count > 0) inFlight.set(pending.caller, count);
@@ -111,6 +133,16 @@ export function createSearchBridge(options: SearchBridgeOptions) {
         case "usage": {
           const pending = settle(state, message.id);
           if (pending?.kind === "usage") pending.resolve(message.bytes);
+          return;
+        }
+        case "content": {
+          const pending = settle(state, message.id);
+          if (pending?.kind === "content") pending.resolve(message.answer);
+          return;
+        }
+        case "snippets": {
+          const pending = settle(state, message.id);
+          if (pending?.kind === "snippets") pending.resolve(message.snippets);
           return;
         }
         case "result":
@@ -163,7 +195,11 @@ export function createSearchBridge(options: SearchBridgeOptions) {
       worker.terminate();
       running = null;
     };
-    worker.postMessage({ type: "start", root: options.root() });
+    worker.postMessage({
+      type: "start",
+      root: options.root(),
+      contentIndex: options.contentIndex(),
+    });
     return state;
   }
 
@@ -190,12 +226,12 @@ export function createSearchBridge(options: SearchBridgeOptions) {
       if (!timedOut) return;
       timedOut.reject(new TRPCError({ code: "TIMEOUT", message: timeout }));
       // Nobody waits for it now: drop it if it has not run yet.
-      if (timedOut.kind === "search")
+      if (timedOut.kind === "search" || timedOut.kind === "content")
         state.worker.postMessage({ type: "cancel", id });
     }, timeoutMs);
     const entry = pending(timer);
     state.pending.set(id, entry);
-    if (entry.kind === "search") {
+    if (entry.kind === "search" || entry.kind === "content") {
       searching++;
       inFlight.set(entry.caller, (inFlight.get(entry.caller) ?? 0) + 1);
     }
@@ -263,8 +299,65 @@ export function createSearchBridge(options: SearchBridgeOptions) {
       }),
   };
 
+  const contentService: ContentSearchService = {
+    search: (request, { caller, signal }) =>
+      new Promise<ContentAnswer>((resolve, reject) => {
+        if (signal?.aborted) {
+          reject(cancelled());
+          return;
+        }
+        const refused = refusal(caller);
+        if (refused !== null) {
+          reject(
+            new TRPCError({ code: "TOO_MANY_REQUESTS", message: refused }),
+          );
+          return;
+        }
+        const { id, state } = track(
+          queryTimeoutMs,
+          "Searching inside files took too long to answer. Try again shortly.",
+          (timer) => ({ kind: "content", caller, resolve, reject, timer }),
+        );
+        state.worker.postMessage({
+          type: "content",
+          id,
+          caller,
+          request: { ...request, deadline: Date.now() + queryTimeoutMs },
+        });
+        signal?.addEventListener(
+          "abort",
+          () => {
+            const pending = settle(state, id);
+            if (!pending) return;
+            pending.reject(cancelled());
+            state.worker.postMessage({ type: "cancel", id });
+          },
+          { once: true },
+        );
+      }),
+    snippets: (query, hits) =>
+      new Promise<(ContentSnippet | null)[]>((resolve, reject) => {
+        if (hits.length === 0) {
+          resolve([]);
+          return;
+        }
+        const { id, state } = track(
+          queryTimeoutMs,
+          "Showing the text that matched took too long. Try again shortly.",
+          (timer) => ({ kind: "snippets", resolve, reject, timer }),
+        );
+        state.worker.postMessage({
+          type: "snippets",
+          id,
+          query,
+          hits: [...hits],
+        });
+      }),
+  };
+
   return {
     service,
+    contentService,
     /** Start the worker now, so it indexes before the first search. */
     start: () => void bridge(),
     /** Resolves once the index has been built for the first time. */
@@ -303,6 +396,7 @@ const server = createSearchBridge({
       type: "module",
     }),
   root: getDataRoot,
+  contentIndex: contentIndexFile,
   unreadable: (folders) => unreadableListener(folders),
 });
 
@@ -316,6 +410,7 @@ export function ensureSearchIndex(
   unreadableListener = onUnreadable;
   server.start();
   provideSearchService(server.service);
+  provideContentSearch(server.contentService);
 }
 
 /** Resolves once the drive index has been built for the first time since startup. */
