@@ -35,6 +35,8 @@ export type SearchState = {
   complete: boolean;
   /** Nothing to show yet: the first answer has not arrived. */
   pending: boolean;
+  /** Names containing the query have arrived for this query, not an earlier one's. */
+  named: boolean;
   /** Every layer has answered, so an empty list really means no matches. */
   settled: boolean;
   loadingMore: boolean;
@@ -195,6 +197,7 @@ export function useSearch(query: string, limit: number): SearchState {
     more: last ? last.next !== null : (instant.data?.truncated ?? false),
     complete: summary?.complete ?? true,
     pending: enabled && instant.isPending,
+    named: enabled && instantReady,
     settled: !enabled || first !== undefined || full.isError || instant.isError,
     loadingMore: (own?.loading ?? false) || stale,
     restarted: own?.restarted ?? false,
