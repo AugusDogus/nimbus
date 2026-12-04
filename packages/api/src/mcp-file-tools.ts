@@ -108,7 +108,7 @@ const search = defineTool({
   name: "search_files",
   title: "Search files",
   description:
-    "Find files and folders by name under a folder you can read, using Nimbus's filename index (case-insensitive). Names containing the whole query come first; then items whose name holds some of its words and whose folders hold the rest, so `2024 invoice` finds Finance/2024/invoice-0042.pdf. total counts every match; page through all of them with nextCursor. complete is false while the index is still being built after the server started, so some matches may be missing.",
+    "Find files and folders by name under a folder you can read, using Nimbus's filename index (case-insensitive). Names containing the whole query come first; then items whose name holds some of its words and whose folders hold the rest, so `2024 invoice` finds Finance/2024/invoice-0042.pdf. With searchIn `text`, find files whose text (documents, PDFs, spreadsheets, text and code) has every word of the query instead, best first, each with a snippet of the text that matched; the last word also matches longer words it begins. total counts every match; page through all of them with nextCursor. complete is false while an index is still being built, so some matches may be missing.",
   scope: McpScope.read,
   annotations: readOnly,
   input: z.object({
@@ -116,6 +116,12 @@ const search = defineTool({
     path: pathInput
       .default("")
       .describe("Folder to search under. Defaults to the whole drive."),
+    searchIn: z
+      .enum(["names", "text"])
+      .default("names")
+      .describe(
+        "`names` (the default) searches file and folder names; `text` searches inside files.",
+      ),
     ...pageInput(50, 200),
     cursor: z
       .string()
@@ -129,7 +135,21 @@ const search = defineTool({
       ),
   }),
   output: z.object({
-    entries: z.array(entryOutput),
+    entries: z.array(
+      entryOutput.extend({
+        snippet: z
+          .object({
+            text: z.string(),
+            ranges: z
+              .array(z.tuple([z.number(), z.number()]))
+              .describe("[start, end) offsets of the matching words in text"),
+          })
+          .optional()
+          .describe(
+            "For searchIn `text`: the part of the file's text that matched",
+          ),
+      }),
+    ),
     total: z.number(),
     restarted: z
       .boolean()
@@ -141,6 +161,34 @@ const search = defineTool({
     ...pageOutput,
   }),
   async run({ caller }, input) {
+    if (input.searchIn === "text") {
+      // Text pages are numbered from the first match; the cursor is where the next one starts.
+      const offset = input.cursor === undefined ? 0 : Number(input.cursor);
+      if (!Number.isSafeInteger(offset) || offset > 10_000)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "That cursor is not one search_files returned for searchIn `text`. Search again without a cursor.",
+        });
+      const found = await caller.catalog.searchText({
+        query: input.query,
+        path: input.path,
+        limit: Math.min(input.limit, 100),
+        offset,
+      });
+      const next = offset + Math.min(input.limit, 100);
+      return {
+        entries: found.entries.map((entry) => ({
+          ...toEntry(entry),
+          snippet: entry.snippet,
+        })),
+        total: found.total,
+        restarted: false,
+        truncated: found.more,
+        complete: found.complete,
+        nextCursor: found.more && next <= 10_000 ? String(next) : null,
+      };
+    }
     const result = await caller.catalog.search({
       query: input.query,
       path: input.path,

@@ -4,6 +4,7 @@ import {
   mkdtemp,
   readFile,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -15,7 +16,13 @@ import { McpScope } from "./mcp-scope";
 import type { McpToolContext } from "./mcp-tool";
 import { mcpTools } from "./mcp-tools";
 import { provideSearchService } from "./search-service";
-import { crawlingSearchService, createTestDriveStore } from "./testing";
+import { ContentIndex, CRAWLED_KEY } from "./content-index";
+import { provideContentSearch } from "./content-search";
+import {
+  crawlingSearchService,
+  createTestDriveStore,
+  indexedContentSearch,
+} from "./testing";
 import type { UploadDestination } from "./upload-destination";
 
 describe("MCP tools", () => {
@@ -323,6 +330,77 @@ describe("MCP tools", () => {
     expect(seen.sort()).toEqual(
       [0, 1, 2, 3, 4].map((i) => `docs/2024/invoice-${i}.pdf`),
     );
+  });
+
+  it("searches inside files, with snippets, only where the caller can read", async () => {
+    const database = path.join(root, ".nimbus", "content-index.db");
+    const writer = ContentIndex.openWriter(database);
+    try {
+      for (const [file, text] of [
+        ["docs/report.txt", "quarterly report: revenue up"],
+        ["private.txt", "private revenue figures"],
+      ] as const) {
+        const stats = await stat(path.join(root, file));
+        writer.write([
+          {
+            path: file,
+            dev: stats.dev,
+            ino: stats.ino,
+            size: stats.size,
+            mtimeMs: stats.mtimeMs,
+            extractor: 1,
+            state: "text",
+            text,
+          },
+        ]);
+      }
+      writer.setMeta(CRAWLED_KEY, "1");
+      provideContentSearch(indexedContentSearch(database));
+      memory.grants.set("docs", {
+        id: "docs",
+        subject: { type: "user", id: "reader" },
+        path: "docs",
+        permission: "read",
+      });
+      expect(
+        await value(
+          "search_files",
+          { query: "revenue", searchIn: "text" },
+          context("reader", [McpScope.read]),
+        ),
+      ).toEqual({
+        entries: [
+          expect.objectContaining({
+            path: "docs/report.txt",
+            snippet: {
+              text: "quarterly report: revenue up",
+              ranges: [[18, 25]],
+            },
+          }),
+        ],
+        total: 1,
+        restarted: false,
+        truncated: false,
+        complete: true,
+        nextCursor: null,
+      });
+      const first = await value("search_files", {
+        query: "revenue",
+        searchIn: "text",
+        limit: 1,
+      });
+      expect(first).toMatchObject({ total: 2, nextCursor: "1" });
+      expect(
+        await value("search_files", {
+          query: "revenue",
+          searchIn: "text",
+          limit: 1,
+          cursor: "1",
+        }),
+      ).toMatchObject({ total: 2, nextCursor: null });
+    } finally {
+      writer.close();
+    }
   });
 
   it("respects WebDAV locks", async () => {
