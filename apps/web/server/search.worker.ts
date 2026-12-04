@@ -104,6 +104,7 @@ function meaningTools() {
   }
   return { vectors: vectorsReader, queryVectors };
 }
+
 let live: SearchIndex = createSearchIndex(1 << 16);
 let complete = false;
 let queued: string[] | null = null;
