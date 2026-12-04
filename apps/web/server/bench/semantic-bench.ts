@@ -261,29 +261,47 @@ const queryWords = () =>
 
 function time(scope: SearchScope, runs: number) {
   const times: number[] = [];
+  const nearTimes: number[] = [];
+  const wordTimes: number[] = [];
   const meaningHits: number[] = [];
+  const filter = { root: "", scope };
   for (let run = 0; run < runs + 5; run++) {
     const typed = queryWords();
     const query = ContentQuery.parse(`${typed} `);
-    if (!query || !vectorReader) continue;
-    const started = performance.now();
+    if (!query || !vectorReader || !reader) continue;
+    const vector = queryVector(run);
+    let started = performance.now();
     const answer = ContentSearch.answer(
       reader,
-      { query, text: typed, filter: { root: "", scope }, limit: 50, offset: 0 },
-      { vectors: vectorReader, vector: queryVector(run) },
+      { query, text: typed, filter, limit: 50, offset: 0 },
+      { vectors: vectorReader, vector },
     );
     const elapsed = performance.now() - started;
+    // Its parts alone: the nearest passages, and files with any of the words.
+    started = performance.now();
+    vectorReader.nearest(vector, filter, 100);
+    const near = performance.now() - started;
+    started = performance.now();
+    reader.search(query, filter, 150, 0, "any");
+    const words = performance.now() - started;
     // The first few warm the page cache.
     if (run >= 5) {
       times.push(elapsed);
+      nearTimes.push(near);
+      wordTimes.push(words);
       meaningHits.push(
         answer.hits.filter((hit) => hit.match.type !== "words").length,
       );
     }
   }
+  const spread = (values: number[]) => ({
+    p50: round(percentile(values, 0.5)),
+    p95: round(percentile(values, 0.95)),
+  });
   return {
-    p50: round(percentile(times, 0.5)),
-    p95: round(percentile(times, 0.95)),
+    ...spread(times),
+    nearest: spread(nearTimes),
+    words: spread(wordTimes),
     meaningHits: round(percentile(meaningHits, 0.5), 0),
   };
 }
