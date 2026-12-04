@@ -1,7 +1,7 @@
 import { strToU8, zipSync } from "fflate";
 import { utils, write } from "xlsx";
 import sharp from "sharp";
-import { compoundFile } from "../app/drive/files/preview/compound-file.testing";
+import { compoundFile } from "@nimbus/documents/compound-file.testing";
 
 const namespaces = [
   'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"',

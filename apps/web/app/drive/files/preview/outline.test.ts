@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { strToU8, zipSync } from "fflate";
 import { doc, odp, odt, ppt, pptx } from "@/e2e/office-files";
-import { OUTLINE_LIMITS, Outline } from "./outline";
+import { OUTLINE_LIMITS, Outline } from "@nimbus/documents/outline";
 
 /** A presentation of `count` slides of one bullet each; slide `damaged`, if any, is not XML. */
 function slides(count: number, damaged?: number) {

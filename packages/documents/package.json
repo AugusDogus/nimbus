@@ -1,0 +1,29 @@
+{
+  "name": "@nimbus/documents",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./compound-file": "./src/compound-file.ts",
+    "./compound-file.testing": "./src/compound-file.testing.ts",
+    "./legacy-slides": "./src/legacy-slides.ts",
+    "./legacy-word": "./src/legacy-word.ts",
+    "./office-package": "./src/office-package.ts",
+    "./outline": "./src/outline.ts",
+    "./rtf": "./src/rtf.ts",
+    "./xml-tree": "./src/xml-tree.ts"
+  },
+  "dependencies": {
+    "fflate": "^0.8.3"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4",
+    "@types/node": "^25.2.0",
+    "typescript7": "npm:typescript@^7.0.2"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "bun node_modules/typescript7/bin/tsc --noEmit"
+  }
+}

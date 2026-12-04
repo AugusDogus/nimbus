@@ -1,4 +1,4 @@
-import { Outline, type OutlineFormat } from "./outline";
+import { Outline, type OutlineFormat } from "@nimbus/documents/outline";
 
 export type OutlineRequest = { bytes: Uint8Array; format: OutlineFormat };
 

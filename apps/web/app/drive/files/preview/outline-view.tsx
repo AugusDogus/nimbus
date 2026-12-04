@@ -2,7 +2,12 @@ import { useCallback } from "react";
 import { cn } from "@/lib/utils";
 import { OfficeLoad } from "./office-load";
 import { OfficeQuery, type OfficeResult } from "./office-query";
-import type { Block, Outline, OutlineFormat, Section } from "./outline";
+import type {
+  Block,
+  Outline,
+  OutlineFormat,
+  Section,
+} from "@nimbus/documents/outline";
 import type { OutlineRequest } from "./outline.worker";
 import { PreviewShape } from "./preview-shape";
 

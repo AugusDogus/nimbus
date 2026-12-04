@@ -1,4 +1,4 @@
-import { XmlTree, type XmlElement } from "./xml-tree";
+import { XmlTree, type XmlElement } from "@nimbus/documents/xml-tree";
 
 /**
  * What a Word document would cost to draw, estimated from its unpacked parts before any of it

@@ -1,5 +1,5 @@
 import { DocxBudget } from "./docx-budget";
-import { OfficePackage } from "./office-package";
+import { OfficePackage } from "@nimbus/documents/office-package";
 
 /**
  * A Word document's package, unpacked, and refused as too large when drawing it would cost

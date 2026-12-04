@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import { utils, write } from "xlsx";
-import { OFFICE_LIMITS } from "./office-package";
+import { OFFICE_LIMITS } from "@nimbus/documents/office-package";
 import { SHEET_LIMITS, Workbook } from "./workbook";
 
 /**

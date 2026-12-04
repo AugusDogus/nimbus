@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { ppt as presentation } from "@/e2e/office-files";
-import { LegacySlides } from "./legacy-slides";
+import { LegacySlides } from "@nimbus/documents/legacy-slides";
 
 describe("LegacySlides.read", () => {
   it("reads each slide's title, body and text boxes", () => {

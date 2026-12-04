@@ -1,6 +1,6 @@
 import { DocxRender } from "./docx-render";
 import { OfficeLoad } from "./office-load";
-import type { OfficePackage } from "./office-package";
+import type { OfficePackage } from "@nimbus/documents/office-package";
 import { OfficeQuery, type OfficeResult } from "./office-query";
 
 async function load(

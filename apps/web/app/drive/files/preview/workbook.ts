@@ -1,6 +1,6 @@
 import { zipSync } from "fflate";
 import { read as readWorkbook, utils } from "xlsx";
-import { OfficePackage } from "./office-package";
+import { OfficePackage } from "@nimbus/documents/office-package";
 
 /** A spreadsheet's sheets as the text their cells show, cut to what a preview can draw. */
 export type Sheet = {

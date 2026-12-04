@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { doc as word97 } from "@/e2e/office-files";
-import { LegacyWord } from "./legacy-word";
+import { LegacyWord } from "@nimbus/documents/legacy-word";
 
 describe("LegacyWord.read", () => {
   it("reads paragraphs of one-byte and UTF-16 text", () => {
