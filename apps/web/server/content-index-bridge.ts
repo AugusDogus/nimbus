@@ -132,7 +132,18 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
 export const contentIndexFile = () =>
   path.join(getConfigRoot(), "content-index.db");
 
+/**
+ * How long after startup the content indexer starts: `NIMBUS_CONTENT_INDEX_DELAY_MS`, from 0 to
+ * an hour, by default 15 seconds. Other values use the default.
+ */
+export function contentIndexDelayMs() {
+  const configured = process.env.NIMBUS_CONTENT_INDEX_DELAY_MS?.trim() ?? "";
+  const ms = configured === "" ? Number.NaN : Number(configured);
+  return Number.isInteger(ms) && ms >= 0 && ms <= 3_600_000 ? ms : 15_000;
+}
+
 const server = createContentIndexBridge({
+  delayMs: contentIndexDelayMs(),
   spawn: () =>
     new Worker(new URL("./content-index.worker.ts", import.meta.url), {
       type: "module",

@@ -1,10 +1,11 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ContentIndex } from "@nimbus/api/content-index";
 import { ContentQuery } from "@nimbus/api/content-query";
 import {
+  contentIndexDelayMs,
   createContentIndexBridge,
   type ContentIndexPort,
 } from "./content-index-bridge";
@@ -147,6 +148,32 @@ describe("content index worker", () => {
     } finally {
       worker.terminate();
       rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("contentIndexDelayMs", () => {
+  const previous = process.env.NIMBUS_CONTENT_INDEX_DELAY_MS;
+  afterEach(() => {
+    if (previous === undefined)
+      delete process.env.NIMBUS_CONTENT_INDEX_DELAY_MS;
+    else process.env.NIMBUS_CONTENT_INDEX_DELAY_MS = previous;
+  });
+
+  it("reads the delay from the environment, and uses the default for other values", () => {
+    for (const [value, expected] of [
+      [undefined, 15_000],
+      ["0", 0],
+      ["2500", 2500],
+      ["", 15_000],
+      ["-1", 15_000],
+      ["1.5", 15_000],
+      ["soon", 15_000],
+      ["3600001", 15_000],
+    ] as const) {
+      if (value === undefined) delete process.env.NIMBUS_CONTENT_INDEX_DELAY_MS;
+      else process.env.NIMBUS_CONTENT_INDEX_DELAY_MS = value;
+      expect(contentIndexDelayMs()).toBe(expected);
     }
   });
 });

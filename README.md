@@ -193,6 +193,7 @@ Set the deployment values in `apps/web/.env` before startup. For PDF and video t
 | `NIMBUS_BACKUP_KEEP`          | Daily database backups to keep in `<config root>/backups`, default `7`. |
 | `NIMBUS_WATCH_DEBOUNCE_MS`    | Milliseconds to wait for changes made outside Nimbus to settle before open folders and search refresh, default `300`. Invalid values use the default. |
 | `NIMBUS_RECONCILE_INTERVAL_MS` | Milliseconds between comparisons of the search index with the disk, which catch changes the file watcher missed and check again folders it could not read, default `1800000` (30 minutes), from `1000` to `2147483647` (about 24 days). Other values use the default. |
+| `NIMBUS_CONTENT_INDEX_DELAY_MS` | Milliseconds after startup before Nimbus starts reading files for search inside files, default `15000`, from `0` to `3600000`. Other values use the default. |
 | `NIMBUS_MCP_ENABLED`          | Optional. `false` turns off the MCP server, its OAuth endpoints, and discovery documents. Default: `true`. Approved clients stay stored. |
 | `NIMBUS_DRAIN_HOURS`          | Container only. Hours a server replaced by a [restart without downtime](#restarts-without-downtime) keeps sending the responses it had started, such as a film, from `0.01` to `48`. Default `6`. |
 | `NIMBUS_MAX_DRAINING`         | Container only. Replaced servers kept finishing their responses at once, from `1` to `8`. One more makes the oldest stop now. Default `2`. |

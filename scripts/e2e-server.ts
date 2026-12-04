@@ -43,6 +43,8 @@ const child = Bun.spawn(
       NIMBUS_CONFIG_ROOT: config,
       NIMBUS_TRUSTED_PROXIES: "127.0.0.1, ::1",
       NIMBUS_OPEN_VSX_URL: `http://127.0.0.1:${openVsx.port}`,
+      // Words inside files are indexed from the start, not after the usual wait.
+      NIMBUS_CONTENT_INDEX_DELAY_MS: "0",
     },
   },
 );
