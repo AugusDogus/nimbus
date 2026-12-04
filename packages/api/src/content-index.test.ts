@@ -134,6 +134,13 @@ describe("ContentIndex", () => {
     expect(writer.paths()).toEqual(["locked.docx"]);
   });
 
+  it("gives back a file's stored text by id, for embedding it", () => {
+    writer.write([doc("a.txt", "Budget for Sam"), doc("b.txt", "")]);
+    expect(writer.text(writer.get("a.txt")?.id ?? 0)).toBe("Budget for Sam");
+    expect(writer.text(writer.get("b.txt")?.id ?? 0)).toBeNull();
+    expect(writer.text(999)).toBeNull();
+  });
+
   it("forgets a file, or a folder and everything in it", () => {
     writer.write([
       doc("Old/a.txt", "gone"),

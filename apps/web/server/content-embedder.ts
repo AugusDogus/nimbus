@@ -1,6 +1,8 @@
 import path from "node:path";
 import type { Subprocess } from "bun";
+import type { VectorModel } from "@nimbus/api/content-vectors";
 import type { ModelFiles } from "@nimbus/api/semantic-assets";
+import { CHUNKER_VERSION } from "./content-chunks";
 import {
   ContentEmbedProtocol,
   DIMENSIONS,
@@ -273,5 +275,11 @@ function create({
   };
 }
 
+/** The vectors `model` gives, as stored: a new model or passage cutter embeds every file again. */
+const vectorModel = (model: ModelFiles): VectorModel => ({
+  id: `${model.id}+chunks-${CHUNKER_VERSION}`,
+  dimensions: DIMENSIONS,
+});
+
 export type ContentEmbedder = ReturnType<typeof create>;
-export const ContentEmbedder = { create } as const;
+export const ContentEmbedder = { create, vectorModel } as const;

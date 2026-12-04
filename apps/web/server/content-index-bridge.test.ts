@@ -4,11 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { ContentIndex } from "@nimbus/api/content-index";
 import { ContentQuery } from "@nimbus/api/content-query";
+import { ContentVectors } from "@nimbus/api/content-vectors";
+import { SemanticAssets } from "@nimbus/api/semantic-assets";
 import {
   contentIndexDelayMs,
   createContentIndexBridge,
   type ContentIndexPort,
 } from "./content-index-bridge";
+import { ContentEmbedder } from "./content-embedder";
 import type {
   ContentIndexInbound,
   ContentIndexOutbound,
@@ -36,6 +39,7 @@ function harness() {
     },
     root: () => "/data",
     database: () => "/config/content-index.db",
+    vectors: () => "/config/content-vectors.db",
     delayMs: 1000,
     restartMs: 5000,
     log: {
@@ -77,7 +81,12 @@ describe("content index bridge", () => {
     bridge.relocated("Old", "New");
     bridge.rescan();
     expect(posted[0]).toEqual([
-      { type: "start", root: "/data", database: "/config/content-index.db" },
+      {
+        type: "start",
+        root: "/data",
+        database: "/config/content-index.db",
+        vectors: "/config/content-vectors.db",
+      },
       { type: "changed", path: "/data/a.txt" },
       { type: "relocated", from: "Old", to: "New" },
       { type: "rescan" },
@@ -111,6 +120,25 @@ describe("content index bridge", () => {
     bridge.changed("/data/after.txt");
     expect(posted[1]?.at(-1)).toEqual({ type: "stop" });
   });
+
+  it("logs what search by meaning did, and why it is off", () => {
+    const { bridge, ports, timers, logged } = harness();
+    bridge.start();
+    timers[0]?.run();
+    const tell = (data: ContentIndexOutbound) =>
+      ports[0]?.onmessage?.(new MessageEvent("message", { data }));
+    tell({
+      type: "embedded",
+      report: { files: 12, chunks: 30, elapsedMs: 500 },
+    });
+    tell({ type: "embedding-failed", message: "it broke" });
+    tell({ type: "meaning-off", reason: "no model here" });
+    expect(logged).toEqual([
+      "Nimbus embedded the text of 12 files in 500 ms for search by meaning; it holds 30 passages.",
+      "Nimbus could not update search by meaning: it broke. Search inside files still finds files by their words.",
+      "Search inside files matches words only: no model here.",
+    ]);
+  });
 });
 
 describe("content index worker", () => {
@@ -126,9 +154,15 @@ describe("content index worker", () => {
     );
     try {
       const crawled = Promise.withResolvers<ContentIndexOutbound>();
-      worker.onmessage = (event: MessageEvent<ContentIndexOutbound>) =>
-        crawled.resolve(event.data);
-      worker.postMessage({ type: "start", root, database });
+      worker.onmessage = (event: MessageEvent<ContentIndexOutbound>) => {
+        if (event.data.type === "crawled") crawled.resolve(event.data);
+      };
+      worker.postMessage({
+        type: "start",
+        root,
+        database,
+        vectors: path.join(directory, "content-vectors.db"),
+      });
       expect(await crawled.promise).toMatchObject({
         type: "crawled",
         report: { files: 1, read: 1, crawled: true },
@@ -151,6 +185,75 @@ describe("content index worker", () => {
     }
   });
 });
+
+const extension = SemanticAssets.sqliteVec();
+const model = SemanticAssets.model();
+
+describe.skipIf(extension === null || model === null)(
+  "content index worker with search by meaning (run scripts/semantic-assets.sh)",
+  () => {
+    it("embeds what it reads into the vector store, nearest to a search that means the same", async () => {
+      if (!extension || !model) return;
+      const directory = mkdtempSync(path.join(tmpdir(), "nimbus-meaning-"));
+      const root = path.join(directory, "data");
+      mkdirSync(root);
+      writeFileSync(
+        path.join(root, "notes.md"),
+        "The rent is due on the first of the month.",
+      );
+      writeFileSync(
+        path.join(root, "recipe.md"),
+        "Whisk two eggs with flour and milk for pancakes.",
+      );
+      const database = path.join(directory, "content-index.db");
+      const vectors = path.join(directory, "content-vectors.db");
+      const worker = new Worker(
+        new URL("./content-index.worker.ts", import.meta.url),
+        { type: "module" },
+      );
+      const embedder = ContentEmbedder.create({
+        model,
+        threads: 1,
+        priority: "normal",
+      });
+      try {
+        const embedded = Promise.withResolvers<ContentIndexOutbound>();
+        worker.onmessage = (event: MessageEvent<ContentIndexOutbound>) => {
+          if (event.data.type === "embedded") embedded.resolve(event.data);
+        };
+        worker.postMessage({ type: "start", root, database, vectors });
+        expect(await embedded.promise).toMatchObject({
+          type: "embedded",
+          report: { files: 2, chunks: 2 },
+        });
+        const stopped = Promise.withResolvers<ContentIndexOutbound>();
+        worker.onmessage = (event: MessageEvent<ContentIndexOutbound>) => {
+          if (event.data.type === "stopped") stopped.resolve(event.data);
+        };
+        worker.postMessage({ type: "stop" });
+        await stopped.promise;
+        const query = await embedder.query("paying for the flat", 60_000);
+        if (query.type !== "done") throw new Error(query.message);
+        const reader = ContentVectors.openReader(
+          { file: vectors, contentIndex: database, extension },
+          ContentEmbedder.vectorModel(model),
+        );
+        if (!reader) throw new Error("No vector store");
+        const found = reader.nearest(
+          query.value,
+          { root: "", scope: { type: "all" } },
+          2,
+        );
+        reader.close();
+        expect(found.map((hit) => hit.path)).toEqual(["notes.md", "recipe.md"]);
+      } finally {
+        embedder.close();
+        worker.terminate();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }, 120_000);
+  },
+);
 
 describe("contentIndexDelayMs", () => {
   const previous = process.env.NIMBUS_CONTENT_INDEX_DELAY_MS;

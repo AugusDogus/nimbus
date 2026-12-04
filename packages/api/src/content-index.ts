@@ -227,6 +227,9 @@ function openWriter(file: string) {
   const getMeta = db.query<{ value: string }, [string]>(
     "SELECT value FROM content_meta WHERE key = ?",
   );
+  const textOf = db.query<{ z: Uint8Array }, [number]>(
+    "SELECT z FROM content_text WHERE id = ?",
+  );
   const setMeta = db.query(
     "INSERT INTO content_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
   );
@@ -314,6 +317,11 @@ function openWriter(file: string) {
         )
         .all()
         .map((row) => row.path),
+    /** The text stored for the file `id`, or null when it has none (or is no longer indexed). */
+    text: (id: number) => {
+      const row = textOf.get(id);
+      return row ? decompress(row.z) : null;
+    },
     meta: (key: string) => getMeta.get(key)?.value ?? null,
     setMeta: (key: string, value: string) => void setMeta.run(key, value),
     /** Merge the word index's segments, after a crawl, so searches read fewer of them. */

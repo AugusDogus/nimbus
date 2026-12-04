@@ -18,6 +18,8 @@ export type ContentIndexBridgeOptions = {
   spawn: () => ContentIndexPort;
   root: () => string;
   database: () => string;
+  /** The vector store's database file, for search by meaning. */
+  vectors: () => string;
   /** Wait after the server starts before indexing, so startup has the disk to itself. */
   delayMs?: number;
   /** How soon a worker that failed is started again. */
@@ -71,6 +73,21 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
             `Nimbus could not update the index of words inside files: ${message.message}. Searching by name is unaffected; it tries again with the next change and at the next disk check.`,
           );
           return;
+        case "embedded":
+          log.info(
+            `Nimbus embedded the text of ${message.report.files} files in ${message.report.elapsedMs} ms for search by meaning; it holds ${message.report.chunks} passages.`,
+          );
+          return;
+        case "embedding-failed":
+          log.error(
+            `Nimbus could not update search by meaning: ${message.message}. Search inside files still finds files by their words.`,
+          );
+          return;
+        case "meaning-off":
+          log.info(
+            `Search inside files matches words only: ${message.reason}.`,
+          );
+          return;
         case "stopped":
           started.terminate();
           return;
@@ -88,6 +105,7 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
       type: "start",
       root: options.root(),
       database: options.database(),
+      vectors: options.vectors(),
     });
   }
 
@@ -132,6 +150,10 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
 export const contentIndexFile = () =>
   path.join(getConfigRoot(), "content-index.db");
 
+/** The vector store's database file, beside the content index. */
+export const contentVectorsFile = () =>
+  path.join(getConfigRoot(), "content-vectors.db");
+
 /**
  * How long after startup the content indexer starts: `NIMBUS_CONTENT_INDEX_DELAY_MS`, from 0 to
  * an hour, by default 15 seconds. Other values use the default.
@@ -150,6 +172,7 @@ const server = createContentIndexBridge({
     }),
   root: getDataRoot,
   database: contentIndexFile,
+  vectors: contentVectorsFile,
 });
 
 /** Start indexing the words inside files, after a delay. */

@@ -227,10 +227,15 @@ const post = (message: ContentIndexInbound) => worker.postMessage(message);
 const crawled = Promise.withResolvers<ContentIndexOutbound>();
 worker.onmessage = (event: MessageEvent<ContentIndexOutbound>) => {
   if (event.data.type === "failed") console.error(event.data.message);
-  else crawled.resolve(event.data);
+  else if (event.data.type === "crawled") crawled.resolve(event.data);
 };
 const crawlStarted = performance.now();
-post({ type: "start", root, database });
+post({
+  type: "start",
+  root,
+  database,
+  vectors: path.join(path.dirname(database), "content-vectors.db"),
+});
 const report = await crawled.promise;
 const crawlMs = performance.now() - crawlStarted;
 clearInterval(lagTimer);
