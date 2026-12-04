@@ -11,7 +11,7 @@ import {
   ContentVectors,
   type ContentVectorsReader,
 } from "@nimbus/api/content-vectors";
-import { SemanticAssets } from "@nimbus/api/semantic-assets";
+import { SemanticAssets, type ModelFiles } from "@nimbus/api/semantic-assets";
 import {
   applyChange,
   crawl,
@@ -48,6 +48,8 @@ const content = () => (contentReader ??= ContentIndex.openReader(contentFile));
 let vectorsFile = "";
 let vectorsReader: ContentVectorsReader | null = null;
 let queryVectors: QueryVectors | null = null;
+/** Found once: they are part of the image, or installed by hand before a restart. */
+let assets: { extension: string; model: ModelFiles } | null = null;
 let meaningOff = false;
 
 /**
@@ -56,13 +58,17 @@ let meaningOff = false;
  */
 function meaningTools() {
   if (meaningOff) return null;
-  const dir = SemanticAssets.dir();
-  const extension = SemanticAssets.sqliteVec(dir);
-  const model = SemanticAssets.model(dir);
-  if (extension === null || model === null) {
-    meaningOff = true;
-    return null;
+  if (assets === null) {
+    const dir = SemanticAssets.dir();
+    const extension = SemanticAssets.sqliteVec(dir);
+    const model = SemanticAssets.model(dir);
+    if (extension === null || model === null) {
+      meaningOff = true;
+      return null;
+    }
+    assets = { extension, model };
   }
+  const { extension, model } = assets;
   try {
     vectorsReader ??= ContentVectors.openReader(
       { file: vectorsFile, contentIndex: contentFile, extension },
