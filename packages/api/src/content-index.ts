@@ -139,6 +139,17 @@ function filterSql(filter: ContentFilter, params: string[]) {
   return `${root} AND ${scope}`;
 }
 
+export const ContentFilter = {
+  /**
+   * SQL limiting `content_doc d` to the filter, its parameters pushed onto `params`. Other
+   * stores over the same files (content-vectors.ts) attach this index and filter with it.
+   */
+  sql: filterSql,
+  /** Whether the filter admits every file, so a scan needs no list of the files it may see. */
+  everything: (filter: ContentFilter) =>
+    filter.root === "" && filter.scope.type === "all",
+} as const;
+
 /** Text compressed as stored, and back. */
 const compress = (text: string) =>
   Bun.zstdCompressSync(Buffer.from(text), { level: 3 });
