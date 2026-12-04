@@ -20,7 +20,8 @@
     "typecheck": "turbo typecheck typecheck:root",
     "typecheck:root": "bun node_modules/typescript7/bin/tsc --noEmit",
     "bench:files": "bun apps/web/server/bench/files-bench.ts",
-    "bench:search": "bun apps/web/server/bench/search-bench.ts"
+    "bench:search": "bun apps/web/server/bench/search-bench.ts",
+    "bench:content": "bun apps/web/server/bench/content-bench.ts"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0",
