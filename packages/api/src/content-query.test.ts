@@ -43,6 +43,13 @@ describe("ContentQuery.match", () => {
       '"near" "or" "deposit" "plan"*',
     );
   });
+
+  it("asks for any of the words, for ranking beside meaning", () => {
+    const query = ContentQuery.parse('NEAR OR "deposit" plan');
+    expect(query && ContentQuery.matchAny(query)).toBe(
+      '"near" OR "or" OR "deposit" OR "plan"*',
+    );
+  });
 });
 
 describe("ContentQuery.snippet", () => {

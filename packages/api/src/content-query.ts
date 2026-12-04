@@ -53,19 +53,27 @@ function parse(typed: string): ContentQuery | null {
   return { words: kept, prefix: typing && last.length >= PREFIX_FROM };
 }
 
-/**
- * The query in FTS5's syntax: each word quoted, so nothing typed is read as an operator, and
- * all of them required.
- */
+/** Each word in FTS5's syntax: quoted, so nothing typed is read as an operator. */
+const terms = (query: ContentQuery) =>
+  query.words.map((word, index) => {
+    const quoted = `"${word.replaceAll('"', '""')}"`;
+    return query.prefix && index === query.words.length - 1
+      ? `${quoted}*`
+      : quoted;
+  });
+
+/** The query in FTS5's syntax, all of its words required. */
 function match(query: ContentQuery) {
-  return query.words
-    .map((word, index) => {
-      const quoted = `"${word.replaceAll('"', '""')}"`;
-      return query.prefix && index === query.words.length - 1
-        ? `${quoted}*`
-        : quoted;
-    })
-    .join(" ");
+  return terms(query).join(" ");
+}
+
+/**
+ * The query in FTS5's syntax with any of its words enough, for ranking files by words beside
+ * their meaning (content-fusion.ts): BM25 weighs each word by how rare it is, so a file with
+ * the telling words ranks first even without the common ones.
+ */
+function matchAny(query: ContentQuery) {
+  return terms(query).join(" OR ");
 }
 
 /** Whether a folded word of the text matches word `index` of the query. */
@@ -139,4 +147,4 @@ function snippet(text: string, query: ContentQuery): ContentSnippet {
   };
 }
 
-export const ContentQuery = { parse, match, snippet } as const;
+export const ContentQuery = { parse, match, matchAny, snippet } as const;

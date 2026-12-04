@@ -76,6 +76,35 @@ describe("ContentIndex", () => {
     });
   });
 
+  it("finds files having any of the words, those with rarer words first, and says which have any", () => {
+    writer.write([
+      doc("a.txt", "the rent and the rent again"),
+      doc("b.txt", "the deposit"),
+      doc("c.txt", "nothing here"),
+      doc("d.txt", "the end"),
+    ]);
+    const query = ContentQuery.parse("rent deposit the ");
+    const reader = ContentIndex.openReader(file);
+    if (!query || !reader) throw new Error("No query or index");
+    try {
+      const found = reader.search(query, everywhere, 10, 0, "any");
+      expect(found.total).toBe(3);
+      expect(
+        found.hits
+          .map((hit) => hit.path)
+          .slice(0, 2)
+          .sort(),
+      ).toEqual(["a.txt", "b.txt"]);
+      expect(found.hits.at(-1)?.path).toBe("d.txt");
+      expect(reader.search(query, everywhere, 10, 0).total).toBe(0);
+      const ids = ["b.txt", "c.txt"].map((each) => writer.get(each)?.id ?? 0);
+      expect(reader.matching(query, ids)).toEqual(new Set([ids[0] ?? 0]));
+      expect(reader.matching(query, [])).toEqual(new Set());
+    } finally {
+      reader.close();
+    }
+  });
+
   it("matches words the last typed word begins", () => {
     writer.write([doc("a.txt", "deposited on Friday")]);
     expect(search("depos").paths).toEqual(["a.txt"]);

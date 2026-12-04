@@ -356,17 +356,23 @@ function openReader(file: string) {
 
   return {
     /**
-     * Files whose text has every word of `query`, inside `filter`, best first by BM25, and how
-     * many there are there in all. The filter applies before ranking, counting and paging.
+     * Files whose text has every word of `query` (or, with `words: "any"`, any of them), inside
+     * `filter`, best first by BM25, and how many there are there in all. The filter applies
+     * before ranking, counting and paging.
      */
     search(
       query: ContentQuery,
       filter: ContentFilter,
       limit: number,
       offset: number,
+      words: "all" | "any" = "all",
     ): { hits: ContentHit[]; total: number } {
       if (!ready()) return { hits: [], total: 0 };
-      const params: string[] = [ContentQuery.match(query)];
+      const params: string[] = [
+        words === "all"
+          ? ContentQuery.match(query)
+          : ContentQuery.matchAny(query),
+      ];
       const where = `content_fts MATCH ? AND ${filterSql(filter, params)}`;
       const from =
         "FROM content_fts JOIN content_doc d ON d.id = content_fts.rowid";
@@ -380,6 +386,16 @@ function openReader(file: string) {
          ORDER BY bm25(content_fts), d.id LIMIT ${Math.trunc(limit)} OFFSET ${Math.trunc(offset)}`,
       ).all(...params);
       return { hits, total };
+    },
+    /** Which of the files `ids` have any word of `query`. */
+    matching(query: ContentQuery, ids: readonly number[]): Set<number> {
+      if (!ready() || ids.length === 0) return new Set();
+      const found = db
+        .query<{ id: number }, (string | number)[]>(
+          `SELECT rowid AS id FROM content_fts WHERE content_fts MATCH ? AND rowid IN (${ids.map(() => "?").join(", ")})`,
+        )
+        .all(ContentQuery.matchAny(query), ...ids);
+      return new Set(found.map((row) => row.id));
     },
     /**
      * The snippet of the file `id` for `query`, or null when that id is no longer the file at
