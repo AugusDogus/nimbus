@@ -45,6 +45,8 @@
     "./search-scan-pool": "./src/search-scan-pool.ts",
     "./search-crawler": "./src/search-crawler.ts",
     "./search-service": "./src/search-service.ts",
+    "./content-index": "./src/content-index.ts",
+    "./content-query": "./src/content-query.ts",
     "./file-content": "./src/file-content.ts",
     "./mcp-scope": "./src/mcp-scope.ts",
     "./mcp-tool": "./src/mcp-tool.ts",
