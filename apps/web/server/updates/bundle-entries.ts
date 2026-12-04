@@ -10,4 +10,6 @@ export const BUNDLE_ENTRIES = [
   "server/file-watch.thread.ts",
   "server/file-hash.thread.ts",
   "server/sqlite-read.child.ts",
+  "server/content-index.worker.ts",
+  "server/content-extract.child.ts",
 ] as const;

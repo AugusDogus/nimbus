@@ -1,0 +1,159 @@
+import path from "node:path";
+import { getDataRoot } from "@nimbus/api/data-root";
+import type {
+  ContentIndexInbound,
+  ContentIndexOutbound,
+} from "./content-index-protocol";
+import { getConfigRoot } from "./storage-paths";
+
+/** What the bridge needs from the indexer worker: a Bun Worker, or a fake in tests. */
+export type ContentIndexPort = {
+  postMessage(message: ContentIndexInbound): void;
+  terminate(): void;
+  onmessage: ((event: MessageEvent<ContentIndexOutbound>) => void) | null;
+  onerror: ((event: ErrorEvent) => void) | null;
+};
+
+export type ContentIndexBridgeOptions = {
+  spawn: () => ContentIndexPort;
+  root: () => string;
+  database: () => string;
+  /** Wait after the server starts before indexing, so startup has the disk to itself. */
+  delayMs?: number;
+  /** How soon a worker that failed is started again. */
+  restartMs?: number;
+  /**
+   * The server's event loop is checked every `intervalMs`; a tick later than `thresholdMs`
+   * pauses indexing for `pauseMs`, so a busy server never shares the disk with it.
+   */
+  lag?: { intervalMs: number; thresholdMs: number; pauseMs: number };
+  log?: { info: (line: string) => void; error: (line: string) => void };
+  /** Timers, replaceable in tests. */
+  setTimeout?: (run: () => void, ms: number) => { unref?: () => unknown };
+  setInterval?: (run: () => void, ms: number) => { unref?: () => unknown };
+  now?: () => number;
+};
+
+/**
+ * The content indexer's worker, seen from the server: started a while after startup, told of
+ * watcher events and of Nimbus's own moves, paused while the server's event loop runs late, and
+ * started again if it fails. Events before it starts are covered by its first crawl.
+ */
+export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
+  const {
+    delayMs = 15_000,
+    restartMs = 60_000,
+    lag = { intervalMs: 100, thresholdMs: 50, pauseMs: 2_000 },
+    log = console,
+    setTimeout: later = setTimeout,
+    setInterval: every = setInterval,
+    now = () => performance.now(),
+  } = options;
+  let worker: ContentIndexPort | null = null;
+  let wanted = false;
+  let monitoring = false;
+
+  function spawn() {
+    if (!wanted || worker) return;
+    const started = options.spawn();
+    worker = started;
+    started.onmessage = (event) => {
+      const message = event.data;
+      switch (message.type) {
+        case "crawled":
+          if (message.report.crawled)
+            log.info(
+              `Nimbus read the words of ${message.report.read} of ${message.report.files} files in ${message.report.elapsedMs} ms for search${message.report.removed ? `, and forgot ${message.report.removed} that are gone` : ""}.`,
+            );
+          return;
+        case "failed":
+          log.error(
+            `Nimbus could not update the index of words inside files: ${message.message}. Searching by name is unaffected; it tries again with the next change and at the next disk check.`,
+          );
+          return;
+        case "stopped":
+          started.terminate();
+          return;
+      }
+    };
+    started.onerror = (event) => {
+      log.error(
+        `Nimbus's index of words inside files stopped: ${event.message}. Searching by name is unaffected; it starts again in ${Math.round(restartMs / 1000)} s and picks up where it was.`,
+      );
+      started.terminate();
+      if (worker === started) worker = null;
+      later(spawn, restartMs).unref?.();
+    };
+    started.postMessage({
+      type: "start",
+      root: options.root(),
+      database: options.database(),
+    });
+  }
+
+  function monitor() {
+    if (monitoring) return;
+    monitoring = true;
+    let last = now();
+    every(() => {
+      const at = now();
+      const late = at - last - lag.intervalMs;
+      last = at;
+      if (late > lag.thresholdMs)
+        worker?.postMessage({ type: "pause", ms: lag.pauseMs });
+    }, lag.intervalMs).unref?.();
+  }
+
+  return {
+    /** Start indexing after the startup delay. */
+    start() {
+      if (wanted) return;
+      wanted = true;
+      later(() => {
+        spawn();
+        monitor();
+      }, delayMs).unref?.();
+    },
+    changed: (absolute: string) =>
+      worker?.postMessage({ type: "changed", path: absolute }),
+    relocated: (from: string, to: string) =>
+      worker?.postMessage({ type: "relocated", from, to }),
+    rescan: () => worker?.postMessage({ type: "rescan" }),
+    /** Stop for good, as a draining server does; what was read is written first. */
+    stop() {
+      wanted = false;
+      worker?.postMessage({ type: "stop" });
+      worker = null;
+    },
+  };
+}
+
+/** The content index's database file, beside Nimbus's own database in the config root. */
+export const contentIndexFile = () =>
+  path.join(getConfigRoot(), "content-index.db");
+
+const server = createContentIndexBridge({
+  spawn: () =>
+    new Worker(new URL("./content-index.worker.ts", import.meta.url), {
+      type: "module",
+    }),
+  root: getDataRoot,
+  database: contentIndexFile,
+});
+
+/** Start indexing the words inside files, after a delay. */
+export const ensureContentIndex = () => server.start();
+
+/** End indexing for good, as a draining server does. */
+export const stopContentIndex = () => server.stop();
+
+/** Forward a watcher event, by absolute path. */
+export const notifyContentChange = (absolute: string) =>
+  server.changed(absolute);
+
+/** Nimbus moved the drive path `from` to `to`: the index moves its rows without reading. */
+export const notifyContentMove = (from: string, to: string) =>
+  server.relocated(from, to);
+
+/** The watcher lost events: crawl again. */
+export const requestContentRescan = () => server.rescan();
