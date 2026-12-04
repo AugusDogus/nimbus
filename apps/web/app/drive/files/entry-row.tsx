@@ -18,6 +18,7 @@ import { EntryIcon } from "./file-icons";
 import { FileEntry } from "./types";
 import type { useFileActions } from "./use-file-actions";
 import { EntryShape } from "./entry-shape";
+import { entryGeometry } from "./entry-layout";
 
 type DragProps = {
   draggable: boolean;
@@ -219,7 +220,11 @@ export const EntryRow = memo(function EntryRow({
           : undefined,
     className: classes(
       EntryShape.entry,
-      view === "list" ? EntryShape.listRow : EntryShape.card,
+      view === "grid"
+        ? EntryShape.card
+        : height > entryGeometry.list.height
+          ? EntryShape.tallListRow
+          : EntryShape.listRow,
       "data-arrived:animate-[entry-arrived_1.6s_cubic-bezier(0.23,1,0.32,1)]",
       // Background states are exclusive, so no class merging is needed.
       selected || dropState === "allowed"

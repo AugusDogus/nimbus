@@ -31,6 +31,33 @@ describe("entry layout", () => {
     expect(EntryLayout.rowOf(layout, 3)).toBe(5);
   });
 
+  it("gives a section's list rows its own height, but not its grid cards", () => {
+    const sections = [
+      { title: "Names", entries: entries("n", 1) },
+      { title: "Inside files", entries: entries("t", 2), listHeight: 60 },
+    ];
+    const list = EntryLayout.build(sections, "list", EntryLayout.listTrack);
+    expect(
+      list.rows.map((row) => [
+        row.kind === "header" ? row.title : row.start,
+        row.top,
+        row.height,
+      ]),
+    ).toEqual([
+      ["Names", 0, 16],
+      [0, 28, 48],
+      ["Inside files", 100, 16],
+      [1, 128, 60],
+      [2, 192, 60],
+    ]);
+    expect(list.height).toBe(252);
+    const grid = EntryLayout.build(sections, "grid", {
+      columns: 4,
+      height: 120,
+    });
+    expect(grid.rows.at(-1)).toMatchObject({ kind: "entries", height: 120 });
+  });
+
   it("groups grid cards into rows of the current column count and skips empty sections", () => {
     const layout = EntryLayout.build(
       [

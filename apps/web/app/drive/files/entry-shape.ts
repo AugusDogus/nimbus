@@ -20,6 +20,8 @@ export const EntryShape = {
   entry:
     "w-full rounded-lg text-left [-webkit-touch-callout:none] focus-visible:outline-2 focus-visible:outline-ring",
   listRow: "flex h-12 items-center gap-3 py-3 pl-3 pr-12",
+  /** A list row taller than a name, its icon and columns on the name's line at the top. */
+  tallListRow: "flex h-full items-start gap-3 py-2.5 pl-3 pr-12",
   listIcon: "relative flex size-5 shrink-0 items-center justify-center",
   listName: "min-w-0 truncate text-sm",
   card: "relative flex h-full flex-col overflow-hidden border",

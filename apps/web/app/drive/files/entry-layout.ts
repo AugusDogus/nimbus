@@ -15,6 +15,8 @@ export type EntrySection<T> = {
   entries: readonly T[];
   /** What leads the title: a person's initial, for a section of the items they own. */
   mark?: "person";
+  /** Height of each of its list rows, when they hold more than a name (a line of text under it). */
+  listHeight?: number;
 };
 
 /** How entries lay out across a row: how many per row, and how tall each row is. */
@@ -87,6 +89,10 @@ function build<T>(
       });
       top += entryGeometry.header.height + entryGeometry.header.gap;
     }
+    const height =
+      view === "list" && section.listHeight !== undefined
+        ? section.listHeight
+        : item.height;
     for (let offset = 0; offset < section.entries.length; offset += perRow) {
       if (offset > 0) top += item.gap;
       const count = Math.min(perRow, section.entries.length - offset);
@@ -95,9 +101,9 @@ function build<T>(
         start: entries.length + offset,
         count,
         top,
-        height: item.height,
+        height,
       });
-      top += item.height;
+      top += height;
     }
     for (const entry of section.entries) entries.push(entry);
   }
