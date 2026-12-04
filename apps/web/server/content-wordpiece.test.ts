@@ -58,6 +58,16 @@ describe("WordPiece", () => {
     ]);
   });
 
+  it("says a search is familiar when most of its words are whole words it knows", () => {
+    expect(tiny.familiar("Budget plan!")).toBe(true);
+    // "plans" is two pieces here, so only one of two words is whole.
+    expect(tiny.familiar("budget plans")).toBe(false);
+    expect(tiny.familiar("budget unknowable")).toBe(false);
+    expect(tiny.familiar("budget cafe zzz")).toBe(true);
+    expect(tiny.familiar("unaffable")).toBe(false);
+    expect(tiny.familiar("!!")).toBe(false);
+  });
+
   it("refuses a vocabulary without BERT's markers", () => {
     expect(() => WordPiece.fromVocab("a\nb")).toThrow("[UNK]");
   });
@@ -106,6 +116,19 @@ describe.skipIf(!existsSync(vocab))(
       ["ⅷ ① x²", [100, 100, 1060, 10701]],
     ];
     const model = WordPiece.fromVocab(readFileSync(vocab, "utf8"));
+
+    it("knows plain searches, not codes or made-up words", () => {
+      for (const text of ["dog food", "quarterly budget report", "Sam's rent"])
+        expect({ text, familiar: model.familiar(text) }).toEqual({
+          text,
+          familiar: true,
+        });
+      for (const text of ["quillbcadef", "report-3fa9b2c1", "absentfeedca"])
+        expect({ text, familiar: model.familiar(text) }).toEqual({
+          text,
+          familiar: false,
+        });
+    });
 
     it("gives the ids Hugging Face's tokenizer gives", () => {
       for (const [text, ids] of expected)

@@ -14,6 +14,12 @@ export type Word = { start: number; end: number; ids: number[] };
 export type WordPiece = {
   /** The words of `text`, in order. */
   words: (text: string) => Word[];
+  /**
+   * Whether more than half the words of `text` (punctuation aside) are whole words of the
+   * vocabulary. The model knows little of a search for codes, hashes or names it never saw, cut
+   * into pieces: its vector would find files that say nothing of it.
+   */
+  familiar: (text: string) => boolean;
   cls: number;
   sep: number;
   pad: number;
@@ -143,8 +149,20 @@ function fromVocab(vocab: string): WordPiece {
     return found;
   }
 
+  function familiar(text: string) {
+    let counted = 0;
+    let known = 0;
+    for (const word of words(text)) {
+      if (!/[\p{L}\p{N}]/u.test(text.slice(word.start, word.end))) continue;
+      counted++;
+      if (word.ids.length === 1 && word.ids[0] !== unknown) known++;
+    }
+    return known * 2 > counted;
+  }
+
   return {
     words,
+    familiar,
     cls: special("[CLS]"),
     sep: special("[SEP]"),
     pad: special("[PAD]"),

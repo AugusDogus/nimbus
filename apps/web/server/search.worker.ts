@@ -1,5 +1,6 @@
 // Runs in a Bun Worker, and starts the scan workers large searches use. It
 // may import only packages and the protocol beside it.
+import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import {
@@ -32,6 +33,7 @@ import {
 } from "./search-protocol";
 import { SearchQueue } from "./search-queue";
 import { ContentEmbedder } from "./content-embedder";
+import { WordPiece } from "./content-wordpiece";
 import { createQueryVectors, type QueryVectors } from "./content-query-vectors";
 
 declare const self: Worker;
@@ -49,7 +51,11 @@ let vectorsFile = "";
 let vectorsReader: ContentVectorsReader | null = null;
 let queryVectors: QueryVectors | null = null;
 /** Found once: they are part of the image, or installed by hand before a restart. */
-let assets: { extension: string; model: ModelFiles } | null = null;
+let assets: {
+  extension: string;
+  model: ModelFiles;
+  tokenizer: WordPiece;
+} | null = null;
 let meaningOff = false;
 
 /**
@@ -66,9 +72,13 @@ function meaningTools() {
       meaningOff = true;
       return null;
     }
-    assets = { extension, model };
+    assets = {
+      extension,
+      model,
+      tokenizer: WordPiece.fromVocab(readFileSync(model.vocab, "utf8")),
+    };
   }
-  const { extension, model } = assets;
+  const { extension, model, tokenizer } = assets;
   try {
     vectorsReader ??= ContentVectors.openReader(
       { file: vectorsFile, contentIndex: contentFile, extension },
@@ -102,7 +112,13 @@ function meaningTools() {
         ),
     });
   }
-  return { vectors: vectorsReader, queryVectors };
+  return { vectors: vectorsReader, queryVectors, tokenizer };
+}
+
+/** The tools, for a search whose words the model knows well enough to embed; else null. */
+function meaningFor(text: string) {
+  const tools = meaningTools();
+  return tools?.tokenizer.familiar(text) ? tools : null;
 }
 
 let live: SearchIndex = createSearchIndex(1 << 16);
@@ -288,7 +304,7 @@ async function runNextSearch() {
     answering = id;
     answeringCancelled = false;
     try {
-      const tools = meaningTools();
+      const tools = meaningFor(item.request.text);
       const vector = tools
         ? await tools.queryVectors.vector(item.request.text, item.arrivedAt)
         : null;
@@ -380,7 +396,9 @@ self.onmessage = (event: MessageEvent<SearchInbound>) => {
       return;
     case "content":
       // Its words are embedded while it waits its turn.
-      meaningTools()?.queryVectors.start(message.request.text);
+      meaningFor(message.request.text)?.queryVectors.start(
+        message.request.text,
+      );
       searches.add(message.id, message.caller, {
         kind: "content",
         request: message.request,
