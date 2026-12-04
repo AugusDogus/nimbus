@@ -48,7 +48,10 @@ jobs:
       # The thumbnail and archive tests decode PDFs, videos and archives with the tools the Docker
       # image ships; without them those tests are skipped.
       - name: Install thumbnail decoders
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils ffmpeg libarchive-tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils ffmpeg libarchive-tools libsqlite3-dev
+      # Search by meaning's tests need what the image builds and fetches; without it they are skipped.
+      - name: Build search by meaning's assets
+        run: sh scripts/semantic-assets.sh "$HOME/.cache/nimbus/semantic"
       # Ubuntu 24.04 lets AppArmor refuse unprivileged user namespaces, which
       # apps/web/server/nested-mount.test.ts needs to mount a tmpfs and a bind mount inside a
       # data root. Lifting that for this throwaway VM is the least invasive way to run it:

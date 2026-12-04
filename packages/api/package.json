@@ -13,6 +13,7 @@
     "./server-run": "./src/server-run.ts",
     "./path-locks": "./src/path-locks.ts",
     "./safe-path": "./src/safe-path.ts",
+    "./semantic-assets": "./src/semantic-assets.ts",
     "./staging": "./src/staging.ts",
     "./fs-utils": "./src/fs-utils.ts",
     "./access": "./src/access.ts",
