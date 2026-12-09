@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { TRPCError } from "@trpc/server";
-import sharp from "sharp";
 import type { OpenedDriveFile } from "@nimbus/api/drive-file";
 import { FileKind } from "@/lib/file-kind";
 import { hasThumbnail } from "@/lib/thumbnail-kind";
@@ -25,8 +24,8 @@ import {
 
 /**
  * Posters: one still JPEG per file version, drawn by the thumbnail decoders (bounded FFmpeg and
- * Poppler subprocesses, sharp in process) from a descriptor opened without following symlinks.
- * A poster fits inside `POSTER_MAX` and is never larger than its source; smaller posters are
+ * Poppler subprocesses, sharp in decoder processes) from a descriptor opened without following
+ * symlinks. A poster fits inside `POSTER_MAX` and is never larger than its source; smaller posters are
  * scaled from it. Callers authorize the file first: a render takes a decoder slot.
  */
 export type PosterSource = "video" | "pdf" | "image";
@@ -169,23 +168,19 @@ async function videoMaster(
         height: Math.max(1, Math.round((width * frame.height) / frame.width)),
       };
     }
-    const { data, info } = await sharp(raw, {
-      raw: { width: frame.width + 1, height: frame.height, channels: 4 },
-    })
-      .extract({ left: 0, top: 0, ...frame })
-      .removeAlpha()
-      .resize({
-        ...POSTER_MAX,
-        fit: "inside",
-        withoutEnlargement: true,
-      })
-      .jpeg({ quality: POSTER_QUALITY })
-      .toBuffer({ resolveWithObject: true });
-    return {
-      jpeg: new Uint8Array(data),
-      size: { width: info.width, height: info.height },
-      source,
-    };
+    const drawn = pictureOf(
+      await posterDecoders().decode(
+        {
+          type: "frame",
+          pixels: raw,
+          size: frame,
+          box: POSTER_MAX,
+          encoding: { format: "jpeg", quality: POSTER_QUALITY },
+        },
+        signal,
+      ),
+    );
+    return { ...drawn, source };
   }
   throw new Error("FFmpeg found no video frame to draw.");
 }
