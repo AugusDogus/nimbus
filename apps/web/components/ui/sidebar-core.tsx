@@ -28,6 +28,8 @@ import { fontWeights } from "@/lib/font-weight";
 import { useShape } from "@/lib/shape-context";
 import { useSize, useSizeVariant, typeClass } from "@/lib/size-context";
 import { useIcons } from "@/lib/icon-context";
+import { LearnedWidth } from "@/lib/learned-width";
+import { WidthSnap } from "@/lib/width-snap";
 import { useSurface, SurfaceProvider } from "@/lib/surface-context";
 import { surfaceClasses } from "@/lib/surface-classes";
 import { Button, type ButtonProps } from "@/components/ui/button";
@@ -56,6 +58,8 @@ export const SIDEBAR_MAX_WIDTH = 360;
 export const SIDEBAR_COLLAPSE_SLOP = 56;
 /** How far one arrow-key press on the rail resizes the sidebar (px). */
 export const SIDEBAR_KEYBOARD_STEP = 16;
+/** Where this browser keeps the widths the rail was let go at, to learn the one it snaps to. */
+const SIDEBAR_LEARNED_WIDTH_KEY = "nimbus.learned-width.sidebar";
 
 // ─── Context ─────────────────────────────────────────────────────────────────
 
@@ -1054,7 +1058,8 @@ export interface SidebarRailProps extends HTMLAttributes<HTMLButtonElement> {
 }
 
 /** The grab strip on the sidebar's inner edge, rendered by default inside
- *  the desktop shell: drag it to resize (clamped), click it to collapse, and
+ *  the desktop shell: drag it to resize (clamped, and catching at the width
+ *  it has learned the person lets it go at), click it to collapse, and
  *  its tooltip explains both with the toggle keystroke. Hovering it
  *  brightens the edge border. From the keyboard it is a tab stop while the
  *  sidebar is open: the arrow keys resize, Enter or Space collapses and
@@ -1064,13 +1069,31 @@ const SidebarRail = forwardRef<HTMLButtonElement, SidebarRailProps>(
     const { open, toggleSidebar, setOpen, setWidth, side, setIsResizing } = useSidebar();
     const shortcutKey = useShortcutKey();
     const railRef = useRef<HTMLButtonElement | null>(null);
-    const dragRef = useRef<{ startX: number; startWidth: number; moved: boolean; collapsed: boolean } | null>(null);
+    const dragRef = useRef<{
+      startX: number;
+      startWidth: number;
+      moved: boolean;
+      collapsed: boolean;
+      /** The learned width the edge snaps to, or null while none is learned. */
+      target: number | null;
+      snap: WidthSnap;
+      /** The width the drag last gave the sidebar. */
+      width: number;
+    } | null>(null);
     const [dragging, setDragging] = useState(false);
 
     const onPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
       const panel = railRef.current?.closest('[data-slot="sidebar"]') as HTMLElement | null;
       if (!panel) return;
-      dragRef.current = { startX: event.clientX, startWidth: panel.offsetWidth, moved: false, collapsed: false };
+      dragRef.current = {
+        startX: event.clientX,
+        startWidth: panel.offsetWidth,
+        moved: false,
+        collapsed: false,
+        target: LearnedWidth.of(LearnedWidth.load(SIDEBAR_LEARNED_WIDTH_KEY))?.width ?? null,
+        snap: WidthSnap.start,
+        width: panel.offsetWidth,
+      };
       event.currentTarget.setPointerCapture(event.pointerId);
     };
 
@@ -1090,6 +1113,7 @@ const SidebarRail = forwardRef<HTMLButtonElement, SidebarRailProps>(
       // but keep the drag session alive — pulling back past the threshold
       // re-expands, so an overshoot isn't committed until release.
       if (raw < SIDEBAR_MIN_WIDTH - SIDEBAR_COLLAPSE_SLOP) {
+        drag.snap = WidthSnap.start;
         if (!drag.collapsed) {
           drag.collapsed = true;
           setWidth(`${SIDEBAR_MIN_WIDTH}px`);
@@ -1101,7 +1125,18 @@ const SidebarRail = forwardRef<HTMLButtonElement, SidebarRailProps>(
         drag.collapsed = false;
         setOpen(true);
       }
-      const next = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, raw));
+      // Near the learned width the edge holds there; a rest lets it go (see `WidthSnap`).
+      const step = WidthSnap.follow(
+        drag.snap,
+        raw,
+        drag.target,
+        LearnedWidth.tuning.snapPx,
+        performance.now()
+      );
+      drag.snap = step.snap;
+      if (step.caught) WidthSnap.buzz();
+      const next = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, step.edge));
+      drag.width = next;
       setWidth(`${next}px`);
     };
 
@@ -1113,6 +1148,14 @@ const SidebarRail = forwardRef<HTMLButtonElement, SidebarRailProps>(
       setIsResizing(false);
       // A press that never turned into a drag is the collapse click.
       if (drag && !drag.moved) toggleSidebar();
+      // A drag let go open is one sample of the width the person likes; a collapse is not.
+      if (drag?.moved && !drag.collapsed) {
+        const samples = LearnedWidth.load(SIDEBAR_LEARNED_WIDTH_KEY);
+        LearnedWidth.save(
+          SIDEBAR_LEARNED_WIDTH_KEY,
+          LearnedWidth.record(samples, Math.round(drag.width), Date.now())
+        );
+      }
     };
 
     // A cancelled pointer (touch interruption, capture loss) ends the drag

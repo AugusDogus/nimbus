@@ -38,6 +38,50 @@ async function dragRail(page: Page, by: number) {
   await page.mouse.move(x + by, y, { steps: 8 });
 }
 
+const learnedKey = "nimbus.learned-width.sidebar";
+
+/** The widths the rail was let go at, as this browser keeps them. */
+const learnedSidebarWidths = (page: Page) =>
+  page.evaluate((key) => {
+    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return Array.isArray(stored)
+      ? stored.map((sample: { width: number }) => sample.width)
+      : [];
+  }, learnedKey);
+
+/** Stores let-gos at `widths`, a minute apart, before the page loads. */
+async function seedSidebarWidths(page: Page, widths: readonly number[]) {
+  const now = Date.now();
+  const samples = widths.map((width, i) => ({
+    width,
+    at: now - (widths.length - i) * 60_000,
+  }));
+  await page.addInitScript(
+    ([key, value]) => {
+      if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+    },
+    [learnedKey, JSON.stringify(samples)] as const,
+  );
+}
+
+/**
+ * Presses the rail; `handTo` then moves the pointer to where the sidebar would be `width` px wide
+ * if it simply followed, in `steps` pointer moves.
+ */
+async function pressRail(page: Page) {
+  const box = await rail(page).boundingBox();
+  if (!box) throw new Error("The sidebar's rail is not on the page.");
+  const from = await columnWidth(page);
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  return {
+    handTo: (width: number, steps = 4) =>
+      page.mouse.move(x + width - from, y, { steps }),
+  };
+}
+
 test.describe("the sidebar's rail", () => {
   test.beforeEach(({ isMobile }) => {
     test.skip(isMobile, "Phones keep the sidebar in a drawer, without a rail.");
@@ -140,6 +184,67 @@ test.describe("the sidebar's rail", () => {
     await expect(column(page)).toHaveAttribute("data-state", "collapsed");
     await page.locator("body").press("[");
     await expect(column(page)).toHaveAttribute("data-state", "expanded");
+  });
+
+  test("it learns the width it is let go at, holds there while dragged near, and lets go after a rest", async ({
+    page,
+  }) => {
+    await home(page);
+    // Three let-gos at 300 px, apart enough that none corrects the one before.
+    for (let release = 0; release < 3; release++) {
+      if (release > 0) await page.waitForTimeout(2100);
+      const drag = await pressRail(page);
+      await drag.handTo(360);
+      await drag.handTo(300);
+      await page.mouse.up();
+      await expect.poll(() => columnWidth(page)).toBe(300);
+    }
+    expect(await learnedSidebarWidths(page)).toEqual([300, 300, 300]);
+
+    // Apart from the last let-go, so this drag's adds to the history rather than correcting it.
+    await page.waitForTimeout(2100);
+    // Moves out of the zone go in one step: a pause in it would let the snap go.
+    const drag = await pressRail(page);
+    await drag.handTo(340, 1);
+    await expect.poll(() => columnWidth(page)).toBe(340);
+    // Within 10 px of the learned width it holds there, from either side.
+    await drag.handTo(306);
+    await expect.poll(() => columnWidth(page)).toBe(300);
+    await drag.handTo(285, 1);
+    await expect.poll(() => columnWidth(page)).toBe(285);
+    await drag.handTo(293);
+    await expect.poll(() => columnWidth(page)).toBe(300);
+    // A rest in the zone lets go: the edge then follows the hand from where it held.
+    await page.waitForTimeout(450);
+    await drag.handTo(297, 1);
+    await expect.poll(() => columnWidth(page)).toBe(304);
+    // For the rest of the drag it never catches again.
+    await drag.handTo(296, 1);
+    await expect.poll(() => columnWidth(page)).toBe(303);
+    await page.mouse.up();
+    await expect
+      .poll(() => learnedSidebarWidths(page))
+      .toEqual([300, 300, 300, 303]);
+  });
+
+  test("resizing from the keyboard never snaps, and is not learned", async ({
+    page,
+  }) => {
+    await seedSidebarWidths(page, [300, 300, 300]);
+    await home(page);
+    await rail(page).focus();
+    for (let press = 0; press < 3; press++)
+      await page.keyboard.press("ArrowRight");
+    await expect.poll(() => columnWidth(page)).toBe(304);
+    await page.keyboard.press("ArrowLeft");
+    await expect.poll(() => columnWidth(page)).toBe(288);
+    expect(await learnedSidebarWidths(page)).toEqual([300, 300, 300]);
+    // A drag near it still snaps.
+    const drag = await pressRail(page);
+    await drag.handTo(270);
+    await drag.handTo(294);
+    await expect.poll(() => columnWidth(page)).toBe(300);
+    await page.mouse.up();
   });
 
   test("the header's search stays centred on the window at every width", async ({
