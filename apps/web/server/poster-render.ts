@@ -246,10 +246,9 @@ async function pdfMaster(
     ),
   );
   const jpeg = await PdfRender.page(file, 1, width, signal);
-  const metadata = await sharp(jpeg).metadata();
   return {
     jpeg: new Uint8Array(jpeg),
-    size: { width: metadata.width, height: metadata.height },
+    size: await sizeOf(jpeg, signal),
     source: {
       width: Math.max(1, Math.round(page.width)),
       height: Math.max(1, Math.round(page.height)),
@@ -306,15 +305,38 @@ async function master(
   }
 }
 
-/** `jpeg`, a largest poster, scaled to at most `width` pixels wide; never enlarged. */
-async function scaled(jpeg: Uint8Array<ArrayBuffer>, width: number) {
-  if ((await sharp(jpeg).metadata()).width <= width) return jpeg;
-  return new Uint8Array(
-    await sharp(jpeg)
-      .resize({ width, withoutEnlargement: true })
-      .jpeg({ quality: POSTER_QUALITY })
-      .toBuffer(),
+/** The stored size of the image `bytes`, read by a decoder process. */
+async function sizeOf(bytes: Uint8Array, signal: AbortSignal) {
+  const reply = await posterDecoders().decode(
+    { type: "header", input: { type: "bytes", bytes } },
+    signal,
   );
+  if (reply.type !== "header") throw decodeError(reply);
+  return { width: reply.header.width, height: reply.header.height };
+}
+
+/**
+ * `jpeg`, a largest poster, scaled to at most `width` pixels wide; never enlarged. A PDF's
+ * largest poster is Poppler's output, so it is decoded in a decoder process like any image.
+ */
+async function scaled(
+  jpeg: Uint8Array<ArrayBuffer>,
+  width: number,
+  signal: AbortSignal,
+) {
+  if ((await sizeOf(jpeg, signal)).width <= width) return jpeg;
+  return pictureOf(
+    await posterDecoders().decode(
+      {
+        type: "poster",
+        input: { type: "bytes", bytes: jpeg },
+        // A largest poster is never taller than this, so only its width bounds it.
+        box: { width, height: POSTER_MAX.height },
+        quality: POSTER_QUALITY,
+      },
+      signal,
+    ),
+  ).jpeg;
 }
 
 export const PosterRender = {

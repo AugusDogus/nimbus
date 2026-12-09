@@ -554,7 +554,7 @@ async function answerFor(
           request.signal,
         );
         if (!big.ok || width === LARGEST) return big;
-        const jpeg = await PosterRender.scaled(big.jpeg, width);
+        const jpeg = await PosterRender.scaled(big.jpeg, width, request.signal);
         await store(name, jpeg);
         return { ok: true, jpeg };
       },
