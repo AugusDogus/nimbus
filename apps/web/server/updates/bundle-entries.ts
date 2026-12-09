@@ -13,4 +13,5 @@ export const BUNDLE_ENTRIES = [
   "server/content-index.worker.ts",
   "server/content-extract.child.ts",
   "server/content-embed.child.ts",
+  "server/thumbnail-decode.child.ts",
 ] as const;

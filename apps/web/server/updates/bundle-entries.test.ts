@@ -33,3 +33,16 @@ test("every worker the server starts is a bundle entry", async () => {
   const entries: readonly string[] = BUNDLE_ENTRIES;
   for (const worker of started) expect(entries).toContain(worker);
 });
+
+test("every child process script the server starts is a bundle entry", async () => {
+  // Child scripts are spawned by path, which no import reaches: without an entry, the bundle
+  // drops the packages only they use.
+  const children = (
+    await readdir(path.join(web, "server"), { recursive: true })
+  )
+    .filter((file) => file.endsWith(".child.ts"))
+    .map((file) => path.join("server", file));
+  expect(children.length).toBeGreaterThan(0);
+  const entries: readonly string[] = BUNDLE_ENTRIES;
+  for (const child of children) expect(entries).toContain(child);
+});
