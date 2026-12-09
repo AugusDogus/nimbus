@@ -161,7 +161,10 @@ test.describe("the sidebar's rail", () => {
     // A tab stop while the sidebar is open: the arrow keys resize it, within the rail's bounds.
     await expect(rail(page)).toHaveAttribute("tabindex", "0");
     await rail(page).focus();
+    await expect(page.getByText("to resize")).toBeVisible();
     await page.keyboard.press("ArrowRight");
+    // Resizing hides the tooltip, as a drag does: it would trail the edge for a moment, over it.
+    await expect(page.getByText("to resize")).toBeHidden();
     await page.keyboard.press("ArrowRight");
     await expect.poll(() => columnWidth(page)).toBe(288);
     await page.keyboard.press("ArrowLeft");

@@ -1081,6 +1081,12 @@ const SidebarRail = forwardRef<HTMLButtonElement, SidebarRailProps>(
       width: number;
     } | null>(null);
     const [dragging, setDragging] = useState(false);
+    // Resizing from the keys hides the tooltip too, until the rail loses
+    // focus. A step outward moves the rail past the column, which springs
+    // after it, and the tooltip stops tracking a fully clipped rail for up
+    // to a second: it would hang where the rail was, over the edge and in
+    // the way of a drag.
+    const [steppedByKey, setSteppedByKey] = useState(false);
 
     const onPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
       const panel = railRef.current?.closest('[data-slot="sidebar"]') as HTMLElement | null;
@@ -1179,6 +1185,7 @@ const SidebarRail = forwardRef<HTMLButtonElement, SidebarRailProps>(
       const step = event.key === grow ? SIDEBAR_KEYBOARD_STEP : -SIDEBAR_KEYBOARD_STEP;
       const next = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, panel.offsetWidth + step));
       setWidth(`${next}px`);
+      setSteppedByKey(true);
     };
 
     // Enter or Space (a click with no pointer press behind it, detail 0):
@@ -1201,7 +1208,7 @@ const SidebarRail = forwardRef<HTMLButtonElement, SidebarRailProps>(
         side={side === "left" ? "right" : "left"}
         sideOffset={8}
         followCursor="y"
-        forceOpen={dragging ? false : tooltipOpen}
+        forceOpen={dragging || steppedByKey ? false : tooltipOpen}
         content={
           // The flex column escapes the tooltip surface's text-box trim, so
           // BOTH lines re-apply it and the gap alone carries the line rhythm
@@ -1231,6 +1238,7 @@ const SidebarRail = forwardRef<HTMLButtonElement, SidebarRailProps>(
           aria-label="Resize or collapse sidebar"
           tabIndex={open ? 0 : -1}
           onKeyDown={onKeyDown}
+          onBlur={() => setSteppedByKey(false)}
           onClick={onClick}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
