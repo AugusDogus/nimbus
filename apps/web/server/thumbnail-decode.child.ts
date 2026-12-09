@@ -1,6 +1,6 @@
 /**
- * Draws thumbnails of untrusted images with sharp, as a long-lived child process the server's
- * decoder pool (thumbnail-decoders.ts) starts under prlimit:
+ * Decodes untrusted images with sharp (thumbnails, posters, headers), as a long-lived child
+ * process the server's decoder pools (thumbnail-decoders.ts) start under prlimit:
  * `bun thumbnail-decode.child.ts <thumbnail size> <max input pixels>`. It answers one request
  * frame on stdin with one reply frame on stdout (thumbnail-frames.ts), in order, and exits when
  * stdin closes. A hostile image can only crash, stall or exhaust this process, which the pool
@@ -54,6 +54,25 @@ async function answer(request: DecodeRequest): Promise<DecodeReply> {
             : 1,
         exif: exif ?? null,
       },
+    };
+  }
+  if (request.type === "poster") {
+    const image = sharp(source(request.input), options);
+    const { width, height, orientation } = await image.metadata();
+    // EXIF orientations 5 to 8 turn the image a quarter.
+    const turned = (orientation ?? 1) >= 5;
+    const { data, info } = await image
+      .rotate()
+      .resize({ ...request.box, fit: "inside", withoutEnlargement: true })
+      .flatten({ background: "#ffffff" })
+      .jpeg({ quality: request.quality })
+      .timeout({ seconds: 10 })
+      .toBuffer({ resolveWithObject: true });
+    return {
+      type: "picture",
+      bytes: data,
+      size: { width: info.width, height: info.height },
+      source: turned ? { width: height, height: width } : { width, height },
     };
   }
   const webp = await sharp(source(request), options)

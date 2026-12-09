@@ -4,6 +4,9 @@
  * Kept apart from the decoders' pool so the child loads only this and sharp.
  */
 
+/** A size in pixels. */
+export type Dimensions = { width: number; height: number };
+
 /** An image a decoder reads: a file by its path, or bytes in memory. */
 export type ImageInput =
   | { type: "path"; path: string }
@@ -13,7 +16,12 @@ export type ImageInput =
 export type DecodeRequest =
   | ImageInput
   /** The image's size, orientation and EXIF, read from its header without decoding pixels. */
-  | { type: "header"; input: ImageInput };
+  | { type: "header"; input: ImageInput }
+  /**
+   * A JPEG of the image turned by its EXIF orientation, flattened onto white, fit inside `box`
+   * and never enlarged.
+   */
+  | { type: "poster"; input: ImageInput; box: Dimensions; quality: number };
 
 /** What an image's header says. */
 export type ImageHeader = {
@@ -30,12 +38,20 @@ export type ImageHeader = {
 export type DecodeReply =
   | { type: "thumbnail"; webp: Uint8Array }
   | { type: "header"; header: ImageHeader }
+  /** An encoded picture, its size, and the size of what it was drawn from once turned upright. */
+  | { type: "picture"; bytes: Uint8Array; size: Dimensions; source: Dimensions }
   /** libvips stopped at its own deadline. */
   | { type: "timeout"; message: string }
   | { type: "failed"; message: string };
 
-const requestTypes = { path: 1, bytes: 2, header: 3 } as const;
-const replyTypes = { thumbnail: 1, timeout: 2, failed: 3, header: 4 } as const;
+const requestTypes = { path: 1, bytes: 2, header: 3, poster: 4 } as const;
+const replyTypes = {
+  thumbnail: 1,
+  timeout: 2,
+  failed: 3,
+  header: 4,
+  picture: 5,
+} as const;
 const inputTypes = { path: 1, bytes: 2 } as const;
 
 function frame(type: number, payload: Uint8Array) {
@@ -82,8 +98,20 @@ function parseInput(payload: Uint8Array): ImageInput | null {
 }
 
 /** The kind of answer `request` is given when it succeeds. */
-const answerTo = (request: DecodeRequest) =>
-  request.type === "header" ? "header" : "thumbnail";
+function answerTo(request: DecodeRequest): DecodeReply["type"] {
+  switch (request.type) {
+    case "path":
+    case "bytes":
+      return "thumbnail";
+    case "header":
+      return "header";
+    case "poster":
+      return "picture";
+  }
+}
+
+/** Whether every one of `numbers` is a positive size; a decoder that sends others is broken. */
+const sized = (...numbers: number[]) => numbers.every((value) => value >= 1);
 
 /**
  * Collects frames from a stream's chunks. A frame announcing more than `maxBytes` is refused:
@@ -147,6 +175,13 @@ export const ThumbnailFrames = {
         return frame(requestTypes.bytes, request.bytes);
       case "header":
         return frame(requestTypes.header, encodeInput(request.input));
+      case "poster": {
+        const { box, quality, input } = request;
+        return frame(
+          requestTypes.poster,
+          fields([box.width, box.height, quality], encodeInput(input)),
+        );
+      }
     }
   },
   reply(reply: DecodeReply) {
@@ -158,6 +193,13 @@ export const ThumbnailFrames = {
         return frame(
           replyTypes.header,
           fields([width, height, orientation], exif ?? new Uint8Array()),
+        );
+      }
+      case "picture": {
+        const { size, source, bytes } = reply;
+        return frame(
+          replyTypes.picture,
+          fields([size.width, size.height, source.width, source.height], bytes),
         );
       }
       case "timeout":
@@ -173,6 +215,16 @@ export const ThumbnailFrames = {
       const input = parseInput(payload);
       return input && { type: "header", input };
     }
+    if (type === requestTypes.poster) {
+      const read = split(payload, 3);
+      const input = read && parseInput(read.rest);
+      if (!read || !input) return null;
+      const box = { width: read.at(0), height: read.at(1) };
+      const quality = read.at(2);
+      if (!sized(box.width, box.height) || quality < 1 || quality > 100)
+        return null;
+      return { type: "poster", input, box, quality };
+    }
     return null;
   },
   /** The reply, or null when it is malformed: the decoder is broken or hostile. */
@@ -183,7 +235,7 @@ export const ThumbnailFrames = {
       const read = split(payload, 3);
       if (!read) return null;
       const [width, height, orientation] = [read.at(0), read.at(1), read.at(2)];
-      if (width < 1 || height < 1 || orientation < 1 || orientation > 8)
+      if (!sized(width, height) || orientation < 1 || orientation > 8)
         return null;
       return {
         type: "header",
@@ -194,6 +246,15 @@ export const ThumbnailFrames = {
           exif: read.rest.byteLength > 0 ? read.rest : null,
         },
       };
+    }
+    if (type === replyTypes.picture) {
+      const read = split(payload, 4);
+      if (!read || read.rest.byteLength === 0) return null;
+      const size = { width: read.at(0), height: read.at(1) };
+      const source = { width: read.at(2), height: read.at(3) };
+      if (!sized(size.width, size.height, source.width, source.height))
+        return null;
+      return { type: "picture", bytes: read.rest, size, source };
     }
     const message = new TextDecoder().decode(payload);
     if (type === replyTypes.timeout) return { type: "timeout", message };

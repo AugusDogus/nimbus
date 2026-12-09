@@ -115,6 +115,57 @@ describe.skipIf(!prlimit)("ThumbnailDecoders (requires prlimit)", () => {
     ).toMatchObject({ type: "header" });
   });
 
+  test("draws a poster: upright, on white, fit inside its box", async () => {
+    const decoders = pool();
+    const reply = await decoders.decode(
+      {
+        type: "poster",
+        input: { type: "path", path: photo },
+        box: { width: 400, height: 400 },
+        quality: 80,
+      },
+      signal(),
+    );
+    if (reply.type !== "picture") throw new Error(reply.type);
+    expect(reply.size).toEqual({ width: 400, height: 200 });
+    expect(reply.source).toEqual({ width: 1200, height: 600 });
+    expect(await sizeOf(reply.bytes)).toEqual({
+      format: "jpeg",
+      width: 400,
+      height: 200,
+    });
+  });
+
+  test("a decompression bomb within the pixel limit is stopped at its deadline, and the next job still succeeds", async () => {
+    // 40 million 16-bit pixels in under half a MB: libvips streams it, so its own process
+    // spends a second or more of CPU on it rather than memory.
+    const bomb = await sharp({
+      create: { width: 6300, height: 6300, channels: 4, background: "#000" },
+    })
+      .toColourspace("rgb16")
+      .png({ compressionLevel: 9 })
+      .toBuffer();
+    expect(bomb.byteLength).toBeLessThan(512 * 1024);
+    const decoders = pool({ size: 1, timeoutMs: 400 });
+    const poster = (bytes: Uint8Array) =>
+      decoders.decode(
+        {
+          type: "poster",
+          input: { type: "bytes", bytes },
+          box: { width: 1920, height: 3840 },
+          quality: 80,
+        },
+        signal(),
+      );
+    const small = await Bun.file(photo).bytes();
+    expect((await poster(small)).type).toBe("picture");
+    expect(await poster(bomb)).toMatchObject({
+      type: "timeout",
+      message: "The thumbnail decoder did not finish within 400 ms.",
+    });
+    expect((await poster(small)).type).toBe("picture");
+  });
+
   test("many jobs at once share the processes, and all finish", async () => {
     const decoders = pool({ jobsPerChild: 3 });
     const replies = await Promise.all(

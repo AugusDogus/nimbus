@@ -7,13 +7,13 @@ import {
 } from "./thumbnail-frames";
 
 /**
- * A small pool of long-lived processes that draw thumbnails of untrusted images
- * (thumbnail-decode.child.ts), so no image is decoded in the server: a hostile one can only
- * crash, stall or exhaust its own process. Each runs under prlimit (data, CPU time, files, no
- * writes) and does one job at a time; a job past its deadline kills its process. A process is
- * replaced after `jobsPerChild` jobs or any job that did not end in a thumbnail, and exits once
- * idle for `idleMs`. Starting one costs about as much as drawing dozens of thumbnails, hence
- * the reuse.
+ * A small pool of long-lived processes that decode untrusted images (thumbnail-decode.child.ts)
+ * for thumbnails, posters and details, so no image is decoded in the server: a hostile one can
+ * only crash, stall or exhaust its own process. Each runs under prlimit (data, CPU time, files,
+ * no writes) and does one job at a time; a job past its deadline kills its process. A process
+ * is replaced after `jobsPerChild` jobs or any job that did not end in what it asked for, and
+ * exits once idle for `idleMs`. Starting one costs about as much as drawing dozens of
+ * thumbnails, hence the reuse.
  */
 export type DecoderOptions = {
   /** Processes at most, each doing one job at a time. */
@@ -30,8 +30,8 @@ export type DecoderOptions = {
 };
 
 const script = path.join(import.meta.dir, "thumbnail-decode.child.ts");
-/** A thumbnail is a few KB; a reply this large means the process is broken. */
-const maxReplyBytes = 4 * 1024 * 1024;
+/** A thumbnail is a few KB, the largest poster a few MB; a reply this large means the process is broken. */
+const maxReplyBytes = 32 * 1024 * 1024;
 
 type Settle = (reply: DecodeReply) => void;
 

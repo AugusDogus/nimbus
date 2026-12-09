@@ -75,6 +75,33 @@ test("a header reply with no size or an unknown orientation is malformed", () =>
   }
 });
 
+test("poster requests and picture replies read back as sent", () => {
+  const request = {
+    type: "poster",
+    input: { type: "bytes", bytes: Uint8Array.of(1, 2, 3) },
+    box: { width: 1920, height: 3840 },
+    quality: 80,
+  } as const;
+  const sent = roundTrip(ThumbnailFrames.request(request));
+  expect(ThumbnailFrames.parseRequest(sent.type, sent.payload)).toEqual(
+    request,
+  );
+  const picture = {
+    type: "picture",
+    bytes: Uint8Array.of(0xff, 0xd8),
+    size: { width: 1920, height: 1080 },
+    source: { width: 3840, height: 2160 },
+  } as const;
+  const reply = roundTrip(ThumbnailFrames.reply(picture));
+  expect(ThumbnailFrames.parseReply(reply.type, reply.payload)).toEqual(
+    picture,
+  );
+  const empty = roundTrip(
+    ThumbnailFrames.reply({ ...picture, bytes: new Uint8Array() }),
+  );
+  expect(ThumbnailFrames.parseReply(empty.type, empty.payload)).toBeNull();
+});
+
 test("a reply answers only the kind of request it was sent for", () => {
   const header = {
     type: "header",
