@@ -136,6 +136,43 @@ describe.skipIf(!prlimit)("ThumbnailDecoders (requires prlimit)", () => {
     });
   });
 
+  test("encodes a raw video frame, its padding column dropped, as WebP or JPEG", async () => {
+    const decoders = pool();
+    const size = { width: 300, height: 100 };
+    // Opaque red rows, each ending in one transparent pixel, as FFmpeg writes them.
+    const pixels = new Uint8Array((size.width + 1) * size.height * 4);
+    for (let row = 0; row < size.height; row++)
+      for (let column = 0; column < size.width; column++)
+        pixels.set([255, 0, 0, 255], (row * (size.width + 1) + column) * 4);
+    for (const [format, box, drawn] of [
+      ["webp", { width: 256, height: 256 }, { width: 256, height: 85 }],
+      ["jpeg", { width: 1920, height: 3840 }, size],
+    ] as const) {
+      const reply = await decoders.decode(
+        {
+          type: "frame",
+          pixels,
+          size,
+          box,
+          encoding: { format, quality: 80 },
+        },
+        signal(),
+      );
+      if (reply.type !== "picture") throw new Error(reply.type);
+      expect(reply.size).toEqual(drawn);
+      expect(reply.source).toEqual(size);
+      expect(await sizeOf(reply.bytes)).toEqual({ format, ...drawn });
+      const { data } = await sharp(reply.bytes)
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      // Red to the last column: the padding is gone.
+      const last = (drawn.width - 1) * 3;
+      const [red = 0, green = 255, blue = 255] = data.subarray(last, last + 3);
+      expect(red).toBeGreaterThan(240);
+      expect(Math.max(green, blue)).toBeLessThan(16);
+    }
+  });
+
   test("a decompression bomb within the pixel limit is stopped at its deadline, and the next job still succeeds", async () => {
     // 40 million 16-bit pixels in under half a MB: libvips streams it, so its own process
     // spends a second or more of CPU on it rather than memory.

@@ -102,6 +102,24 @@ test("poster requests and picture replies read back as sent", () => {
   expect(ThumbnailFrames.parseReply(empty.type, empty.payload)).toBeNull();
 });
 
+test("frame requests read back as sent, and only with as many pixels as their size", () => {
+  const request = {
+    type: "frame",
+    pixels: new Uint8Array((2 + 1) * 3 * 4),
+    size: { width: 2, height: 3 },
+    box: { width: 256, height: 256 },
+    encoding: { format: "webp", quality: 75 },
+  } as const;
+  const sent = roundTrip(ThumbnailFrames.request(request));
+  expect(ThumbnailFrames.parseRequest(sent.type, sent.payload)).toEqual(
+    request,
+  );
+  const short = roundTrip(
+    ThumbnailFrames.request({ ...request, pixels: new Uint8Array(8) }),
+  );
+  expect(ThumbnailFrames.parseRequest(short.type, short.payload)).toBeNull();
+});
+
 test("a reply answers only the kind of request it was sent for", () => {
   const header = {
     type: "header",

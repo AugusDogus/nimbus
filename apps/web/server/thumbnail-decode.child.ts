@@ -1,6 +1,6 @@
 /**
- * Decodes untrusted images with sharp (thumbnails, posters, headers), as a long-lived child
- * process the server's decoder pools (thumbnail-decoders.ts) start under prlimit:
+ * Decodes untrusted images with sharp (thumbnails, posters, video frames, headers), as a
+ * long-lived child process the server's decoder pools (thumbnail-decoders.ts) start under prlimit:
  * `bun thumbnail-decode.child.ts <thumbnail size> <max input pixels>`. It answers one request
  * frame on stdin with one reply frame on stdout (thumbnail-frames.ts), in order, and exits when
  * stdin closes. A hostile image can only crash, stall or exhaust this process, which the pool
@@ -28,8 +28,8 @@ sharp.cache(false);
 // The pool runs one process per job at once; each uses one libvips thread.
 sharp.concurrency(1);
 
-/** Requests are at most a picture read out of a document, 4 MB, or a path. */
-const maxRequestBytes = 8 * 1024 * 1024;
+/** Requests are at most a raw video frame of the largest poster, about 30 MB. */
+const maxRequestBytes = 32 * 1024 * 1024;
 
 const options = { limitInputPixels: maxInputPixels, failOn: "error" } as const;
 
@@ -73,6 +73,29 @@ async function answer(request: DecodeRequest): Promise<DecodeReply> {
       bytes: data,
       size: { width: info.width, height: info.height },
       source: turned ? { width: height, height: width } : { width, height },
+    };
+  }
+  if (request.type === "frame") {
+    const { pixels, size: frame, box, encoding } = request;
+    const opaque = sharp(pixels, {
+      ...options,
+      raw: { width: frame.width + 1, height: frame.height, channels: 4 },
+    })
+      .extract({ left: 0, top: 0, ...frame })
+      .removeAlpha()
+      .resize({ ...box, fit: "inside", withoutEnlargement: true });
+    const { data, info } = await (
+      encoding.format === "webp"
+        ? opaque.webp({ quality: encoding.quality })
+        : opaque.jpeg({ quality: encoding.quality })
+    )
+      .timeout({ seconds: 10 })
+      .toBuffer({ resolveWithObject: true });
+    return {
+      type: "picture",
+      bytes: data,
+      size: { width: info.width, height: info.height },
+      source: frame,
     };
   }
   const webp = await sharp(source(request), options)

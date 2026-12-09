@@ -7,6 +7,9 @@
 /** A size in pixels. */
 export type Dimensions = { width: number; height: number };
 
+/** How a picture is encoded. */
+export type Encoding = { format: "webp" | "jpeg"; quality: number };
+
 /** An image a decoder reads: a file by its path, or bytes in memory. */
 export type ImageInput =
   | { type: "path"; path: string }
@@ -21,7 +24,18 @@ export type DecodeRequest =
    * A JPEG of the image turned by its EXIF orientation, flattened onto white, fit inside `box`
    * and never enlarged.
    */
-  | { type: "poster"; input: ImageInput; box: Dimensions; quality: number };
+  | { type: "poster"; input: ImageInput; box: Dimensions; quality: number }
+  /**
+   * One raw RGBA frame of `size` whose rows each end in one more, transparent pixel (as FFmpeg
+   * writes it for paddedSize), made opaque and fit inside `box`, never enlarged.
+   */
+  | {
+      type: "frame";
+      pixels: Uint8Array;
+      size: Dimensions;
+      box: Dimensions;
+      encoding: Encoding;
+    };
 
 /** What an image's header says. */
 export type ImageHeader = {
@@ -44,7 +58,13 @@ export type DecodeReply =
   | { type: "timeout"; message: string }
   | { type: "failed"; message: string };
 
-const requestTypes = { path: 1, bytes: 2, header: 3, poster: 4 } as const;
+const requestTypes = {
+  path: 1,
+  bytes: 2,
+  header: 3,
+  poster: 4,
+  frame: 5,
+} as const;
 const replyTypes = {
   thumbnail: 1,
   timeout: 2,
@@ -53,6 +73,7 @@ const replyTypes = {
   picture: 5,
 } as const;
 const inputTypes = { path: 1, bytes: 2 } as const;
+const formats = { webp: 1, jpeg: 2 } as const;
 
 function frame(type: number, payload: Uint8Array) {
   const bytes = new Uint8Array(5 + payload.byteLength);
@@ -106,6 +127,7 @@ function answerTo(request: DecodeRequest): DecodeReply["type"] {
     case "header":
       return "header";
     case "poster":
+    case "frame":
       return "picture";
   }
 }
@@ -182,6 +204,23 @@ export const ThumbnailFrames = {
           fields([box.width, box.height, quality], encodeInput(input)),
         );
       }
+      case "frame": {
+        const { size, box, encoding, pixels } = request;
+        return frame(
+          requestTypes.frame,
+          fields(
+            [
+              size.width,
+              size.height,
+              box.width,
+              box.height,
+              formats[encoding.format],
+              encoding.quality,
+            ],
+            pixels,
+          ),
+        );
+      }
     }
   },
   reply(reply: DecodeReply) {
@@ -224,6 +263,34 @@ export const ThumbnailFrames = {
       if (!sized(box.width, box.height) || quality < 1 || quality > 100)
         return null;
       return { type: "poster", input, box, quality };
+    }
+    if (type === requestTypes.frame) {
+      const read = split(payload, 6);
+      if (!read) return null;
+      const size = { width: read.at(0), height: read.at(1) };
+      const box = { width: read.at(2), height: read.at(3) };
+      const format =
+        read.at(4) === formats.webp
+          ? "webp"
+          : read.at(4) === formats.jpeg
+            ? "jpeg"
+            : null;
+      const quality = read.at(5);
+      if (
+        !format ||
+        !sized(size.width, size.height, box.width, box.height) ||
+        quality < 1 ||
+        quality > 100 ||
+        read.rest.byteLength !== (size.width + 1) * size.height * 4
+      )
+        return null;
+      return {
+        type: "frame",
+        pixels: read.rest,
+        size,
+        box,
+        encoding: { format, quality },
+      };
     }
     return null;
   },
