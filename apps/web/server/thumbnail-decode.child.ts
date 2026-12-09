@@ -7,7 +7,12 @@
  * then kills and replaces.
  */
 import sharp from "sharp";
-import { ThumbnailFrames, type DecodeReply } from "./thumbnail-frames";
+import {
+  ThumbnailFrames,
+  type DecodeReply,
+  type DecodeRequest,
+  type ImageInput,
+} from "./thumbnail-frames";
 
 const size = Number(process.argv[2]);
 const maxInputPixels = Number(process.argv[3]);
@@ -26,18 +31,43 @@ sharp.concurrency(1);
 /** Requests are at most a picture read out of a document, 4 MB, or a path. */
 const maxRequestBytes = 8 * 1024 * 1024;
 
-async function draw(input: string | Uint8Array): Promise<DecodeReply> {
+const options = { limitInputPixels: maxInputPixels, failOn: "error" } as const;
+
+const source = (input: ImageInput) =>
+  input.type === "path" ? input.path : input.bytes;
+
+async function answer(request: DecodeRequest): Promise<DecodeReply> {
+  if (request.type === "header") {
+    const { width, height, orientation, exif } = await sharp(
+      source(request.input),
+      options,
+    ).metadata();
+    return {
+      type: "header",
+      header: {
+        width,
+        height,
+        // Values past the eight EXIF defines turn nothing, as rotate() reads them.
+        orientation:
+          orientation !== undefined && orientation >= 1 && orientation <= 8
+            ? orientation
+            : 1,
+        exif: exif ?? null,
+      },
+    };
+  }
+  const webp = await sharp(source(request), options)
+    .rotate()
+    .resize(size, size, { fit: "inside", withoutEnlargement: true })
+    .webp({ quality: 75 })
+    .timeout({ seconds: 10 })
+    .toBuffer();
+  return { type: "thumbnail", webp };
+}
+
+async function draw(request: DecodeRequest): Promise<DecodeReply> {
   try {
-    const webp = await sharp(input, {
-      limitInputPixels: maxInputPixels,
-      failOn: "error",
-    })
-      .rotate()
-      .resize(size, size, { fit: "inside", withoutEnlargement: true })
-      .webp({ quality: 75 })
-      .timeout({ seconds: 10 })
-      .toBuffer();
-    return { type: "thumbnail", webp };
+    return await answer(request);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // libvips reports its deadline as "timeout: N% complete".
@@ -55,11 +85,7 @@ for await (const chunk of Bun.stdin.stream()) {
   for (const { type, payload } of complete) {
     const request = ThumbnailFrames.parseRequest(type, payload);
     if (request === null) process.exit(3);
-    void out.write(
-      ThumbnailFrames.reply(
-        await draw(request.type === "path" ? request.path : request.bytes),
-      ),
-    );
+    void out.write(ThumbnailFrames.reply(await draw(request)));
     await out.flush();
   }
 }

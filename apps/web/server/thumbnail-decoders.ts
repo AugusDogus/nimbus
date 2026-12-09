@@ -219,8 +219,14 @@ function create({
           release(decoder, true);
           throw signal.reason;
         }
-        return run(decoder, request).then((reply) => {
-          release(decoder, reply.type === "thumbnail");
+        return run(decoder, request).then((sent) => {
+          const reply: DecodeReply = ThumbnailFrames.answers(request, sent)
+            ? sent
+            : {
+                type: "failed",
+                message: `The thumbnail decoder answered a ${request.type} request with a ${sent.type} reply.`,
+              };
+          release(decoder, reply.type !== "timeout" && reply.type !== "failed");
           return reply;
         });
       });

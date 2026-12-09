@@ -4,20 +4,39 @@
  * Kept apart from the decoders' pool so the child loads only this and sharp.
  */
 
-/** What a decoder is asked to draw a thumbnail of: a file by its path, or bytes in memory. */
-export type DecodeRequest =
+/** An image a decoder reads: a file by its path, or bytes in memory. */
+export type ImageInput =
   | { type: "path"; path: string }
   | { type: "bytes"; bytes: Uint8Array };
 
-/** A decoder's answer: the WebP thumbnail, or why there is none. */
+/** What a decoder is asked for. An image input alone asks for its thumbnail. */
+export type DecodeRequest =
+  | ImageInput
+  /** The image's size, orientation and EXIF, read from its header without decoding pixels. */
+  | { type: "header"; input: ImageInput };
+
+/** What an image's header says. */
+export type ImageHeader = {
+  /** Stored size, before its EXIF orientation applies. */
+  width: number;
+  height: number;
+  /** EXIF orientation, 1 to 8; 1 when the image records none. */
+  orientation: number;
+  /** The raw EXIF block, untrusted: see exif.ts. */
+  exif: Uint8Array | null;
+};
+
+/** A decoder's answer: what was asked for, or why there is none. */
 export type DecodeReply =
   | { type: "thumbnail"; webp: Uint8Array }
+  | { type: "header"; header: ImageHeader }
   /** libvips stopped at its own deadline. */
   | { type: "timeout"; message: string }
   | { type: "failed"; message: string };
 
-const requestTypes = { path: 1, bytes: 2 } as const;
-const replyTypes = { thumbnail: 1, timeout: 2, failed: 3 } as const;
+const requestTypes = { path: 1, bytes: 2, header: 3 } as const;
+const replyTypes = { thumbnail: 1, timeout: 2, failed: 3, header: 4 } as const;
+const inputTypes = { path: 1, bytes: 2 } as const;
 
 function frame(type: number, payload: Uint8Array) {
   const bytes = new Uint8Array(5 + payload.byteLength);
@@ -28,6 +47,43 @@ function frame(type: number, payload: Uint8Array) {
 }
 
 const text = (value: string) => new TextEncoder().encode(value);
+
+/** `numbers` as little-endian 32-bit unsigned integers, then `rest`. */
+function fields(numbers: readonly number[], rest: Uint8Array) {
+  const bytes = new Uint8Array(numbers.length * 4 + rest.byteLength);
+  const view = new DataView(bytes.buffer);
+  numbers.forEach((value, index) => view.setUint32(index * 4, value, true));
+  bytes.set(rest, numbers.length * 4);
+  return bytes;
+}
+
+/** The first `count` 32-bit fields of `payload` and what follows, or null when it is shorter. */
+function split(payload: Uint8Array, count: number) {
+  if (payload.byteLength < count * 4) return null;
+  const view = new DataView(payload.buffer, payload.byteOffset, count * 4);
+  return {
+    at: (index: number) => view.getUint32(index * 4, true),
+    rest: payload.subarray(count * 4),
+  };
+}
+
+const encodeInput = (input: ImageInput) =>
+  input.type === "path"
+    ? fields([inputTypes.path], text(input.path))
+    : fields([inputTypes.bytes], input.bytes);
+
+function parseInput(payload: Uint8Array): ImageInput | null {
+  const read = split(payload, 1);
+  if (read?.at(0) === inputTypes.path)
+    return { type: "path", path: new TextDecoder().decode(read.rest) };
+  if (read?.at(0) === inputTypes.bytes)
+    return { type: "bytes", bytes: read.rest };
+  return null;
+}
+
+/** The kind of answer `request` is given when it succeeds. */
+const answerTo = (request: DecodeRequest) =>
+  request.type === "header" ? "header" : "thumbnail";
 
 /**
  * Collects frames from a stream's chunks. A frame announcing more than `maxBytes` is refused:
@@ -84,27 +140,72 @@ function reader(maxBytes: number) {
 export const ThumbnailFrames = {
   reader,
   request(request: DecodeRequest) {
-    return request.type === "path"
-      ? frame(requestTypes.path, text(request.path))
-      : frame(requestTypes.bytes, request.bytes);
+    switch (request.type) {
+      case "path":
+        return frame(requestTypes.path, text(request.path));
+      case "bytes":
+        return frame(requestTypes.bytes, request.bytes);
+      case "header":
+        return frame(requestTypes.header, encodeInput(request.input));
+    }
   },
   reply(reply: DecodeReply) {
-    return reply.type === "thumbnail"
-      ? frame(replyTypes.thumbnail, reply.webp)
-      : frame(replyTypes[reply.type], text(reply.message));
+    switch (reply.type) {
+      case "thumbnail":
+        return frame(replyTypes.thumbnail, reply.webp);
+      case "header": {
+        const { width, height, orientation, exif } = reply.header;
+        return frame(
+          replyTypes.header,
+          fields([width, height, orientation], exif ?? new Uint8Array()),
+        );
+      }
+      case "timeout":
+      case "failed":
+        return frame(replyTypes[reply.type], text(reply.message));
+    }
   },
   parseRequest(type: number, payload: Uint8Array): DecodeRequest | null {
     if (type === requestTypes.path)
       return { type: "path", path: new TextDecoder().decode(payload) };
     if (type === requestTypes.bytes) return { type: "bytes", bytes: payload };
+    if (type === requestTypes.header) {
+      const input = parseInput(payload);
+      return input && { type: "header", input };
+    }
     return null;
   },
+  /** The reply, or null when it is malformed: the decoder is broken or hostile. */
   parseReply(type: number, payload: Uint8Array): DecodeReply | null {
     if (type === replyTypes.thumbnail)
       return { type: "thumbnail", webp: payload };
+    if (type === replyTypes.header) {
+      const read = split(payload, 3);
+      if (!read) return null;
+      const [width, height, orientation] = [read.at(0), read.at(1), read.at(2)];
+      if (width < 1 || height < 1 || orientation < 1 || orientation > 8)
+        return null;
+      return {
+        type: "header",
+        header: {
+          width,
+          height,
+          orientation,
+          exif: read.rest.byteLength > 0 ? read.rest : null,
+        },
+      };
+    }
     const message = new TextDecoder().decode(payload);
     if (type === replyTypes.timeout) return { type: "timeout", message };
     if (type === replyTypes.failed) return { type: "failed", message };
     return null;
+  },
+  /** Whether `reply` answers `request`: what it asked for, or why there is none. */
+  answers(request: DecodeRequest, reply: DecodeReply) {
+    return (
+      reply.type === "timeout" ||
+      reply.type === "failed" ||
+      reply.type === answerTo(request)
+    );
   },
 } as const;

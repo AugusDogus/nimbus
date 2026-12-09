@@ -37,6 +37,59 @@ test("frames split across chunks at any point read back whole, in order", () => 
   }
 });
 
+const roundTrip = (encoded: Uint8Array) => {
+  const [frame] = ThumbnailFrames.reader(1024).push(encoded) ?? [];
+  if (!frame) throw new Error("No frame was read.");
+  return frame;
+};
+
+test("header requests and replies read back as sent", () => {
+  const request = {
+    type: "header",
+    input: { type: "path", path: "/proc/1/fd/9" },
+  } as const;
+  const sent = roundTrip(ThumbnailFrames.request(request));
+  expect(ThumbnailFrames.parseRequest(sent.type, sent.payload)).toEqual(
+    request,
+  );
+  const exif = new TextEncoder().encode("Exif\0\0");
+  for (const header of [
+    { width: 4000, height: 3000, orientation: 6, exif },
+    { width: 1, height: 1, orientation: 1, exif: null },
+  ]) {
+    const reply = roundTrip(ThumbnailFrames.reply({ type: "header", header }));
+    expect(ThumbnailFrames.parseReply(reply.type, reply.payload)).toEqual({
+      type: "header",
+      header,
+    });
+  }
+});
+
+test("a header reply with no size or an unknown orientation is malformed", () => {
+  for (const header of [
+    { width: 0, height: 10, orientation: 1, exif: null },
+    { width: 10, height: 10, orientation: 9, exif: null },
+  ]) {
+    const reply = roundTrip(ThumbnailFrames.reply({ type: "header", header }));
+    expect(ThumbnailFrames.parseReply(reply.type, reply.payload)).toBeNull();
+  }
+});
+
+test("a reply answers only the kind of request it was sent for", () => {
+  const header = {
+    type: "header",
+    input: { type: "path", path: "/a" },
+  } as const;
+  const thumbnail = { type: "thumbnail", webp: new Uint8Array(1) } as const;
+  expect(ThumbnailFrames.answers(header, thumbnail)).toBe(false);
+  expect(
+    ThumbnailFrames.answers(header, { type: "failed", message: "Broken." }),
+  ).toBe(true);
+  expect(ThumbnailFrames.answers({ type: "path", path: "/a" }, thumbnail)).toBe(
+    true,
+  );
+});
+
 test("a frame announcing more than the limit is refused", () => {
   const reader = ThumbnailFrames.reader(16);
   expect(

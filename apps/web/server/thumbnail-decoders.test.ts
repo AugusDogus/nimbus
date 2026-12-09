@@ -64,6 +64,57 @@ describe.skipIf(!prlimit)("ThumbnailDecoders (requires prlimit)", () => {
     expect(fromBytes.type).toBe("thumbnail");
   });
 
+  test("reads an image's header: its size, orientation and EXIF", async () => {
+    const decoders = pool();
+    const jpeg = await sharp({
+      create: { width: 300, height: 200, channels: 3, background: "#558855" },
+    })
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .withExif({ IFD0: { Make: "Camera" } })
+      .toBuffer();
+    const reply = await decoders.decode(
+      { type: "header", input: { type: "bytes", bytes: jpeg } },
+      signal(),
+    );
+    if (reply.type !== "header") throw new Error(reply.type);
+    expect(reply.header).toMatchObject({
+      width: 300,
+      height: 200,
+      orientation: 6,
+    });
+    expect(
+      new TextDecoder().decode(reply.header.exif ?? new Uint8Array()),
+    ).toContain("Camera");
+    const plain = await decoders.decode(
+      { type: "header", input: { type: "path", path: photo } },
+      signal(),
+    );
+    expect(plain).toMatchObject({
+      type: "header",
+      header: { width: 1200, height: 600, orientation: 1, exif: null },
+    });
+  });
+
+  test("a truncated image fails as a value, and the next job still succeeds", async () => {
+    const decoders = pool({ size: 1 });
+    const whole = await Bun.file(photo).bytes();
+    const reply = await decoders.decode(
+      {
+        type: "header",
+        input: { type: "bytes", bytes: whole.subarray(0, 12) },
+      },
+      signal(),
+    );
+    expect(reply.type).toBe("failed");
+    expect(
+      await decoders.decode(
+        { type: "header", input: { type: "path", path: photo } },
+        signal(),
+      ),
+    ).toMatchObject({ type: "header" });
+  });
+
   test("many jobs at once share the processes, and all finish", async () => {
     const decoders = pool({ jobsPerChild: 3 });
     const replies = await Promise.all(

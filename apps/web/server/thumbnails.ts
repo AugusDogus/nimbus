@@ -8,6 +8,7 @@ import { isFsError } from "@nimbus/api/safe-path";
 import type { FileKind } from "@/lib/file-kind";
 import { THUMBNAIL_SIZE } from "@/lib/thumbnail-kind";
 import { ThumbnailDecoders } from "./thumbnail-decoders";
+import type { DecodeReply } from "./thumbnail-frames";
 
 /** A file on disk whose thumbnail is requested. */
 export type ThumbnailSource = {
@@ -105,8 +106,17 @@ export async function finishThumbnail(
     signal,
   );
   if (reply.type === "thumbnail") return reply.webp;
-  if (reply.type === "timeout") throw new ThumbnailTimeout(reply.message);
-  throw new Error(`The image could not be decoded: ${reply.message}`);
+  throw decodeError(reply);
+}
+
+/** The error a decoder's reply that is not what was asked for stands for. */
+export function decodeError(reply: DecodeReply) {
+  if (reply.type === "timeout") return new ThumbnailTimeout(reply.message);
+  return new Error(
+    reply.type === "failed"
+      ? `The image could not be decoded: ${reply.message}`
+      : `The image decoder sent an unexpected ${reply.type} reply.`,
+  );
 }
 
 export const imageRenderer: ThumbnailRenderer = (absolute, signal) =>
