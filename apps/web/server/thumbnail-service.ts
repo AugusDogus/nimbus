@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import sharp from "sharp";
 import { DriveFile } from "@nimbus/api/drive-file";
 import { getConfigRoot } from "./storage-paths";
 import {
@@ -20,8 +19,8 @@ const descriptorPaths = existsSync("/proc/self/fd");
 /**
  * `render` reading the file through a descriptor opened without following symlinks, so a
  * symlink swapped in after the path was checked never feeds another file to a decoder. The
- * decoders, in process or as child processes, open the descriptor's /proc path; elsewhere they
- * open the checked path itself.
+ * decoder processes open the descriptor's /proc path; elsewhere they open the checked path
+ * itself.
  */
 export const fromVerifiedFile =
   (render: ThumbnailRenderer): ThumbnailRenderer =>
@@ -42,11 +41,10 @@ let shared: ReturnType<typeof createThumbnailer> | null = null;
 /** One process-wide thumbnailer so the concurrency bound covers every request. */
 export function thumbnailer() {
   if (!shared) {
-    // Parallelism comes from the job limit; one libvips thread per job keeps
-    // a folder of thousands of images from saturating every core. Images are
-    // decoded in decoder processes, which do the same; the server's sharp only
-    // encodes video frames FFmpeg already decoded.
-    sharp.concurrency(1);
+    // Parallelism comes from the job limit. Images, and frames FFmpeg
+    // decoded, are drawn in decoder processes with one libvips thread each,
+    // so a folder of thousands of images never saturates every core; the
+    // server itself loads no image library.
     // Decoders run as bounded subprocesses. Without one installed, files of
     // that kind keep their generic icon.
     const pdftoppm = Bun.which("pdftoppm");

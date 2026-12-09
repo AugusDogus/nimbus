@@ -3,7 +3,6 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import { TRPCError } from "@trpc/server";
-import sharp from "sharp";
 import { isFsError } from "@nimbus/api/safe-path";
 import type { FileKind } from "@/lib/file-kind";
 import { THUMBNAIL_SIZE } from "@/lib/thumbnail-kind";
@@ -22,15 +21,6 @@ export type ThumbnailSource = {
 export type ThumbnailResult =
   | { type: "ready"; body: Uint8Array }
   | { type: "unavailable" };
-
-/*
- * Posters and file details hand sharp a descriptor's /proc/<pid>/fd/<n> name, and descriptor
- * numbers are reused for other files. libvips caches operations by file name, so a later load
- * could be answered with an earlier file's pixels or size. Every descriptor-backed sharp load in
- * the server imports this module, so turning the cache off here covers them all before the first
- * one. Thumbnail decoders do the same in their own processes.
- */
-sharp.cache(false);
 
 /** Produces a WebP thumbnail. Abort means every requester left: stop work. */
 export type ThumbnailRenderer = (
