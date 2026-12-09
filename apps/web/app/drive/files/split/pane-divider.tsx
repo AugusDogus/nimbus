@@ -6,13 +6,31 @@ import {
   type PointerEvent,
   type RefObject,
 } from "react";
+import { LearnedWidth } from "@/lib/learned-width";
 import { cn } from "@/lib/utils";
+import { WidthSnap } from "@/lib/width-snap";
+import { SplitRoom } from "../split-room";
 
-/** The middle catches the divider this close, in pixels, while it is dragged. */
+/**
+ * The middle catches the divider this close, in pixels, while it is dragged, unless the drag
+ * has caught at the left pane's learned width.
+ */
 const snapPx = 16;
+/** Where this browser keeps the left pane's widths the divider was let go at, in pixels. */
+const learnedKey = "nimbus.learned-width.split";
 const step = 2;
 const largeStep = 10;
 const middle = 50;
+
+/** A drag of the divider as of its last event. */
+type DividerDrag = {
+  ratio: number;
+  /** Whether a move changed the ratio: only that is a let-go to learn from. */
+  moved: boolean;
+  /** The left pane's learned width in pixels, or null while none is learned. */
+  target: number | null;
+  snap: WidthSnap;
+};
 
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
@@ -20,7 +38,9 @@ const clamp = (value: number, min: number, max: number) =>
 /**
  * The bar between the panes of a split view, as a window splitter: drag it, or focus it and
  * use the arrow keys (Shift for larger steps), Home and End, to share the width out within
- * `min` and `max`; it catches at the middle, and a double-click returns it there. It is the gap
+ * `min` and `max`; it catches at the middle, and a double-click returns it there. Dragged, it
+ * also catches at the left pane's width in pixels it has learned the person lets it go at (see
+ * `LearnedWidth`); the keyboard never snaps there and is not learned from. It is the gap
  * between the two pane cards, with a dotted grip in its middle. Folding a pane away is the pane's
  * own (see `PaneTools`); a folded pane opens again from its strip (see `CollapsedPane`).
  */
@@ -47,14 +67,33 @@ export function PaneDivider({
   commit: (ratio: number) => void;
 }) {
   const [live, setLive] = useState<number | null>(null);
-  // The drag's ratio as of the last event: the release and the capture's loss both end it.
-  const dragged = useRef<number | null>(null);
+  // The drag as of the last event: the release and the capture's loss both end it.
+  const dragged = useRef<DividerDrag | null>(null);
   const shown = live ?? ratio;
 
-  const ratioAt = (clientX: number) => {
+  /** The frame's width, and the part of it the two panes share. */
+  const measure = () => {
     const rect = frameRef.current?.getBoundingClientRect();
-    if (!rect || rect.width === 0) return shown;
+    if (!rect || rect.width === 0) return null;
+    return { rect, usable: rect.width - SplitRoom.dividerWidth };
+  };
+  const ratioAt = (clientX: number, drag: DividerDrag) => {
+    const frame = measure();
+    if (!frame) return shown;
+    const { rect, usable } = frame;
     const raw = ((clientX - rect.left) / rect.width) * 100;
+    // The left pane's width the pointer asks for, and the snap radius, in the pane's pixels.
+    const snapped = WidthSnap.follow(
+      drag.snap,
+      (raw / 100) * usable,
+      drag.target,
+      (LearnedWidth.tuning.snapPx * usable) / rect.width,
+      performance.now(),
+    );
+    drag.snap = snapped.snap;
+    if (snapped.caught) WidthSnap.buzz();
+    if (snapped.snap.kind !== "free")
+      return clamp((snapped.edge / usable) * 100, min, max);
     const near = (Math.abs(raw - middle) * rect.width) / 100 <= snapPx;
     return clamp(near ? middle : raw, min, max);
   };
@@ -63,20 +102,38 @@ export function PaneDivider({
     if (last === null) return;
     dragged.current = null;
     setLive(null);
-    commit(Math.round(last));
+    const kept = Math.round(last.ratio);
+    commit(kept);
+    const frame = measure();
+    if (last.moved && frame)
+      LearnedWidth.save(
+        learnedKey,
+        LearnedWidth.record(
+          LearnedWidth.load(learnedKey),
+          Math.round((kept / 100) * frame.usable),
+          Date.now(),
+        ),
+      );
   };
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    dragged.current = shown;
+    dragged.current = {
+      ratio: shown,
+      moved: false,
+      target: LearnedWidth.of(LearnedWidth.load(learnedKey))?.width ?? null,
+      snap: WidthSnap.start,
+    };
     setLive(shown);
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (dragged.current === null) return;
-    const next = ratioAt(event.clientX);
-    dragged.current = next;
+    const drag = dragged.current;
+    if (drag === null) return;
+    const next = ratioAt(event.clientX, drag);
+    if (next !== drag.ratio) drag.moved = true;
+    drag.ratio = next;
     setLive(next);
     preview(next);
   };

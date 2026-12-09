@@ -538,6 +538,86 @@ test.describe("split view on a wide screen", () => {
     await expect(page).not.toHaveURL(/collapsed=/);
   });
 
+  test("the divider holds at the left pane's learned width while dragged near, lets go after a rest, and still catches at the middle", async ({
+    page,
+  }) => {
+    const key = "nimbus.learned-width.split";
+    const learned = 440;
+    const now = Date.now();
+    // Three let-gos at 440 px, minutes ago.
+    await page.addInitScript(
+      ([key, value]) => {
+        if (localStorage.getItem(key) === null)
+          localStorage.setItem(key, value);
+      },
+      [
+        key,
+        JSON.stringify(
+          [3, 2, 1].map((ago) => ({ width: learned, at: now - ago * 60_000 })),
+        ),
+      ] as const,
+    );
+    const widths = () =>
+      page.evaluate((key) => {
+        const stored: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+        return Array.isArray(stored)
+          ? stored.map((sample: { width: number }) => sample.width)
+          : [];
+      }, key);
+    const { root } = await seed(page);
+    await page.goto(splitHref(root));
+    await expect(entry(rightPane(page), "2025")).toBeVisible();
+    const divider = page.getByRole("separator", { name: "Resize panes" });
+    const frame = await page.locator("[data-split-view]").boundingBox();
+    const bar = await divider.boundingBox();
+    if (!frame || !bar)
+      throw new Error("The split view has no divider to drag.");
+    const y = bar.y + bar.height / 2;
+    const usable = frame.width - 8;
+    // Where the pointer asks for a left pane `width` px wide.
+    const xFor = (width: number) => frame.x + (width * frame.width) / usable;
+    const leftWidth = async () =>
+      Math.round((await leftPane(page).boundingBox())?.width ?? 0);
+
+    await page.mouse.move(bar.x + bar.width / 2, y);
+    await page.mouse.down();
+    // Moves out of the zone go in one step: a pause in it would let the snap go.
+    await page.mouse.move(xFor(520), y);
+    await expect.poll(leftWidth).toBe(520);
+    await page.mouse.move(xFor(447), y, { steps: 4 });
+    await expect.poll(leftWidth).toBe(learned);
+    await page.mouse.move(xFor(500), y);
+    await expect.poll(leftWidth).toBe(500);
+    await page.mouse.move(xFor(434), y, { steps: 4 });
+    await expect.poll(leftWidth).toBe(learned);
+    // A rest lets go; the edge then follows the hand from the learned width.
+    await page.waitForTimeout(450);
+    await page.mouse.move(xFor(439), y);
+    await expect.poll(leftWidth).toBe(learned + 5);
+    await page.mouse.up();
+    // The let-go is learned as the left pane's width the kept ratio gives.
+    const kept = Number(await divider.getAttribute("aria-valuenow"));
+    await expect
+      .poll(widths)
+      .toEqual([learned, learned, learned, Math.round((kept / 100) * usable)]);
+
+    // Far from the learned width, the middle still catches.
+    const from = await divider.boundingBox();
+    if (!from) throw new Error("The divider went away.");
+    await page.mouse.move(from.x + from.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(frame.x + frame.width / 2 + 8, y, { steps: 8 });
+    await page.mouse.up();
+    await expect(divider).toHaveAttribute("aria-valuenow", "50");
+
+    // The keyboard never snaps, and is not learned from.
+    const before = await widths();
+    await divider.focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(divider).toHaveAttribute("aria-valuenow", "48");
+    expect(await widths()).toEqual(before);
+  });
+
   test("a pane's menu draws its rows' icons, the toolbar Sort menu's where it has the same rows", async ({
     page,
   }) => {
