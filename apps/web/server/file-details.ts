@@ -1,13 +1,18 @@
 import { existsSync } from "node:fs";
 import { TRPCError } from "@trpc/server";
-import sharp from "sharp";
 import { DriveFile, type OpenedDriveFile } from "@nimbus/api/drive-file";
 import { FileKind } from "@/lib/file-kind";
 import { Exif, type Exposure, type Place, type TakenAt } from "./exif";
 import { FileVersion } from "./file-version";
 import { MediaProbe } from "./media-probe";
 import { PdfRender } from "./pdf-render";
-import { createLimiter, MAX_INPUT_PIXELS } from "./thumbnails";
+import { ThumbnailDecoders } from "./thumbnail-decoders";
+import {
+  createLimiter,
+  decodeError,
+  MAX_INPUT_PIXELS,
+  THUMBNAIL_SIZE,
+} from "./thumbnails";
 
 /**
  * What a file's preview shows about its content, by kind, read the first time a preview asks
@@ -81,30 +86,37 @@ const limit = createLimiter(
   "Nimbus is reading many files' details right now. Try again in a moment.",
 );
 
-const IMAGE_DEADLINE_MS = 10_000;
+// Headers are read in decoder processes, never in the server: a hostile image can only crash,
+// stall or exhaust its own process. Two, as many as the limiter runs at once.
+let decoders: ThumbnailDecoders | null = null;
+let limited: boolean | undefined;
 
-async function imageDetails(source: string): Promise<Read> {
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  const metadata = await Promise.race([
-    sharp(source, {
-      limitInputPixels: MAX_INPUT_PIXELS,
-      failOn: "error",
-    }).metadata(),
-    new Promise<never>((_, reject) => {
-      deadline = setTimeout(
-        () => reject(new Error("Reading the image's header took too long.")),
-        IMAGE_DEADLINE_MS,
-      );
-    }),
-  ]).finally(() => clearTimeout(deadline));
+async function imageDetails(
+  source: string,
+  signal: AbortSignal,
+): Promise<Read> {
+  limited ??= Bun.which("prlimit") !== null;
+  if (!limited) return none;
+  decoders ??= ThumbnailDecoders.create({
+    size: 2,
+    thumbnailSize: THUMBNAIL_SIZE,
+    maxInputPixels: MAX_INPUT_PIXELS,
+    timeoutMs: 10_000,
+  });
+  const reply = await decoders.decode(
+    { type: "header", input: { type: "path", path: source } },
+    signal,
+  );
+  if (reply.type !== "header") throw decodeError(reply);
+  const { width, height, orientation, exif } = reply.header;
   // EXIF orientations 5 to 8 turn the image a quarter.
-  const turned = (metadata.orientation ?? 1) >= 5;
-  const facts = Exif.parse(metadata.exif);
+  const turned = orientation >= 5;
+  const facts = Exif.parse(exif ?? undefined);
   return {
     details: {
       kind: "image",
-      width: turned ? metadata.height : metadata.width,
-      height: turned ? metadata.width : metadata.height,
+      width: turned ? height : width,
+      height: turned ? width : height,
       taken: facts.taken,
       camera: facts.camera,
       lens: facts.lens,
@@ -187,7 +199,7 @@ async function read(name: string, file: OpenedDriveFile): Promise<Read> {
   const signal = AbortSignal.timeout(15_000);
   try {
     return await limit(async () => {
-      if (kind === "image") return imageDetails(source);
+      if (kind === "image") return imageDetails(source, signal);
       if (kind === "pdf") return pdfDetails(file, signal);
       return mediaDetails(kind, source, signal);
     }, signal);

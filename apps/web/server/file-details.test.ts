@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { utimes } from "node:fs/promises";
 import sharp from "sharp";
@@ -14,49 +14,80 @@ afterEach(async () => {
   await drive.close();
 });
 
-test("a photo's place is kept apart from its details, and a new version is read again", async () => {
-  const absolute = drive.absolute("photo.jpg");
-  await sharp({
-    create: { width: 300, height: 200, channels: 3, background: "#558855" },
-  })
-    .withExif({
-      IFD0: { Make: "Nikon", Model: "Z 6" },
-      IFD3: {
-        GPSLatitudeRef: "N",
-        GPSLatitude: "10/1 0/1 0/1",
-        GPSLongitudeRef: "W",
-        GPSLongitude: "20/1 30/1 0/1",
-      },
+const prlimit = Bun.which("prlimit") !== null;
+
+test.skipIf(!prlimit)(
+  "a photo's place is kept apart from its details, and a new version is read again",
+  async () => {
+    const absolute = drive.absolute("photo.jpg");
+    await sharp({
+      create: { width: 300, height: 200, channels: 3, background: "#558855" },
     })
-    .jpeg()
-    .toFile(absolute);
-  const read = await FileDetails.of("photo.jpg", absolute);
-  expect(read.details).toMatchObject({
-    kind: "image",
-    width: 300,
-    height: 200,
-    camera: "Nikon Z 6",
-    hasPlace: true,
-  });
-  expect(JSON.stringify(read.details)).not.toContain("latitude");
-  expect(read.place).toEqual({ latitude: 10, longitude: -20.5 });
+      .withExif({
+        IFD0: { Make: "Nikon", Model: "Z 6" },
+        IFD3: {
+          GPSLatitudeRef: "N",
+          GPSLatitude: "10/1 0/1 0/1",
+          GPSLongitudeRef: "W",
+          GPSLongitude: "20/1 30/1 0/1",
+        },
+      })
+      .jpeg()
+      .toFile(absolute);
+    const read = await FileDetails.of("photo.jpg", absolute);
+    expect(read.details).toMatchObject({
+      kind: "image",
+      width: 300,
+      height: 200,
+      camera: "Nikon Z 6",
+      hasPlace: true,
+    });
+    expect(JSON.stringify(read.details)).not.toContain("latitude");
+    expect(read.place).toEqual({ latitude: 10, longitude: -20.5 });
 
-  await sharp({
-    create: { width: 40, height: 30, channels: 3, background: "#000000" },
-  })
-    .jpeg()
-    .toFile(absolute);
-  await utimes(absolute, new Date(), new Date(Date.now() + 5_000));
-  const again = await FileDetails.of("photo.jpg", absolute);
-  expect(again.details).toMatchObject({
-    width: 40,
-    height: 30,
-    hasPlace: false,
-  });
-  expect(again.place).toBeNull();
-});
+    await sharp({
+      create: { width: 40, height: 30, channels: 3, background: "#000000" },
+    })
+      .jpeg()
+      .toFile(absolute);
+    await utimes(absolute, new Date(), new Date(Date.now() + 5_000));
+    const again = await FileDetails.of("photo.jpg", absolute);
+    expect(again.details).toMatchObject({
+      width: 40,
+      height: 30,
+      hasPlace: false,
+    });
+    expect(again.place).toBeNull();
+  },
+);
 
-test.skipIf(!Bun.which("ffmpeg") || !Bun.which("prlimit"))(
+test.skipIf(!prlimit)(
+  "a photo that cannot be read has no details, and the next photo still does",
+  async () => {
+    const photo = await sharp({
+      create: { width: 64, height: 48, channels: 3, background: "#204060" },
+    })
+      .png()
+      .toBuffer();
+    await Bun.write(drive.absolute("broken.png"), photo.subarray(0, 20));
+    await Bun.write(drive.absolute("photo.png"), photo);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(
+        (await FileDetails.of("broken.png", drive.absolute("broken.png")))
+          .details,
+      ).toEqual({ kind: "none" });
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(
+      (await FileDetails.of("photo.png", drive.absolute("photo.png"))).details,
+    ).toMatchObject({ kind: "image", width: 64, height: 48 });
+  },
+);
+
+test.skipIf(!Bun.which("ffmpeg") || !prlimit)(
   "a video's details come from its headers",
   async () => {
     const absolute = drive.absolute("clip.webm");
