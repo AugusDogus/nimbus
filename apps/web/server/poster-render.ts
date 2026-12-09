@@ -13,9 +13,13 @@ import {
   PdfRenderUnavailable,
 } from "./pdf-render";
 import { paddedSize, videoFrame } from "./thumbnail-renderers";
+import { ThumbnailDecoders } from "./thumbnail-decoders";
+import type { DecodeReply } from "./thumbnail-frames";
 import {
   createLimiter,
+  decodeError,
   MAX_INPUT_PIXELS,
+  THUMBNAIL_SIZE,
   ThumbnailTimeout,
 } from "./thumbnails";
 
@@ -88,9 +92,13 @@ function available(source: PosterSource) {
   return true;
 }
 
-// Each render is one decoder process or one sharp pipeline; a few at once leave cores free.
+// Each render is one decoder process at a time; a few at once leave cores free.
+const concurrency = Math.max(
+  1,
+  Math.min(4, Math.floor(availableParallelism() / 2)),
+);
 const limit = createLimiter(
-  Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))),
+  concurrency,
   256,
   "Nimbus is drawing many posters right now.",
 );
@@ -182,56 +190,45 @@ async function videoMaster(
   throw new Error("FFmpeg found no video frame to draw.");
 }
 
-const IMAGE_DEADLINE_SECONDS = 10;
+let decoders: ThumbnailDecoders | null = null;
+/**
+ * Images are decoded in decoder processes, never in the server: a hostile one can only crash,
+ * stall or exhaust its own process. As many as the limiter runs at once.
+ */
+function posterDecoders() {
+  decoders ??= ThumbnailDecoders.create({
+    size: concurrency,
+    thumbnailSize: THUMBNAIL_SIZE,
+    maxInputPixels: MAX_INPUT_PIXELS,
+  });
+  return decoders;
+}
 
-async function imageMaster(file: string): Promise<PosterMaster> {
-  const options = {
-    limitInputPixels: MAX_INPUT_PIXELS,
-    failOn: "error",
-  } as const;
-  // Under the render's own deadline. libvips cannot stop it, but the request stops waiting.
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  const metadata = await Promise.race([
-    sharp(file, options).metadata(),
-    new Promise<never>((_, reject) => {
-      deadline = setTimeout(
-        () =>
-          reject(
-            new ThumbnailTimeout(
-              "Reading the image's size took over 10 seconds.",
-            ),
-          ),
-        IMAGE_DEADLINE_SECONDS * 1000,
-      );
-    }),
-  ]).finally(() => clearTimeout(deadline));
-  // EXIF orientations 5 to 8 turn the image a quarter.
-  const turned = (metadata.orientation ?? 1) >= 5;
-  const source = turned
-    ? { width: metadata.height, height: metadata.width }
-    : { width: metadata.width, height: metadata.height };
-  try {
-    const { data, info } = await sharp(file, options)
-      .rotate()
-      .resize({ ...POSTER_MAX, fit: "inside", withoutEnlargement: true })
-      .flatten({ background: "#ffffff" })
-      .jpeg({ quality: POSTER_QUALITY })
-      .timeout({ seconds: IMAGE_DEADLINE_SECONDS })
-      .toBuffer({ resolveWithObject: true });
-    return {
-      jpeg: new Uint8Array(data),
-      size: { width: info.width, height: info.height },
-      source,
-    };
-  } catch (error) {
-    // libvips reports its deadline as "timeout: N% complete".
-    if (
-      error instanceof Error &&
-      /\btimeout: \d+% complete/.test(error.message)
-    )
-      throw new ThumbnailTimeout(error.message, { cause: error });
-    throw error;
-  }
+/** `reply` as a poster, or the error it stands for. */
+function pictureOf(reply: DecodeReply): PosterMaster {
+  if (reply.type !== "picture") throw decodeError(reply);
+  return {
+    jpeg: new Uint8Array(reply.bytes),
+    size: reply.size,
+    source: reply.source,
+  };
+}
+
+async function imageMaster(
+  file: string,
+  signal: AbortSignal,
+): Promise<PosterMaster> {
+  return pictureOf(
+    await posterDecoders().decode(
+      {
+        type: "poster",
+        input: { type: "path", path: file },
+        box: POSTER_MAX,
+        quality: POSTER_QUALITY,
+      },
+      signal,
+    ),
+  );
 }
 
 async function pdfMaster(
@@ -285,7 +282,7 @@ async function master(
         () =>
           source === "video" && ffmpeg !== null
             ? videoMaster(ffmpeg, descriptor, signal)
-            : imageMaster(descriptor),
+            : imageMaster(descriptor, signal),
         signal,
       );
       // The PDF renderer checks this itself.
