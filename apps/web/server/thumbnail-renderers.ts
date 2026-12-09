@@ -1,9 +1,10 @@
-import sharp from "sharp";
 import { FileSignature } from "@/lib/file-signature";
 import {
+  decodeError,
   finishThumbnail,
   THUMBNAIL_SIZE,
   ThumbnailMissing,
+  thumbnailDecoders,
   ThumbnailTimeout,
   type ThumbnailRenderer,
 } from "./thumbnails";
@@ -292,11 +293,16 @@ export const videoRenderer =
       throw new Error(
         `FFmpeg produced ${raw.byteLength} bytes of no frame size instead of one frame within ${THUMBNAIL_SIZE}px.`,
       );
-    return sharp(raw, {
-      raw: { width: frame.width + 1, height: frame.height, channels: 4 },
-    })
-      .extract({ left: 0, top: 0, ...frame })
-      .removeAlpha()
-      .webp({ quality: 75 })
-      .toBuffer();
+    const reply = await thumbnailDecoders().decode(
+      {
+        type: "frame",
+        pixels: raw,
+        size: frame,
+        box: { width: THUMBNAIL_SIZE, height: THUMBNAIL_SIZE },
+        encoding: { format: "webp", quality: 75 },
+      },
+      signal,
+    );
+    if (reply.type !== "picture") throw decodeError(reply);
+    return reply.bytes;
   };

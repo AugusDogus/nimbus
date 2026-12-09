@@ -86,6 +86,16 @@ const defaultConcurrency = Math.max(
 
 let decoders: ThumbnailDecoders | null = null;
 
+/** The decoder processes thumbnails are drawn in, as many as thumbnail jobs run at once. */
+export function thumbnailDecoders() {
+  decoders ??= ThumbnailDecoders.create({
+    size: defaultConcurrency,
+    thumbnailSize: THUMBNAIL_SIZE,
+    maxInputPixels: MAX_INPUT_PIXELS,
+  });
+  return decoders;
+}
+
 /**
  * Resize a still image, a file by its path or bytes, to the final WebP thumbnail, decoded in a
  * bounded decoder process, never in the server (see ThumbnailDecoders).
@@ -94,12 +104,7 @@ export async function finishThumbnail(
   input: string | Uint8Array,
   signal: AbortSignal,
 ) {
-  decoders ??= ThumbnailDecoders.create({
-    size: defaultConcurrency,
-    thumbnailSize: THUMBNAIL_SIZE,
-    maxInputPixels: MAX_INPUT_PIXELS,
-  });
-  const reply = await decoders.decode(
+  const reply = await thumbnailDecoders().decode(
     typeof input === "string"
       ? { type: "path", path: input }
       : { type: "bytes", bytes: input },
