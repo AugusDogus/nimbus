@@ -927,15 +927,19 @@ export function DestinationPicker({
       </div>
       <div className="space-y-2 border-t px-4 py-3 sm:px-5">
         <p
-          className="truncate text-sm"
+          className="flex min-w-0 text-sm"
           title={
             browsed === null ? undefined : BreadcrumbTrail.spell(browsed, top)
           }
         >
-          <span className="text-muted-foreground">Destination: </span>
-          {browsed === null
-            ? "None chosen"
-            : BreadcrumbTrail.spell(browsed, top)}
+          <span className="shrink-0 text-muted-foreground">
+            Destination:&nbsp;
+          </span>
+          {browsed === null ? (
+            "None chosen"
+          ) : (
+            <FileName name={BreadcrumbTrail.spell(browsed, top)} />
+          )}
         </p>
         {status && (
           <p
