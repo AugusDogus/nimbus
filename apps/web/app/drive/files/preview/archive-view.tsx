@@ -1,3 +1,4 @@
+import { FileName } from "@/components/file-name";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { ArrowLeft, ChevronRight, Download, File, Folder } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -84,7 +85,7 @@ function Row({
       ) : (
         <File aria-hidden className="size-4 shrink-0 text-muted-foreground" />
       )}
-      <span className="min-w-0 truncate">{node.name}</span>
+      <FileName name={node.name} />
     </>
   );
   return (
