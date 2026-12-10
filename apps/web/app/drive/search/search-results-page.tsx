@@ -22,6 +22,7 @@ import { FolderLink } from "../files/folder-link";
 import { PaneLinks } from "../files/pane-links";
 import { SplitLayout } from "../files/split-layout";
 import { SplitAddress, useCarriedSplit } from "../files/split/split-address";
+import { FileName } from "@/components/file-name";
 import { Highlighted, Location } from "./highlight";
 import { SearchTitle } from "./search-title";
 import { PageLayout } from "@/components/page-layout";
@@ -112,22 +113,24 @@ export function SearchResultsPage({
     (entry: FileEntry, view: "list" | "grid") => {
       const found = byPath.get(entry.path);
       const hit = found?.kind === "name" ? found.entry : null;
-      const name = (
-        <Highlighted text={entry.name} ranges={hit?.highlight.name ?? []} />
-      );
       const place = (
         <Location path={entry.path} ranges={hit?.highlight.folder ?? []} />
+      );
+      // The name, and below 768 px where it is after it, in the space the name leaves; from
+      // 768 px the Location column says where it is.
+      const line = (
+        <span className="flex min-w-0 items-baseline">
+          <FileName name={entry.name} marks={hit?.highlight.name} />
+          <span className="ml-2 min-w-0 flex-1 truncate text-xs text-muted-foreground md:hidden">
+            {place}
+          </span>
+        </span>
       );
       // A file found by its words: the line of its text that has them, under its name.
       if (found?.kind === "text" && view === "list")
         return (
           <>
-            <span className="block truncate">
-              {name}
-              <span className="ml-2 text-xs text-muted-foreground md:hidden">
-                {place}
-              </span>
-            </span>
+            {line}
             <span className="mt-0.5 line-clamp-2 whitespace-normal text-xs leading-4 text-muted-foreground [overflow-wrap:anywhere] md:line-clamp-1">
               <Highlighted
                 text={found.entry.snippet.text}
@@ -141,19 +144,15 @@ export function SearchResultsPage({
       // pushes the name out.
       return view === "grid" ? (
         <>
-          <span className="block truncate">{name}</span>
+          <span className="block">
+            <FileName name={entry.name} marks={hit?.highlight.name} />
+          </span>
           <span className="block truncate text-xs text-muted-foreground">
             {place}
           </span>
         </>
       ) : (
-        <>
-          {name}
-          {/* From 768 px the Location column says where it is. */}
-          <span className="ml-2 text-xs text-muted-foreground md:hidden">
-            {place}
-          </span>
-        </>
+        line
       );
     },
     [byPath],

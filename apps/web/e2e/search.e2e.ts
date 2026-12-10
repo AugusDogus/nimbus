@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 import { z } from "zod";
 import { client, port, test } from "./helpers";
 
@@ -14,6 +14,14 @@ async function dataRoot() {
     .object({ dataRoot: z.string().startsWith(os.tmpdir()) })
     .parse(manifest).dataRoot;
 }
+
+/** What a result's name marks, as it shows it: in pieces, the name shortened in the middle. */
+const nameMarks = (result: Locator) =>
+  result
+    .locator("[data-file-name] mark")
+    .evaluateAll((marks) =>
+      marks.map((mark) => mark.getAttribute("data-text")).join(""),
+    );
 
 test("suggests matches while typing and keeps the index current", async ({
   page,
@@ -123,7 +131,7 @@ test("finds names with a typo under a separate heading", async ({
   const row = page
     .locator(`[data-entry-path="${folder}/${word}.txt"]`)
     .filter({ visible: true });
-  await expect(row.locator("mark").first()).toHaveText(word);
+  await expect.poll(() => nameMarks(row)).toBe(word);
 });
 
 test("drops a trashed result loaded by Show more and updates the count", async ({
