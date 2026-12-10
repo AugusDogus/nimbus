@@ -50,4 +50,34 @@ function of(name: string): NameSplit {
   };
 }
 
-export const NameSplit = { of } as const;
+/** Characters that steer where a line of a head breaks, and draw as nothing or as a space. */
+const softHyphen = String.fromCodePoint(0xad);
+const zeroWidthSpace = String.fromCodePoint(0x200b);
+const wordJoiner = String.fromCodePoint(0x2060);
+const noBreakSpace = String.fromCodePoint(0xa0);
+
+/**
+ * `text`, a run of a head that follows `before` (empty at the head's start), able to break
+ * between any two characters and nowhere else: a soft hyphen goes before each character, and
+ * `FileName` draws a soft hyphen where a line breaks as the ellipsis. Spaces become no-break
+ * spaces, other spaces are followed by a word joiner, and no soft hyphen follows a space, so an
+ * ellipsis never follows one. At the head's start, a zero-width space lets the whole head give
+ * way and a soft hyphen lets it give way to the ellipsis alone.
+ */
+function breakable(text: string, before: string): string {
+  let drawn = before ? "" : zeroWidthSpace + softHyphen;
+  let afterSpace = !before || space.test(before.at(-1) ?? "");
+  for (const character of charactersOf(text)) {
+    if (!afterSpace) drawn += softHyphen;
+    afterSpace = space.test(character);
+    drawn +=
+      character === " "
+        ? noBreakSpace
+        : afterSpace
+          ? character + wordJoiner
+          : character;
+  }
+  return drawn;
+}
+
+export const NameSplit = { of, breakable } as const;
