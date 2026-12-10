@@ -1101,19 +1101,19 @@ function PathCrumbs({
                 </span>
               ) : item.last ? (
                 <BreadcrumbPage
-                  className="truncate font-medium"
+                  className="flex min-w-0 font-medium"
                   title={item.crumb.label}
                 >
-                  {item.crumb.label}
+                  <FileName name={item.crumb.label} />
                 </BreadcrumbPage>
               ) : (
                 <BreadcrumbLink
                   render={<button type="button" />}
                   title={item.crumb.label}
                   onClick={() => onOpen(item.crumb.path)}
-                  className="max-w-40 truncate"
+                  className="flex max-w-40 min-w-0"
                 >
-                  {item.crumb.label}
+                  <FileName name={item.crumb.label} />
                 </BreadcrumbLink>
               )}
             </BreadcrumbItem>

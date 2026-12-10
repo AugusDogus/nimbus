@@ -1,3 +1,4 @@
+import { FileName } from "@/components/file-name";
 import { ChevronRight, Folder } from "lucide-react";
 import {
   useLayoutEffect,
@@ -232,7 +233,7 @@ export function FolderList({
               )}
             />
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate">{row.name}</span>
+              <FileName name={row.name} className="self-start" />
               {row.detail !== undefined && (
                 <span className="truncate text-xs text-muted-foreground">
                   {row.detail}
