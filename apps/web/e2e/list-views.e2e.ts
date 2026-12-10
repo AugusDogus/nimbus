@@ -205,8 +205,9 @@ test("Trash shows the most recently deleted first, sorts by name, and is a list 
       (items, place) =>
         items.flatMap((item) => {
           const line = item.querySelector("p");
-          const where = line?.querySelector("span")?.textContent;
-          return where === place ? [line?.firstChild?.textContent ?? ""] : [];
+          const where = line?.querySelector(":scope > span:last-child");
+          const name = line?.querySelector("[data-file-name]");
+          return where?.textContent === place ? [name?.textContent ?? ""] : [];
         }),
       `Files / ${top}`,
     );

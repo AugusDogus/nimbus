@@ -21,9 +21,10 @@ export const TrashShape = {
   itemText: "@container/trash min-w-0 flex-1",
   /** Restore and Delete permanently, which wrap together: beside the text, or under it. */
   actions: "flex shrink-0 items-center gap-3",
-  path: "truncate text-sm font-medium",
-  /** Where the item was, after its name. */
-  place: "ml-2 text-xs font-normal text-muted-foreground",
+  /** The item's name, then where it was in the space the name leaves. */
+  path: "flex min-w-0 items-baseline text-sm font-medium",
+  place:
+    "ml-2 min-w-0 flex-1 truncate text-xs font-normal text-muted-foreground",
   emptyLabel: "Empty trash",
 } as const;
 

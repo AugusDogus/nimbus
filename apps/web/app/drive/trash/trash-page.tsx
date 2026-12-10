@@ -1,3 +1,4 @@
+import { FileName } from "@/components/file-name";
 import { DriveRoot } from "@nimbus/api/drive-root";
 import { BreadcrumbTrail } from "../files/breadcrumb-trail";
 import { useState } from "react";
@@ -197,7 +198,7 @@ export function TrashPage({
                     <div className={TrashShape.itemText}>
                       {/* The name first, so a long location never hides which item it is. */}
                       <p className={TrashShape.path}>
-                        {DriveRoot.nameOf(item.path)}
+                        <FileName name={DriveRoot.nameOf(item.path)} />
                         <span className={TrashShape.place}>
                           {BreadcrumbTrail.spell(
                             item.path.slice(
