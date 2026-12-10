@@ -5,34 +5,59 @@ import { cn } from "@/lib/utils";
 /** Ranges of the name to mark, as search marks what matched, by index into the name. */
 type Marks = readonly (readonly [number, number])[];
 
-/** The name from `from` to `to`, in pieces that are each marked or not. */
-function pieces(name: string, from: number, to: number, marks: Marks) {
-  const parts: { text: string; marked: boolean }[] = [];
+/** Draws an element's `data-text` as generated content. */
+const drawn = "before:content-[attr(data-text)]";
+
+/**
+ * The name from `from` to `to` in a box of `className`. Unmarked, the box draws the text itself,
+ * so nothing inside it reaches past the box; marked, it holds pieces that are each marked or not.
+ */
+function Part({
+  name,
+  from,
+  to,
+  marks,
+  className,
+}: {
+  name: string;
+  from: number;
+  to: number;
+  marks: Marks;
+  className: string;
+}) {
+  const pieces: { text: string; marked: boolean }[] = [];
   let at = from;
   for (const [start, end] of marks) {
     const markFrom = Math.max(start, at);
     const markTo = Math.min(end, to);
     if (markFrom >= markTo) continue;
     if (markFrom > at)
-      parts.push({ text: name.slice(at, markFrom), marked: false });
-    parts.push({ text: name.slice(markFrom, markTo), marked: true });
+      pieces.push({ text: name.slice(at, markFrom), marked: false });
+    pieces.push({ text: name.slice(markFrom, markTo), marked: true });
     at = markTo;
   }
-  if (at < to) parts.push({ text: name.slice(at, to), marked: false });
-  return parts.map(({ text, marked }, index) =>
-    marked ? (
-      <mark
-        key={index}
-        data-text={text}
-        className="rounded-xs bg-primary/20 text-inherit before:content-[attr(data-text)]"
-      />
-    ) : (
+  if (!pieces.length)
+    return (
       <span
-        key={index}
-        data-text={text}
-        className="before:content-[attr(data-text)]"
+        data-text={name.slice(from, to)}
+        className={`${className} ${drawn}`}
       />
-    ),
+    );
+  if (at < to) pieces.push({ text: name.slice(at, to), marked: false });
+  return (
+    <span className={className}>
+      {pieces.map(({ text, marked }, index) =>
+        marked ? (
+          <mark
+            key={index}
+            data-text={text}
+            className={`rounded-xs bg-primary/20 text-inherit ${drawn}`}
+          />
+        ) : (
+          <span key={index} data-text={text} className={drawn} />
+        ),
+      )}
+    </span>
   );
 }
 
@@ -66,22 +91,29 @@ export function FileName({
       className={className ? cn(shape, className) : shape}
       {...props}
     >
-      {/* The padding leaves room for the shown name's pieces, which kern apart, so a name that
-          fits is never cut. The clip hides colour emoji, which ignore a transparent colour. */}
-      <span className="overflow-hidden bg-clip-text pe-[0.2em] text-transparent [-webkit-text-fill-color:transparent] selection:[-webkit-text-fill-color:transparent]">
+      {/* The clip hides colour emoji, which ignore a transparent colour. */}
+      <span className="overflow-hidden bg-clip-text text-transparent [-webkit-text-fill-color:transparent] selection:[-webkit-text-fill-color:transparent]">
         {name}
       </span>
       <span
         aria-hidden
         className="pointer-events-none flex min-w-0 overflow-hidden"
       >
-        <span className="min-w-0 overflow-hidden text-ellipsis">
-          {pieces(name, 0, head.length, marks)}
-        </span>
+        <Part
+          name={name}
+          from={0}
+          to={head.length}
+          marks={marks}
+          className="min-w-0 overflow-hidden text-ellipsis"
+        />
         {/* Only too narrow for the tail itself does the tail give way, at its end. */}
-        <span className="max-w-full shrink-0 overflow-hidden text-ellipsis">
-          {pieces(name, head.length, name.length, marks)}
-        </span>
+        <Part
+          name={name}
+          from={head.length}
+          to={name.length}
+          marks={marks}
+          className="max-w-full shrink-0 overflow-hidden text-ellipsis"
+        />
       </span>
     </span>
   );

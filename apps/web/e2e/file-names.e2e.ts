@@ -34,10 +34,12 @@ const shown = (name: Locator) =>
     Array.from(
       element.querySelectorAll(":scope > [aria-hidden] > span"),
       (part) => ({
-        text: Array.from(
-          part.children,
-          (piece) => piece.getAttribute("data-text") ?? "",
-        ).join(""),
+        // An unmarked part draws its text itself; a marked one, in pieces.
+        text:
+          part.getAttribute("data-text") ??
+          Array.from(part.children, (piece) =>
+            piece.getAttribute("data-text"),
+          ).join(""),
         width: part.clientWidth,
         cut: part.scrollWidth > part.clientWidth,
       }),
