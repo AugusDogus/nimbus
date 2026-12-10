@@ -10,6 +10,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
+import { FileName } from "@/components/file-name";
 import { Button } from "@/components/ui/button";
 import {
   DropdownContent,
@@ -81,7 +82,7 @@ function crumbDrop(drop: CrumbDrop | undefined, crumb: Crumb) {
  *
  * The root is the account's top folder, so `Files` is the home for an account limited to it.
  * Which one shows follows the trail's own width, whatever the window or the sidebar leaves it.
- * The current folder's name truncates rather than being cut off.
+ * The current folder's name shortens in the middle rather than being cut off.
  */
 export function FileBreadcrumbs({
   trail,
@@ -267,8 +268,8 @@ export function FileBreadcrumbs({
           <>
             <BreadcrumbSeparator />
             <BreadcrumbItem className="min-w-0">
-              <BreadcrumbPage className="truncate max-md:max-w-[38vw]">
-                {currentPage.label}
+              <BreadcrumbPage className="flex min-w-0 max-md:max-w-[38vw]">
+                <FileName name={currentPage.label} />
               </BreadcrumbPage>
             </BreadcrumbItem>
           </>
