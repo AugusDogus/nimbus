@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, CircleAlert, Upload as UploadIcon } from "lucide-react";
 // Already in every page: the root layout's upload provider uses it.
 import * as tus from "tus-js-client";
+import { FileName } from "@/components/file-name";
 import { NimbusLogo } from "@/components/nimbus-logo";
 import { NimbusWordmark } from "@/components/nimbus-wordmark";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -341,8 +342,8 @@ export function FileRequestUpload({ token }: { token: string }) {
               {items.map((item) => (
                 <li key={item.id} className="space-y-2 p-4">
                   <div className="flex items-center gap-3">
-                    <span className="min-w-0 flex-1 truncate text-sm">
-                      {item.file.name}
+                    <span className="flex min-w-0 flex-1 text-sm">
+                      <FileName name={item.file.name} />
                     </span>
                     <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                       {ByteSize.format(item.file.size)}
