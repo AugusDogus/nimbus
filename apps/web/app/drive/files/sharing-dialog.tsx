@@ -23,6 +23,7 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer";
+import { FileName } from "@/components/file-name";
 import { Button } from "@/components/ui/button";
 import { Device } from "@/lib/device";
 import { useIcons } from "@/lib/icon-context";
@@ -61,7 +62,8 @@ export function SharingDialog({
       : addField.current;
   const title = (
     <>
-      <span className="text-muted-foreground">Share</span> {entry.name}
+      <span className="shrink-0 text-muted-foreground">Share</span>{" "}
+      <FileName name={entry.name} />
     </>
   );
   // Relative, so the hidden form input of a checkbox, which Fluid Functionalism places absolutely
@@ -110,7 +112,10 @@ export function SharingDialog({
         className="grid max-h-[min(720px,calc(100dvh-6rem))] max-w-[480px] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-clip p-0"
       >
         <DialogHeader className="mb-0 px-6 pt-5 pr-12 pb-2">
-          <DialogTitle className="truncate" title={`Share ${entry.name}`}>
+          <DialogTitle
+            className="flex min-w-0 gap-[0.25em]"
+            title={`Share ${entry.name}`}
+          >
             {title}
           </DialogTitle>
         </DialogHeader>
@@ -167,7 +172,10 @@ function SharingSheet({
         className="max-h-[calc(100dvh-4rem)]"
       >
         <DrawerHeader className="relative px-4 pt-3 pr-12 pb-2 text-left">
-          <DrawerTitle className="truncate text-lg" title={`Share ${name}`}>
+          <DrawerTitle
+            className="flex min-w-0 gap-[0.25em] text-lg"
+            title={`Share ${name}`}
+          >
             {title}
           </DrawerTitle>
           <DrawerClose
