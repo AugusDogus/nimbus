@@ -1,3 +1,4 @@
+import { FileName } from "@/components/file-name";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -543,7 +544,17 @@ export function DestinationPicker({
   };
 
   const verb = verbs[operation];
-  const title = `${verb.title} ${subjectOf(pending)}`;
+  const titleText = `${verb.title} ${subjectOf(pending)}`;
+  const [only] = pending;
+  // One item's name shortens in the middle; the verb and the quotes stay.
+  const title =
+    pending.length === 1 && only ? (
+      <span className="flex min-w-0">
+        {verb.title} “<FileName name={only.name} />”
+      </span>
+    ) : (
+      titleText
+    );
   const description =
     operation === "move"
       ? `Links, direct permissions and stars move with ${pending.length === 1 ? "it" : "them"}; access inherited from this folder is replaced by the destination's.`
@@ -762,7 +773,11 @@ export function DestinationPicker({
     <div className="flex h-full min-h-0 flex-col" onKeyDown={onPickerKeyDown}>
       <div className="space-y-3 border-b px-4 pt-4 pb-3 sm:px-5">
         <div className="space-y-1 pr-8">
-          <DialogTitle className="truncate text-lg leading-tight font-semibold">
+          <DialogTitle
+            // Its parts are laid out side by side, which would read as words apart.
+            aria-label={titleText}
+            className="truncate text-lg leading-tight font-semibold"
+          >
             {title}
           </DialogTitle>
           <DialogDescription className="text-pretty text-sm text-muted-foreground max-sm:sr-only">
@@ -958,7 +973,7 @@ export function DestinationPicker({
               // The folder's name shortens; the verb and the quotes stay.
               <span className="flex min-w-0">
                 {verb.title} to “
-                <span className="min-w-0 truncate">{nameOf(browsed)}</span>”
+                <FileName name={nameOf(browsed)} />”
               </span>
             )}
           </Button>
