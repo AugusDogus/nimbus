@@ -31,14 +31,22 @@ function extensionLength(characters: readonly string[]) {
     : 0;
 }
 
-/** Splits `name` so its last characters, its extension among them, are the tail. */
+const space = /\s/;
+
+/**
+ * Splits `name` so its last characters, its extension among them, are the tail. The tail starts
+ * at a non-space, so a shortened name never shows a space right after its ellipsis.
+ */
 function of(name: string): NameSplit {
   const characters = charactersOf(name);
   const kept = Math.max(TAIL, extensionLength(characters) + BEFORE_EXTENSION);
   if (characters.length <= kept) return { head: "", tail: name };
+  let at = characters.length - kept;
+  while (at < characters.length - 1 && space.test(characters[at] ?? ""))
+    at += 1;
   return {
-    head: characters.slice(0, -kept).join(""),
-    tail: characters.slice(-kept).join(""),
+    head: characters.slice(0, at).join(""),
+    tail: characters.slice(at).join(""),
   };
 }
 

@@ -43,6 +43,19 @@ test("a long extension stays whole with a few characters before it", () => {
   });
 });
 
+test("the tail starts at a non-space, its spaces going to the head", () => {
+  expect(NameSplit.of("Family photos from the trip, all of them.zip")).toEqual(
+    {
+      head: "Family photos from the trip, all ",
+      tail: "of them.zip",
+    },
+  );
+  expect(NameSplit.of("Quarterly planning   materials")).toEqual({
+    head: "Quarterly planning   ",
+    tail: "materials",
+  });
+});
+
 test("emoji and combining characters are never split", () => {
   const family = "👨‍👩‍👧‍👦";
   const { head, tail } = NameSplit.of(
