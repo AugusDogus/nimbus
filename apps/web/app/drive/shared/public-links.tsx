@@ -1,3 +1,4 @@
+import { FileName } from "@/components/file-name";
 import { PublicLinksIntro, PublicLinksLoading } from "./shared-pending";
 import { useState } from "react";
 import { lazyComponent } from "@/components/lazy-component";
@@ -71,9 +72,9 @@ export function PublicLinks() {
               <div className="min-w-0 flex-1 basis-60">
                 <a
                   href={`/s/${share.token}`}
-                  className="block truncate text-sm font-medium underline underline-offset-4"
+                  className="flex text-sm font-medium underline underline-offset-4"
                 >
-                  {BreadcrumbTrail.spell(share.path, top)}
+                  <FileName name={BreadcrumbTrail.spell(share.path, top)} />
                 </a>
                 <p className="mt-1 text-xs tabular-nums text-muted-foreground">
                   {share.passwordProtected

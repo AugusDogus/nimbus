@@ -1,3 +1,4 @@
+import { FileName } from "@/components/file-name";
 import { FileRequestsIntro, FileRequestsLoading } from "./shared-pending";
 import { useState } from "react";
 import { lazyComponent } from "@/components/lazy-component";
@@ -70,9 +71,9 @@ export function FileRequests() {
               <div className="min-w-0 flex-1 basis-60">
                 <a
                   href={`/r/${request.token}`}
-                  className="block truncate text-sm font-medium underline underline-offset-4"
+                  className="flex text-sm font-medium underline underline-offset-4"
                 >
-                  {BreadcrumbTrail.spell(request.path, top)}
+                  <FileName name={BreadcrumbTrail.spell(request.path, top)} />
                 </a>
                 <p className="mt-1 text-xs tabular-nums text-muted-foreground">
                   {request.passwordProtected
