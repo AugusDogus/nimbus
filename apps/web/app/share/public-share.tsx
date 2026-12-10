@@ -6,6 +6,7 @@ import { useLocalTime } from "@/lib/use-local-time";
 import { useQuery } from "@tanstack/react-query";
 import { NimbusLogo } from "@/components/nimbus-logo";
 import { NimbusWordmark } from "@/components/nimbus-wordmark";
+import { FileName } from "@/components/file-name";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FieldLabel } from "@/components/ui/field";
@@ -210,7 +211,7 @@ export function PublicShare({ token }: { token: string }) {
                       fallback={icon(entry)}
                       className="-my-1.5 size-8 overflow-hidden rounded-sm"
                     />
-                    <span className="truncate text-sm">{entry.name}</span>
+                    <FileName name={entry.name} className="text-sm" />
                   </button>
                 </li>
               ))}
