@@ -97,7 +97,7 @@ test("finds words across folders and loads every match", async ({
     await box.fill(`2024 ${token}`);
     await expect(first.first()).toBeVisible({ timeout: 2_000 });
   }).toPass();
-  await expect(first.first().locator("mark").first()).toHaveText(token);
+  await expect.poll(() => nameMarks(first.first())).toBe(token);
   await expect(first.first().locator("mark").last()).toHaveText("2024");
   // The files, and the 2024 folder itself: its name holds the year, its parent the token.
   await expect(

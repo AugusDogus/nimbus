@@ -7,11 +7,12 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from "react";
+import { FileName } from "@/components/file-name";
 import { cn } from "@/lib/utils";
 import { PreviewDialog } from "../files/preview-dialog";
 import { fileHref, type FileEntry } from "../files/types";
 import { SplitAddress } from "../files/split/split-address";
-import { Highlighted, Location } from "./highlight";
+import { Location } from "./highlight";
 import { useSearch } from "./use-search";
 
 const SUGGESTIONS = 8;
@@ -188,12 +189,11 @@ export default function SearchSuggestions({
                 )}
               />
               <span className="min-w-0">
-                <span className="block truncate text-sm">
-                  <Highlighted
-                    text={entry.name}
-                    ranges={entry.highlight.name}
-                  />
-                </span>
+                <FileName
+                  name={entry.name}
+                  marks={entry.highlight.name}
+                  className="grid text-sm"
+                />
                 <span className="block truncate text-xs text-muted-foreground">
                   <Location
                     path={entry.path}
