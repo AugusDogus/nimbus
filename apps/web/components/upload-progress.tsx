@@ -1,5 +1,6 @@
 import { ChevronDown, RotateCw, X } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
+import { FileName } from "@/components/file-name";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import type { UploadItem, UploadSnapshot } from "@/lib/upload-queue";
@@ -60,7 +61,7 @@ function UploadRow({
     <li className="flex items-center gap-3 py-2">
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex items-baseline justify-between gap-3 text-sm">
-          <span className="truncate">{name}</span>
+          <FileName name={name} />
           <span
             className={cn(
               "shrink-0 text-xs tabular-nums text-muted-foreground",
