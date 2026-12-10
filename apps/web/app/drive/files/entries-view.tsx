@@ -319,6 +319,9 @@ export function EntriesView({
       !event.target.matches("[data-entry-path]")
     )
       return;
+    // The menu takes focus a frame after it opens: an Escape before then is still the menu's, and
+    // goes on to close it rather than clear the selection.
+    if (event.key === "Escape" && menu !== null) return;
     const command = commandFor(
       {
         key: event.key,

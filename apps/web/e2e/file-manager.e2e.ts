@@ -704,6 +704,23 @@ test("opening an item's actions leaves the selection as it is, outlines the item
       await page.keyboard.press("Escape");
       await expect(entry(page, "e.txt")).not.toHaveAttribute("data-menu-open");
     }
+    // Keys pressed within one frame: the menu takes focus a frame after it opens, so this Escape
+    // reaches the row, and closes the menu rather than clearing the selection.
+    await entry(page, "e.txt").evaluate(async (row) => {
+      const press = (init: KeyboardEventInit) =>
+        row.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            bubbles: true,
+            cancelable: true,
+            ...init,
+          }),
+        );
+      press({ key: "F10", shiftKey: true });
+      await Promise.resolve();
+      press({ key: "Escape" });
+    });
+    await expect(actions("e.txt")).toHaveCount(0);
+    await expect(entry(page, "e.txt")).not.toHaveAttribute("data-menu-open");
     await expect(bar(page)).toContainText("2 selected");
     await expect(selected).toHaveCount(2);
   }
