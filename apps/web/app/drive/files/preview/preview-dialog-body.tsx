@@ -16,6 +16,7 @@ import {
   useState,
   type PointerEvent,
 } from "react";
+import { FileName } from "@/components/file-name";
 import { lazyComponent } from "@/components/lazy-component";
 import { toast } from "@/lib/toast";
 import {
@@ -68,25 +69,8 @@ const ownsKeys = (target: EventTarget) =>
     target.closest("input, textarea, select, video, audio, [role=slider]") !==
       null);
 
-/** Names longer than this keep their end, the extension, when shortened. */
+/** Names longer than this may be shortened, so the title opens to show them whole. */
 const LONG_NAME = 22;
-
-/**
- * A name shortened in the middle, so its end stays: "Quarterly report fina…archive).pdf". Its
- * text is the whole name, which the dialog takes as its title.
- */
-function ShortName({ name }: { name: string }) {
-  if (name.length <= LONG_NAME)
-    return <span className="block min-w-0 truncate">{name}</span>;
-  return (
-    <span className="flex min-w-0 whitespace-pre">
-      <span className="min-w-0 overflow-hidden text-ellipsis">
-        {name.slice(0, -12)}
-      </span>
-      <span className="shrink-0">{name.slice(-12)}</span>
-    </span>
-  );
-}
 
 /** How far a swipe must go, as a share of the stage's width, to change files. */
 const SWIPE_SHARE = 0.2;
@@ -497,7 +481,7 @@ export default function PreviewDialog({
                     {entry.name}
                   </span>
                 ) : (
-                  <ShortName name={entry.name} />
+                  <FileName name={entry.name} />
                 )}
               </button>
             </DialogTitle>
@@ -634,7 +618,7 @@ export default function PreviewDialog({
                 className="grid min-h-11 min-w-0 flex-1 touch-none content-center gap-0.5 rounded-lg px-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--focus-ring,#6B97FF)]"
               >
                 <span className="flex min-w-0 text-sm font-semibold leading-5">
-                  <ShortName name={entry.name} />
+                  <FileName name={entry.name} />
                 </span>
                 <span className="truncate text-xs leading-[18px] tabular-nums text-muted-foreground">
                   {meta}
