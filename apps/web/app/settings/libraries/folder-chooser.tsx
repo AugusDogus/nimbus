@@ -1,3 +1,4 @@
+import { FileName } from "@/components/file-name";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUp, ChevronRight, Folder } from "lucide-react";
 import { useState } from "react";
@@ -39,12 +40,16 @@ export function FolderChooser({
           <ArrowUp aria-hidden="true" />
         </Button>
         <p
-          className="min-w-0 truncate text-sm font-medium"
+          className="flex min-w-0 text-sm font-medium"
           title={path || DriveRoot.label}
         >
-          {path
-            ? `${DriveRoot.label} / ${path.split("/").join(" / ")}`
-            : DriveRoot.label}
+          <FileName
+            name={
+              path
+                ? `${DriveRoot.label} / ${path.split("/").join(" / ")}`
+                : DriveRoot.label
+            }
+          />
         </p>
       </div>
       <ul
@@ -73,7 +78,9 @@ export function FolderChooser({
                   className="size-4 shrink-0 text-muted-foreground"
                   aria-hidden="true"
                 />
-                <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                <span className="flex min-w-0 flex-1">
+                  <FileName name={entry.name} />
+                </span>
                 <ChevronRight
                   className="size-4 shrink-0 text-muted-foreground"
                   aria-hidden="true"

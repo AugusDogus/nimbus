@@ -1,3 +1,4 @@
+import { FileName } from "@/components/file-name";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Folder, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -189,10 +190,10 @@ export function LibraryEditor({
                         aria-hidden="true"
                       />
                       <span
-                        className="min-w-0 flex-1 truncate text-sm"
+                        className="flex min-w-0 flex-1 text-sm"
                         title={folder}
                       >
-                        {folder}
+                        <FileName name={folder} />
                       </span>
                       <Button
                         type="button"
