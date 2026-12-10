@@ -1,3 +1,4 @@
+import { FileName } from "@/components/file-name";
 import { AlertCircle, CopyPlus } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -14,8 +15,8 @@ function Names({ names }: { names: readonly string[] }) {
   return (
     <ul className="space-y-1 text-sm">
       {names.slice(0, shown).map((name) => (
-        <li key={name} className="truncate" title={name}>
-          {name}
+        <li key={name} className="flex" title={name}>
+          <FileName name={name} />
         </li>
       ))}
       {rest > 0 && (
