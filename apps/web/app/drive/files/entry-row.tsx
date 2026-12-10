@@ -1,4 +1,5 @@
 import { Check } from "lucide-react";
+import { FileName } from "@/components/file-name";
 import { FolderLink } from "./folder-link";
 import {
   memo,
@@ -198,7 +199,11 @@ export const EntryRow = memo(function EntryRow({
               renderDetails !== undefined && "md:flex-1",
             )}
           >
-            {renderName ? renderName(entry, view) : entry.name}
+            {renderName ? (
+              renderName(entry, view)
+            ) : (
+              <FileName name={entry.name} />
+            )}
           </span>
           {renderDetails && (
             <span id={detailsId} className="contents">
