@@ -15,13 +15,22 @@ async function dataRoot() {
     .parse(manifest).dataRoot;
 }
 
-/** What a result's name marks, as it shows it: in pieces, the name shortened in the middle. */
+/**
+ * What a result's name marks, as it shows it: in pieces, the name shortened in the middle, which
+ * draws its tail before its head and its head with the places it can break.
+ */
 const nameMarks = (result: Locator) =>
-  result
-    .locator("[data-file-name] mark")
-    .evaluateAll((marks) =>
-      marks.map((mark) => mark.getAttribute("data-text")).join(""),
-    );
+  result.locator("[data-file-name]").evaluateAll((names) =>
+    names
+      .flatMap((name) => [
+        ...name.querySelectorAll(":scope > [aria-hidden] > :nth-child(2) mark"),
+        ...name.querySelectorAll(":scope > [aria-hidden] > :first-child mark"),
+      ])
+      .map((mark) => mark.getAttribute("data-text") ?? "")
+      .join("")
+      .replace(/[\u00AD\u200B\u2060]/gu, "")
+      .replace(/\u00A0/gu, " "),
+  );
 
 test("suggests matches while typing and keeps the index current", async ({
   page,
