@@ -1,6 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
 import { FileRequest } from "@nimbus/api/file-request";
-import { FilesystemCapacity } from "@nimbus/api/filesystem-capacity";
 import { recordAudit } from "@nimbus/api/audit";
 import { ClientIp } from "./client-ip";
 import { LinkPasswordAttempts } from "./link-password-attempts";
@@ -115,6 +114,4 @@ export const FileRequestLimits = {
   }),
   /** Unfinished uploads one link may hold at once. */
   maxActiveUploads: 20,
-  /** Free space each upload must leave. */
-  minimumFreeBytes: FilesystemCapacity.minimumFreeBytes,
 } as const;

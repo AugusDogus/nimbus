@@ -5,7 +5,7 @@ import { io, runDrive, driveError } from "@nimbus/api/drive-runtime";
 import { httpDriveStore as store } from "./http-files";
 import * as Links from "./implementation/links";
 
-const layer = Layer.succeed(Links.Links, {
+export const linksLayer = Layer.succeed(Links.Links, {
   share: (token) => io("read public share", () => store.getShare(token)),
   revoked: (token) =>
     io("check revoked share", () => store.wasShareRevoked(token)),
@@ -24,10 +24,10 @@ export const getPublicShare = (
   { exhausted }: { exhausted: "allow" | "refuse" } = { exhausted: "refuse" },
 ) =>
   Links.download(token, exhausted).pipe(
-    Effect.provide(layer),
+    Effect.provide(linksLayer),
     Effect.mapError(driveError),
     Effect.runPromise,
   );
 
 export const activeFileRequest = (lookup: Links.Lookup) =>
-  runDrive(Links.upload(lookup).pipe(Effect.provide(layer)));
+  runDrive(Links.upload(lookup).pipe(Effect.provide(linksLayer)));

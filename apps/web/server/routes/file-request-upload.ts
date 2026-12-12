@@ -1,16 +1,19 @@
 import path from "node:path";
 import { RateLimiter } from "@/server/rate-limit";
 import { EVENTS, Server } from "@tus/server";
-import { TRPCError } from "@trpc/server";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { io, runDrive } from "@nimbus/api/drive-runtime";
+import { linksLayer } from "@/server/link-access";
+import {
+  Reservations,
+  reserve,
+  type ReservationDenied,
+} from "@/server/implementation/reservations";
 import { getDataRoot } from "@nimbus/api/data-root";
 import { fileNameSchema } from "@nimbus/api/file-name";
-import {
-  fileRequestMaxBytes,
-  reservationLifetimeMs,
-} from "@nimbus/api/file-request";
-import { mutateFiles } from "@nimbus/api/file-mutations";
-import { ActivityActor } from "@nimbus/api/file-activity";
-import { FilesystemCapacity } from "@nimbus/api/filesystem-capacity";
+import { fileRequestMaxBytes } from "@nimbus/api/file-request";
+import { readCapacity } from "@nimbus/api/filesystem-capacity";
 import {
   activeFileRequest,
   FileRequestLimits,
@@ -23,13 +26,40 @@ import { UploadLocks } from "@/server/upload-locks";
 import { tusFailure } from "@/server/tus-failure";
 import {
   createUploadFinisher,
-  publishUpload,
+  uploads,
   recordPublishedUpload,
   uploadStaging,
 } from "@/server/upload-publish";
 
 const fail = (status_code: number, body: string) => ({ status_code, body });
 const locked = () => fail(401, "Enter this link's password before uploading.");
+
+const reservations = Layer.succeed(Reservations, {
+  capacity: readCapacity,
+  reserve: (upload, options) =>
+    io("reserve file request quota", () =>
+      httpDriveStore.fileRequests.reserve(upload, options),
+    ),
+});
+
+const refusals = {
+  undeclared: fail(400, "Declare the file size when starting the upload."),
+  oversize: fail(413, "This file is larger than the link allows."),
+  "no-space": fail(
+    507,
+    "The server does not have enough free space for this file. Tell the person who sent the link.",
+  ),
+  "file-limit": fail(413, "This link has received all the files it accepts."),
+  "byte-limit": fail(
+    413,
+    "This file would exceed the total size the link accepts.",
+  ),
+  busy: fail(
+    429,
+    "Too many uploads are in progress on this link. Wait for some to finish, then try again.",
+  ),
+  unavailable: fail(404, "This upload link has expired or been revoked."),
+} satisfies Record<ReservationDenied["reason"], ReturnType<typeof fail>>;
 
 /**
  * Anonymous tus endpoint for file requests. It shares the signed-in upload
@@ -64,52 +94,17 @@ async function getServer() {
     filename: string | null | undefined,
   ) => {
     const { request: fileRequest } = await reservedUpload(request, id);
-    // Hold the request's folder while publishing. If the folder moved before the
-    // lock was held, hold its new location and check again.
-    for (let folder = fileRequest.path; ;) {
-      const outcome = await mutateFiles(
-        [],
-        { userId: fileRequest.createdBy },
-        async (): Promise<
-          { kind: "published" } | { kind: "moved"; to: string }
-        > => {
-          // Re-check inside the lock: the owner may have lost access meanwhile.
-          const { request: current, owner } = await activeFileRequest({
-            id: fileRequest.id,
-          });
-          if (current.path !== folder)
-            return { kind: "moved", to: current.path };
-          const result = await publishUpload({
-            store,
-            drive: httpDriveStore,
-            uploadId: id,
-            filename: fileNameSchema.parse(filename),
-            folder: current.path,
-            conflict: { kind: "keep-both" },
-            credentials: { userId: owner.user.id },
-            requireWrite: (relative) => {
-              if (!owner.can(relative, "write"))
-                throw new TRPCError({
-                  code: "NOT_FOUND",
-                  message: "This upload link is no longer available.",
-                });
-            },
-            actor: ActivityActor.link,
-          });
-          // Also after a crash between publishing and recording it, so the ledger always
-          // counts a published file. Recording a finished upload again changes nothing.
-          await httpDriveStore.fileRequests.finishUpload(
-            id,
-            result.path ?? fileNameSchema.parse(filename),
-            Date.now(),
-          );
-          return { kind: "published" };
-        },
-        { within: [folder] },
-      );
-      if (outcome.kind === "published") return;
-      folder = outcome.to;
-    }
+    await runDrive(
+      uploads
+        .commitRequest(
+          store,
+          httpDriveStore,
+          id,
+          fileNameSchema.parse(filename),
+          fileRequest,
+        )
+        .pipe(Effect.provide(linksLayer)),
+    );
   };
   server = new Server({
     path: "/api/file-request/upload",
@@ -158,59 +153,28 @@ async function getServer() {
             400,
             "Rename the file without slashes or reserved names, then upload it again.",
           );
-        // Quotas are reserved up front, so the size must be declared now.
-        if (upload.size === undefined)
-          throw fail(400, "Declare the file size when starting the upload.");
-        if (
-          fileRequest.maxFileBytes !== null &&
-          upload.size > fileRequest.maxFileBytes
-        )
-          throw fail(413, "This file is larger than the link allows.");
-        // Staged on the data root's filesystem, then published onto the folder's, which a mount
-        // inside the drive can make another one: both keep their floor of free space.
-        const capacities = await Promise.all([
-          FilesystemCapacity.read(getDataRoot()),
-          FilesystemCapacity.read(path.join(getDataRoot(), fileRequest.path)),
-        ]);
-        const noSpace = () =>
-          fail(
-            507,
-            "The server does not have enough free space for this file. Tell the person who sent the link.",
-          );
-        const now = Date.now();
-        const reservation = await httpDriveStore.fileRequests.reserve(
+        const root = getDataRoot();
+        await reserve(
           {
             id: upload.id,
             requestId: fileRequest.id,
             uploaderHash,
             size: upload.size,
-            createdAt: now,
           },
           {
-            activeSince: now - reservationLifetimeMs,
+            staging: root,
+            destination: path.join(root, fileRequest.path),
+            maxFileBytes: fileRequest.maxFileBytes,
             maxActive: FileRequestLimits.maxActiveUploads,
-            // Checked with the reservation, against every unfinished upload's promised bytes.
-            maxPendingBytes: FilesystemCapacity.spareBytes(
-              capacities,
-              FileRequestLimits.minimumFreeBytes,
-            ),
           },
+        ).pipe(
+          Effect.provide(reservations),
+          Effect.catchTags({
+            ReservationDenied: ({ reason }) => Effect.fail(refusals[reason]),
+            DriveFailure: ({ cause }) => Effect.fail(tusFailure(cause)),
+          }),
+          Effect.runPromise,
         );
-        if (reservation.kind === "no-space") throw noSpace();
-        if (reservation.kind === "file-limit")
-          throw fail(413, "This link has received all the files it accepts.");
-        if (reservation.kind === "byte-limit")
-          throw fail(
-            413,
-            "This file would exceed the total size the link accepts.",
-          );
-        if (reservation.kind === "busy")
-          throw fail(
-            429,
-            "Too many uploads are in progress on this link. Wait for some to finish, then try again.",
-          );
-        if (reservation.kind === "unavailable")
-          throw fail(404, "This upload link has expired or been revoked.");
         return { metadata: { filename: name.data, request: fileRequest.id } };
       } catch (error) {
         throw tusFailure(error);

@@ -32,6 +32,7 @@ export class DriveRefusal extends Schema.TaggedError<DriveRefusal>()(
       "BAD_REQUEST",
       "FORBIDDEN",
       "NOT_FOUND",
+      "CONFLICT",
       "UNAUTHORIZED",
     ]),
     message: Schema.String,
