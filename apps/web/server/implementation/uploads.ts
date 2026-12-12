@@ -9,6 +9,7 @@ import type { Access } from "@nimbus/api/access";
 import {
   DriveRefusal,
   type DriveFailure,
+  authorize as authorizePath,
   check,
   existing,
   io,
@@ -108,9 +109,7 @@ export function make(host: Host) {
           code: "CONFLICT",
           message: `A file named “${segment}” is in the way of this folder upload. Rename it or upload into another folder.`,
         });
-      yield* check("authorize upload folder", () =>
-        access.require(target.relative, "write"),
-      );
+      yield* authorizePath(access, target.relative, "write");
       yield* check("check upload folder locks", () =>
         requireUnlocked([target.relative], { userId }),
       );
@@ -220,9 +219,7 @@ export function make(host: Host) {
           message: "This upload belongs to another user.",
         });
       const target = yield* resolve(metadata.targetPath);
-      yield* check("authorize upload target", () =>
-        access.require(target.relative, "write"),
-      );
+      yield* authorizePath(access, target.relative, "write");
       yield* folderOnly(target.relative);
       const folder = yield* folders(
         drive,
@@ -242,10 +239,7 @@ export function make(host: Host) {
             ? { kind: "replace", archivedBy: userId }
             : { kind: "keep-both" },
         credentials: { userId },
-        requireWrite: (relative) =>
-          check("authorize upload destination", () =>
-            access.require(relative, "write"),
-          ),
+        requireWrite: (relative) => authorizePath(access, relative, "write"),
         actor: ActivityActor.of(access.user),
       });
     });

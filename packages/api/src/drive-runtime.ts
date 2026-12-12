@@ -11,6 +11,7 @@ import type { Drive } from "./implementation/drive";
 import { driveLayer } from "./safe-path";
 
 export { DriveFailure, DriveRefusal } from "./contracts/drive";
+export { authorize } from "./implementation/access";
 export { io, check, existing, resolve } from "./implementation/drive";
 
 const isDriveFailure = Schema.is(DriveFailure);

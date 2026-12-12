@@ -8,6 +8,7 @@ import {
   type FileEntry,
   type TextRead,
 } from "../contracts/drive";
+import { authorize } from "./access";
 import { check, io, resolve } from "./drive";
 
 export const fileTag = (entry: Pick<FileEntry, "mtime" | "size">) =>
@@ -45,14 +46,12 @@ function completeUtf8Length(bytes: Uint8Array) {
 
 export const read = Effect.fn("Drive.readText")(function* (
   open: (absolute: string) => Promise<OpenedDriveFile>,
-  access: Pick<Access, "require">,
+  access: Pick<Access, "can">,
   requested: string,
   range: { offset: number; maxBytes: number },
 ) {
   const target = yield* resolve(requested);
-  yield* check("authorize text read", () =>
-    access.require(target.relative, "read"),
-  );
+  yield* authorize(access, target.relative, "read");
   return yield* Effect.acquireUseRelease(
     io("open drive file", () => open(target.absolute)),
     (opened) => readRange(opened, target.relative, range),
