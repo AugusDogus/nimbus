@@ -134,7 +134,7 @@ async function exposure(
   };
 }
 
-/** Check and write under the item's drive and sharing scopes, acquired together by mutateFiles. */
+/** Check and write under the item's drive and sharing scopes, acquired in that order by mutateFiles. */
 async function share<T>(
   store: DriveStore,
   path: string,
@@ -151,10 +151,18 @@ async function share<T>(
   return write();
 }
 
-const setAllowed = (store: DriveStore, allowed: boolean, by: string) =>
-  FileMutations.holdSharingPolicy(() =>
+async function setAllowed(store: DriveStore, allowed: boolean, by: string) {
+  const previous = await FileMutations.holdSharingPolicy(() =>
     store.setHomeContainerSharingAllowed(allowed, by),
   );
+  if (previous === "handover")
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        "Nimbus could not confirm that this is the only server handling requests. Sharing settings are unchanged. Try again after the update finishes.",
+    });
+  return previous;
+}
 
 export const HomeContainerSharing = {
   exposure,

@@ -174,11 +174,11 @@ export type DriveStore = {
   sharingAt(paths: readonly string[]): Promise<SharingRecords>;
   /** Whether administrators allowed sharing the home-folder container and folders above it. */
   homeContainerSharingAllowed(): Promise<boolean>;
-  /** Change that setting for `by`, returning the previous value read in the same transaction. */
+  /** Return the previous value, or "handover" if another server could still create shares. */
   setHomeContainerSharingAllowed(
     allowed: boolean,
     by: string,
-  ): Promise<boolean>;
+  ): Promise<boolean | "handover">;
   /** Dead properties of each path. Paths without properties are absent from the map. */
   davProperties(paths: readonly string[]): Promise<Map<string, DavProperty[]>>;
   /** Set and remove dead properties of one path in a single transaction. */

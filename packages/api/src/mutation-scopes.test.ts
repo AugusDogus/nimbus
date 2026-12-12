@@ -139,34 +139,33 @@ test("a sharing policy change waits for grants but leaves unrelated writes free"
   expect(await memory.store.homeContainerSharingAllowed()).toBe(true);
 });
 
-test("sharing policy requires earlier servers to exit but never waits for drive recovery", async () => {
-  await memory.store.setHomeContainerSharingAllowed(true, "user-1");
+test("a share waiting on recovery cannot stall policy changes and unrelated writes", async () => {
   const locks = createPathLocks();
-  const release = await locks.acquire([FileMutations.driveScope("uſers")]);
-  let exited = false;
-  setScopeAuthority({
-    acquire: locks.acquire,
-    predecessorsExited: () => exited,
-  });
-  const disable = () =>
-    HomeContainerSharing.setAllowed(memory.store, false, "user-1");
+  const release = await locks.acquire([FileMutations.driveScope("users")]);
+  setScopeAuthority(locks);
+  const credentials = { userId: "user-1" };
+  const share = (sharing: string) =>
+    mutateFiles([], credentials, async () => sharing, { sharing });
+  const fenced = share("users");
+  const policy = HomeContainerSharing.setAllowed(memory.store, true, "user-1");
+  const photos = share("photos");
+  const writing = mutateFiles(
+    ["photos/a.jpg"],
+    credentials,
+    async () => "saved",
+  );
   try {
-    await expect(disable()).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(await memory.store.homeContainerSharingAllowed()).toBe(true);
-    // A crashed predecessor's path can stay fenced until recovery succeeds.
-    exited = true;
-    const changing = disable();
-    const writing = mutateFiles(
-      ["other"],
-      { userId: "user-1" },
-      async () => "saved",
-    );
-    expect(locks.waiting).toBe(0);
-    expect(await writing).toBe("saved");
-    await changing;
-    expect(await memory.store.homeContainerSharingAllowed()).toBe(false);
+    // Only the fenced share and the write behind the photos share should wait.
+    expect(locks.waiting).toBe(2);
+    expect(await Promise.all([policy, photos, writing])).toEqual([
+      false,
+      "photos",
+      "saved",
+    ]);
+    expect(locks.waiting).toBe(1);
   } finally {
     release();
+    await Promise.all([fenced, policy, photos, writing]);
     setScopeAuthority(null);
   }
 });

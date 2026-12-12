@@ -7,6 +7,8 @@ import {
   type RecordedAuditEvent,
 } from "@nimbus/api/audit";
 import { HomesExposureError } from "@nimbus/api/home-container-sharing";
+import { InstallationLock } from "./installation-lock";
+import { getConfigRoot } from "./storage-paths";
 import { Homes } from "@nimbus/api/homes";
 import { McpScope } from "@nimbus/api/mcp-scope";
 import type { McpToolContext } from "@nimbus/api/mcp-tool";
@@ -25,8 +27,11 @@ import {
 describe("sharing the home folders container", () => {
   let drive: TestDrive;
   let previousHomes: string | undefined;
+  let previousConfig: string | undefined;
   let audit: RecordedAuditEvent[];
   beforeEach(async () => {
+    previousConfig = process.env.NIMBUS_CONFIG_ROOT;
+    delete process.env.NIMBUS_CONFIG_ROOT;
     previousHomes = process.env.NIMBUS_HOMES_PATH;
     delete process.env.NIMBUS_HOMES_PATH;
     drive = await openTestDrive();
@@ -40,6 +45,8 @@ describe("sharing the home folders container", () => {
   afterEach(async () => {
     resetAuditForTest();
     await drive.close();
+    if (previousConfig === undefined) delete process.env.NIMBUS_CONFIG_ROOT;
+    else process.env.NIMBUS_CONFIG_ROOT = previousConfig;
     if (previousHomes === undefined) delete process.env.NIMBUS_HOMES_PATH;
     else process.env.NIMBUS_HOMES_PATH = previousHomes;
   });
@@ -451,6 +458,21 @@ describe("sharing the home folders container", () => {
         email: "alice-old@new.test",
       }),
     ).toEqual({ kind: "created", path: "users/alice-old-2" });
+  });
+
+  test("a server joining during a policy change blocks it until the peer exits", async () => {
+    await allow(true);
+    const pending = allow(false);
+    const peer = InstallationLock.lease(getConfigRoot(), "rollback");
+    if (!peer.ok) throw new Error(peer.error.message);
+    try {
+      await expect(pending).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await drive.store.homeContainerSharingAllowed()).toBe(true);
+    } finally {
+      peer.value.release();
+    }
+    await allow(false);
+    expect(await drive.store.homeContainerSharingAllowed()).toBe(false);
   });
 
   test("turning the setting off waits for a share already being created, so none appears afterwards", async () => {
