@@ -139,31 +139,36 @@ test("a sharing policy change waits for grants but leaves unrelated writes free"
   expect(await memory.store.homeContainerSharingAllowed()).toBe(true);
 });
 
-test("disabling sharing waits for a draining server using a different spelling of the home container", async () => {
-  await memory.store.addHomeContainer("users");
+test("sharing policy requires earlier servers to exit but never waits for drive recovery", async () => {
   await memory.store.setHomeContainerSharingAllowed(true, "user-1");
   const locks = createPathLocks();
   const release = await locks.acquire([FileMutations.driveScope("uſers")]);
-  const submitted = Promise.withResolvers<void>();
+  let exited = false;
   setScopeAuthority({
-    predecessor: true,
-    acquire(scopes) {
-      const grant = locks.acquire(scopes);
-      submitted.resolve();
-      return grant;
-    },
+    acquire: locks.acquire,
+    predecessorsExited: () => exited,
   });
-  const change = HomeContainerSharing.setAllowed(memory.store, false, "user-1");
+  const disable = () =>
+    HomeContainerSharing.setAllowed(memory.store, false, "user-1");
   try {
-    await submitted.promise;
-    expect(locks.waiting).toBe(1);
+    await expect(disable()).rejects.toMatchObject({ code: "CONFLICT" });
     expect(await memory.store.homeContainerSharingAllowed()).toBe(true);
+    // A crashed predecessor's path can stay fenced until recovery succeeds.
+    exited = true;
+    const changing = disable();
+    const writing = mutateFiles(
+      ["other"],
+      { userId: "user-1" },
+      async () => "saved",
+    );
+    expect(locks.waiting).toBe(0);
+    expect(await writing).toBe("saved");
+    await changing;
+    expect(await memory.store.homeContainerSharingAllowed()).toBe(false);
   } finally {
     release();
     setScopeAuthority(null);
-    await change;
   }
-  expect(await memory.store.homeContainerSharingAllowed()).toBe(false);
 });
 
 test("a mutation without a scope is refused", async () => {

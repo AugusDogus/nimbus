@@ -132,6 +132,10 @@ if (supervision.kind === "standalone") {
   // Held for this process's life, so a supervisor started after its own died waits for it.
   const lease = InstallationLock.lease(getConfigRoot(), ServerRun.processId());
   if (!lease.ok) throw new Error(lease.error.message);
+  setScopeAuthority({
+    ...supervision.scopes,
+    predecessorsExited: lease.value.predecessorsExited,
+  });
   // Its file goes with it; one a crash leaves is cleared when the next supervisor starts.
   process.on("exit", () => lease.value.release());
   // Its supervisor may have died before the lease was taken, and the next one not waited.
@@ -187,8 +191,6 @@ setFileLockStore(DavLockStore.create(db));
 // Password guess budgets and spent codes outlive this process too, so a restart never resets them.
 GuessBudgets.keepIn(db);
 if (supervision.kind === "supervised") {
-  // Every server the supervisor runs takes path scopes from it, so their changes never overlap.
-  setScopeAuthority({ ...supervision.scopes, predecessor: replacing });
   // A transfer may be sent by another server than the one where its device or library changed.
   Transfers.relayTo((signal) =>
     supervision.send({ kind: "transfer-signal", signal }),

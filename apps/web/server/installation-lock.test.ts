@@ -81,6 +81,9 @@ test("a starting server waits for the server processes of an earlier start to ex
   const reader = holder.stdout.getReader();
   const first = await reader.read();
   expect(new TextDecoder().decode(first.value).trim()).toBe("held");
+  const current = InstallationLock.lease(configRoot, "current");
+  if (!current.ok) throw new Error(current.error.message);
+  expect(current.value.predecessorsExited()).toBe(false);
   const logged: string[] = [];
   let done = false;
   const waiting = InstallationLock.awaitLeases(configRoot, {
@@ -96,6 +99,8 @@ test("a starting server waits for the server processes of an earlier start to ex
   expect(logged.join("\n")).toContain(String(holder.pid));
   holder.kill("SIGKILL");
   await holder.exited;
+  expect(current.value.predecessorsExited()).toBe(true);
+  current.value.release();
   expect(await waiting).toEqual({ ok: true });
   // What it left behind is cleared.
   expect(await readdir(path.join(configRoot, "leases"))).toEqual([]);

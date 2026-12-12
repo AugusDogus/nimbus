@@ -66,8 +66,8 @@ function memoryLockStore(): FileLockStore {
  * for all (see `setScopeAuthority`): no two servers change overlapping paths at once.
  */
 export type ScopeAuthority = Pick<PathLocks, "acquire"> & {
-  /** This server started while a previous release could still be serving requests. */
-  readonly predecessor?: boolean;
+  /** Earlier releases can create shares without taking a sharing scope. */
+  readonly predecessorsExited?: () => boolean;
 };
 
 /** Who is changing what, and the active WebDAV locks. */
@@ -253,13 +253,15 @@ function holdScopes<T>(
 const acquireScopes = (scopes: readonly [HeldScope, ...HeldScope[]]) =>
   state().scopes.acquire(scopes);
 
-/** Older servers hold only drive scopes, whose spelling rules are narrower than Homes.spelling. */
-function holdSharingPolicy<T>(operation: () => Promise<T>) {
-  const policy = sharingScope("");
-  return holdScopes(
-    sharedScopes?.predecessor ? [policy, driveScope("")] : [policy],
-    operation,
-  );
+/** Never queue for the drive root here. Recovery may have fenced an unrelated path. */
+async function holdSharingPolicy<T>(operation: () => Promise<T>) {
+  if (sharedScopes?.predecessorsExited?.() === false)
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        "Nimbus could not confirm that earlier servers have finished their requests. Sharing settings are unchanged. Try again after the update finishes.",
+    });
+  return holdScopes([sharingScope("")], operation);
 }
 
 export const FileMutations = {
