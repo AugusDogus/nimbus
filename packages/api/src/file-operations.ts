@@ -23,8 +23,8 @@ import {
   isFsError,
   isWithinPath,
   lexicalSafePath,
-  PathError,
-  resolveSafePath,
+  isPathError,
+  runDrive,
 } from "./safe-path";
 import { FilesystemFailure } from "./filesystem-failure";
 import { PendingChanges } from "./pending-changes";
@@ -37,51 +37,25 @@ import {
 } from "./transfer-receipt";
 import { VacantPath } from "./vacant-path";
 import { TransferCancel } from "./transfer-cancel";
+import * as Drive from "./implementation/drive";
 
-export async function safePath(requested: string) {
-  try {
-    return await resolveSafePath(requested);
-  } catch (error) {
-    if (error instanceof PathError)
-      throw new TRPCError({ code: error.code, message: error.message });
-    throw error;
-  }
-}
+export const safePath = (requested: string) =>
+  runDrive(Drive.resolve(requested));
 
 /** `lexicalSafePath` with tRPC errors: for permission checks before `safePath` reads the disk. */
 export function lexicalPath(requested: string) {
   try {
     return lexicalSafePath(requested);
   } catch (error) {
-    if (error instanceof PathError)
+    if (isPathError(error))
       throw new TRPCError({ code: error.code, message: error.message });
     throw error;
   }
 }
 
 /** The file or folder at a drive path. Pipes, sockets and devices are refused like symlinks. */
-export async function requireExisting(requested: string) {
-  const target = await safePath(requested);
-  let stats: Stats;
-  try {
-    stats = await lstat(target.absolute);
-  } catch (error) {
-    if (isFsError(error, "ENOENT") || isFsError(error, "ENOTDIR"))
-      throw new TRPCError({
-        code: "NOT_FOUND",
-        message: "This file or folder no longer exists. Refresh the drive.",
-      });
-    throw error;
-  }
-  // Opening a pipe would wait for a writer, and devices are not drive content.
-  if (!stats.isFile() && !stats.isDirectory())
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message:
-        "Pipes, sockets and device files cannot be accessed through Nimbus. Only regular files and folders can.",
-    });
-  return { ...target, stats };
-}
+export const requireExisting = (requested: string) =>
+  runDrive(Drive.existing(requested));
 
 /** Something already has the name an item was to get. Callers that offer a choice catch it. */
 export class NameTakenError extends TRPCError {

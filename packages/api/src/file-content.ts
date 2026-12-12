@@ -1,4 +1,5 @@
-import { TRPCError } from "@trpc/server";
+import * as Text from "./implementation/text";
+import type { TextRead } from "./contracts/drive";
 import { randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
@@ -11,112 +12,24 @@ import { mutateFiles } from "./file-mutations";
 import { FileVersions, type ContentDrive } from "./file-versions";
 import { ActivityActor, FileActivityQueue } from "./file-activity";
 import { requireExisting, safePath } from "./file-operations";
-import { isApiError } from "./safe-path";
+import { isApiError, runDrive } from "./safe-path";
 import { Staging } from "./staging";
 
-/** The entity tag WebDAV and downloads already use for a file version. */
-export const fileTag = (entry: Pick<FileEntry, "mtime" | "size">) =>
-  `"${entry.mtime}-${entry.size}"`;
-
-export type TextRead =
-  | {
-      kind: "text";
-      path: string;
-      size: number;
-      etag: string;
-      offset: number;
-      content: string;
-      /** Byte offset of the next unread range, or null at the end of the file. */
-      nextOffset: number | null;
-    }
-  | { kind: "binary"; path: string; size: number; etag: string };
-
-const isContinuationByte = (byte: number) =>
-  (byte & 0b1100_0000) === 0b1000_0000;
-
-/** Length of `bytes` without a trailing, incomplete UTF-8 sequence. */
-function completeUtf8Length(bytes: Uint8Array) {
-  let start = bytes.length;
-  // A UTF-8 sequence is at most four bytes, so its lead byte is within the last four.
-  for (let back = 1; back <= Math.min(4, bytes.length); back++) {
-    const byte = bytes[bytes.length - back];
-    if (byte === undefined || !isContinuationByte(byte)) {
-      start = bytes.length - back;
-      break;
-    }
-  }
-  const lead = bytes[start];
-  if (lead === undefined) return bytes.length;
-  const length =
-    lead < 0x80
-      ? 1
-      : lead >= 0xf0
-        ? 4
-        : lead >= 0xe0
-          ? 3
-          : lead >= 0xc0
-            ? 2
-            : 1;
-  return start + length <= bytes.length ? bytes.length : start;
-}
+export { fileTag } from "./implementation/text";
+export type { TextRead };
 
 /**
  * Read up to `maxBytes` of a UTF-8 text file from `offset`. Ranges end on a
  * character boundary, so consecutive reads via `nextOffset` reassemble the file.
  */
-export async function readFileText(
+export function readFileText(
   access: Pick<Access, "require">,
   requested: string,
   range: { offset: number; maxBytes: number },
 ): Promise<TextRead> {
-  const target = await safePath(requested);
-  access.require(target.relative, "read");
-  // Stated on the open descriptor, which never follows a symlink swapped in since the check.
-  const { handle, stats } = await DriveFile.openForReading(target.absolute);
-  try {
-    if (!stats.isFile())
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "Choose a file to read. Folders have no text content.",
-      });
-    const size = stats.size;
-    const etag = fileTag({ mtime: stats.mtimeMs, size });
-    const offset = Math.min(range.offset, size);
-    const buffer = new Uint8Array(Math.min(range.maxBytes, size - offset));
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, offset);
-    const bytes = buffer.subarray(0, bytesRead);
-    if (bytes.includes(0))
-      return { kind: "binary", path: target.relative, size, etag };
-    const first = bytes[0];
-    if (first !== undefined && isContinuationByte(first))
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message:
-          "This offset falls inside a multi-byte character. Start at 0 or at a nextOffset returned by a previous read.",
-      });
-    const complete =
-      offset + bytesRead >= size ? bytes.length : completeUtf8Length(bytes);
-    let content: string;
-    try {
-      content = new TextDecoder("utf-8", { fatal: true }).decode(
-        bytes.subarray(0, complete),
-      );
-    } catch {
-      return { kind: "binary", path: target.relative, size, etag };
-    }
-    const end = offset + complete;
-    return {
-      kind: "text",
-      path: target.relative,
-      size,
-      etag,
-      offset,
-      content,
-      nextOffset: end >= size ? null : end,
-    };
-  } finally {
-    await handle.close();
-  }
+  return runDrive(
+    Text.read(DriveFile.openForReading, access, requested, range),
+  );
 }
 
 export type StagedFile = { path: string; discard: () => Promise<void> };

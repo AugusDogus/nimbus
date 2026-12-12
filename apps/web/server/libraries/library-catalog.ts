@@ -9,7 +9,7 @@ import { DescriptorPath } from "@nimbus/api/descriptor-path";
 import {
   isFsError,
   isWithinPath,
-  PathError,
+  isPathError,
   resolveSafePath,
 } from "@nimbus/api/safe-path";
 import { libraries, libraryFolders, libraryItems } from "../db/library-schema";
@@ -247,7 +247,7 @@ async function scan(
     try {
       await resolveSafePath(folder);
     } catch (error) {
-      if (!(error instanceof PathError)) skipped(folder, error);
+      if (!isPathError(error)) skipped(folder, error);
       continue;
     }
     const into: string[] = [];

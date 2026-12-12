@@ -9,7 +9,7 @@ import {
   isFsError,
   isWithinPath,
   lexicalSafePath,
-  PathError,
+  isPathError,
   resolveSafePath,
 } from "@nimbus/api/safe-path";
 import { libraries, libraryItems } from "../db/library-schema";
@@ -109,7 +109,7 @@ function canonical(path: string) {
     const relative = lexicalSafePath(path).relative;
     return relative === path ? relative : null;
   } catch (error) {
-    if (error instanceof PathError) return null;
+    if (isPathError(error)) return null;
     throw error;
   }
 }
@@ -125,7 +125,7 @@ async function openRegular(path: string) {
     // A file the server may not open answers as one that is not there, so a device cannot
     // tell the two apart.
     if (
-      error instanceof PathError ||
+      isPathError(error) ||
       isApiError(error, "NOT_FOUND") ||
       isApiError(error, "FORBIDDEN") ||
       isFsError(error, "EACCES") ||
