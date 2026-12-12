@@ -65,10 +65,7 @@ function memoryLockStore(): FileLockStore {
  * supervisor, several servers can run at once during an update, so the supervisor grants them
  * for all (see `setScopeAuthority`): no two servers change overlapping paths at once.
  */
-export type ScopeAuthority = Pick<PathLocks, "acquire"> & {
-  /** Earlier releases can create shares without taking a sharing scope. */
-  readonly predecessorsExited?: () => boolean;
-};
+export type ScopeAuthority = Pick<PathLocks, "acquire">;
 
 /** Who is changing what, and the active WebDAV locks. */
 type MutationState = { scopes: ScopeAuthority; locks: FileLockStore };
@@ -253,16 +250,8 @@ function holdScopes<T>(
 const acquireScopes = (scopes: readonly [HeldScope, ...HeldScope[]]) =>
   state().scopes.acquire(scopes);
 
-/** Never queue for the drive root here. Recovery may have fenced an unrelated path. */
-async function holdSharingPolicy<T>(operation: () => Promise<T>) {
-  if (sharedScopes?.predecessorsExited?.() === false)
-    throw new TRPCError({
-      code: "CONFLICT",
-      message:
-        "Nimbus could not confirm that earlier servers have finished their requests. Sharing settings are unchanged. Try again after the update finishes.",
-    });
-  return holdScopes([sharingScope("")], operation);
-}
+const holdSharingPolicy = <T>(operation: () => Promise<T>) =>
+  holdScopes([sharingScope("")], operation);
 
 export const FileMutations = {
   driveScope,
@@ -276,7 +265,7 @@ export const FileMutations = {
 export type MutationScope = {
   /** Subtrees held without a WebDAV lock check, such as a folder in which a free name is chosen. */
   within?: readonly string[];
-  /** Creating a grant or link holds both the item and its sharing policy in a single grant. */
+  /** Creating a grant or link holds the item first, then its sharing scope. */
   sharing?: string;
   /** Trash items held by id, or "all" for the whole trash. */
   trash?: readonly string[] | "all";
@@ -315,9 +304,7 @@ export function withMutation<A, E, R>(
 ) {
   const held: HeldScope[] = [
     ...[...paths, ...(scope.within ?? [])].map(driveScope),
-    ...(scope.sharing === undefined
-      ? []
-      : [driveScope(scope.sharing), sharingScope(scope.sharing)]),
+    ...(scope.sharing === undefined ? [] : [driveScope(scope.sharing)]),
     ...(scope.trash === "all"
       ? [trashScope("")]
       : (scope.trash ?? []).map(trashScope)),
@@ -327,7 +314,13 @@ export function withMutation<A, E, R>(
     throw new Error(
       "mutateFiles was called without a scope, so it would not exclude any concurrent change. Name the paths or trash items the operation changes; nothing was changed.",
     );
-  return Mutations.commit([first, ...rest], paths, credentials, operation).pipe(
+  // Always take drive scopes first. A share waiting on a fenced path must not queue
+  // ahead of the policy or other shares. Policy changes never request drive scopes.
+  const commit =
+    scope.sharing === undefined
+      ? operation
+      : Mutations.hold([sharingScope(scope.sharing)], operation);
+  return Mutations.commit([first, ...rest], paths, credentials, commit).pipe(
     Effect.provideService(Mutations.Mutations, coordinator),
   );
 }

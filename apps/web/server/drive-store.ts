@@ -24,6 +24,8 @@ import { FileVersions } from "@nimbus/api/file-versions";
 import { ServerRun } from "@nimbus/api/server-run";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { Database } from "./db";
+import { InstallationLock } from "./installation-lock";
+import { getConfigRoot } from "./storage-paths";
 import { GroupCommit } from "./db/group-commit";
 import {
   createFileRequestStore,
@@ -883,31 +885,43 @@ export function createDriveStore(database: Database): DriveStore {
       return row?.allowed ?? false;
     },
     async setHomeContainerSharingAllowed(allowed, by) {
-      return database.transaction((tx) => {
-        const previous =
-          tx
-            .select({ allowed: serverSettings.allowHomeContainerSharing })
-            .from(serverSettings)
-            .where(eq(serverSettings.id, 0))
-            .get()?.allowed ?? false;
-        tx.insert(serverSettings)
-          .values({
-            id: 0,
-            allowHomeContainerSharing: allowed,
-            updatedAt: Date.now(),
-            updatedBy: by,
-          })
-          .onConflictDoUpdate({
-            target: serverSettings.id,
-            set: {
+      // Older releases can share without taking a sharing scope. Check for peers while
+      // holding the writer lock. A later starter must pass DatabaseFiles.probeWrite first.
+      return database.transaction(
+        (tx) => {
+          if (
+            !InstallationLock.isOnlyServer(
+              getConfigRoot(),
+              ServerRun.processId(),
+            )
+          )
+            return "handover";
+          const previous =
+            tx
+              .select({ allowed: serverSettings.allowHomeContainerSharing })
+              .from(serverSettings)
+              .where(eq(serverSettings.id, 0))
+              .get()?.allowed ?? false;
+          tx.insert(serverSettings)
+            .values({
+              id: 0,
               allowHomeContainerSharing: allowed,
               updatedAt: Date.now(),
               updatedBy: by,
-            },
-          })
-          .run();
-        return previous;
-      });
+            })
+            .onConflictDoUpdate({
+              target: serverSettings.id,
+              set: {
+                allowHomeContainerSharing: allowed,
+                updatedAt: Date.now(),
+                updatedBy: by,
+              },
+            })
+            .run();
+          return previous;
+        },
+        { behavior: "immediate" },
+      );
     },
     async sharedPaths() {
       const paths = (

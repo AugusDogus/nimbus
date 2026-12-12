@@ -15,7 +15,7 @@ Run an operation at the outer adapter. For example, `files.list` passes its inpu
 | Area | Implementation | Behavior to preserve |
 | --- | --- | --- |
 | Storage | API `storage` and `filesystem-capacity` | Require admin access. Fail a missing index read. Report unknown capacity as null on unsupported filesystems. |
-| Sessions and links | API `session` and `access`, server `links` | Validate identities, recheck sessions on streams, invalidate grants by epoch and hide inactive link owners. Grant and link creation acquire the item and its sharing scope together so a policy change waits for pending shares. |
+| Sessions and links | API `session` and `access`, server `links` | Validate identities, recheck sessions on streams, invalidate grants by epoch and hide inactive link owners. Grant and link creation lock the item before taking a sharing scope. A policy change waits for active shares and refuses to commit while another server could still grant access during an update or rollback. |
 | Directory and text reads | API `drive`, `listing` and `text` | Refuse symlinks, check visibility before bulk stats, keep the two listing modes consistent and close descriptors on every exit. |
 | Writes | API `mutations`, `staged-file`, `versions` and `changes` | Check WebDAV locks and preconditions under the path grant. Protect publication, version rollback and journal settlement from interruption. Retain recovery evidence when rollback fails. |
 | Uploads | Server `reservations` and `uploads` | Use the tighter known free-space floor and reserve pending bytes atomically. Recheck the owner under the current folder lock. Share publishing and completion markers across signed-in and public tus uploads. |
