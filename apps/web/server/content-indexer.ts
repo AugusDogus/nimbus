@@ -136,6 +136,7 @@ export function createContentIndexer({
 
   /** Wait up to `ms`, or until new work arrives. */
   function idle(ms: number) {
+    if (stopped) return Promise.resolve();
     return new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         wake = null;
@@ -371,6 +372,7 @@ export function createContentIndexer({
     for (const each of due) {
       if (stopped) return true;
       await waitWhilePaused();
+      if (stopped) return true;
       if ((await applyChange(each)) === "gone") gone.push(each);
     }
     if (gone.length > 0) {
@@ -382,7 +384,7 @@ export function createContentIndexer({
 
   async function waitWhilePaused() {
     while (!stopped && Date.now() < pausedUntil)
-      await sleep(pausedUntil - Date.now());
+      await idle(pausedUntil - Date.now());
   }
 
   /** Walk the drive: forget what is gone, and queue what the index lacks. */
@@ -433,6 +435,7 @@ export function createContentIndexer({
         // Live changes go first: they are what someone is waiting to find.
         await applyDueChanges();
         await waitWhilePaused();
+        if (stopped) break;
         const next = crawlQueue.shift();
         if (next === undefined) break;
         const stats = await lstat(absolute(next)).catch(() => null);
@@ -462,6 +465,7 @@ export function createContentIndexer({
     while (!stopped) {
       try {
         await waitWhilePaused();
+        if (stopped) break;
         if (crawlWanted && !crawling) {
           crawlWanted = false;
           await crawl();

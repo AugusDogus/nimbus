@@ -47,9 +47,6 @@ export type EmbedReport = {
   elapsedMs: number;
 };
 
-const sleep = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 export function createVectorIndexer({
   content,
   vectors,
@@ -80,6 +77,7 @@ export function createVectorIndexer({
   }
 
   function idle(ms: number) {
+    if (stopped) return Promise.resolve();
     return new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
         wake = null;
@@ -94,7 +92,7 @@ export function createVectorIndexer({
 
   async function waitWhilePaused() {
     while (!stopped && Date.now() < pausedUntil)
-      await sleep(pausedUntil - Date.now());
+      await idle(pausedUntil - Date.now());
   }
 
   /** Requests of at most `batchChars`, in order; a longer text goes alone. */
@@ -139,6 +137,7 @@ export function createVectorIndexer({
       for (const each of request) {
         if (stopped) return false;
         await waitWhilePaused();
+        if (stopped) return false;
         if (!(await embed([each]))) return false;
       }
       return true;
@@ -161,6 +160,7 @@ export function createVectorIndexer({
     while (!stopped) {
       try {
         await waitWhilePaused();
+        if (stopped) break;
         const pending = dirty ? vectors.pending(batchDocs) : [];
         if (pending.length === 0) {
           dirty = false;
@@ -186,6 +186,7 @@ export function createVectorIndexer({
         for (const request of requests(texts)) {
           if (stopped) break;
           await waitWhilePaused();
+          if (stopped) break;
           if (!(await embed(request))) break;
         }
       } catch (error) {
