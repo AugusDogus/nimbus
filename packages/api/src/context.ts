@@ -1,3 +1,5 @@
+import * as Effect from "effect/Effect";
+import * as Session from "./implementation/session";
 import { z } from "zod";
 import type { DriveStore } from "./drive-store";
 
@@ -40,8 +42,6 @@ export type PreferencesStore = {
   ) => Promise<UserPreferences>;
 };
 
-const sessionId = z.object({ session: z.object({ id: z.string() }) });
-
 export type CreateContextOptions = {
   auth: AuthLike;
   headers: Headers;
@@ -55,22 +55,20 @@ export async function createContext({
   preferences,
   drive,
 }: CreateContextOptions) {
-  const session = await auth.api.getSession({ headers });
-  const signedIn = sessionId.safeParse(session);
+  const { session, valid } = await Session.read(() =>
+    auth.api.getSession({ headers }),
+  ).pipe(
+    Effect.mapError((error) => error.cause),
+    Effect.runPromise,
+  );
   return {
     headers,
     session,
-    /** Whether this request's session is still signed in. Live event streams re-check it. */
-    sessionStillValid: async () => {
-      const current = sessionId.safeParse(
-        await auth.api.getSession({ headers }),
-      );
-      return (
-        signedIn.success &&
-        current.success &&
-        current.data.session.id === signedIn.data.session.id
-      );
-    },
+    sessionStillValid: () =>
+      valid.pipe(
+        Effect.mapError((error) => error.cause),
+        Effect.runPromise,
+      ),
     preferences,
     drive,
   };

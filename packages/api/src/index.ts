@@ -1,7 +1,8 @@
-import { initTRPC, TRPCError } from "@trpc/server";
+import { initTRPC } from "@trpc/server";
 
-import { z } from "zod";
-import { getAccess } from "./access";
+import * as Effect from "effect/Effect";
+import { authorize } from "./implementation/session";
+import { driveError } from "./drive-runtime";
 import { FilesystemFailure } from "./filesystem-failure";
 
 import type { Context } from "./context";
@@ -33,37 +34,11 @@ const filesystemFailures = t.middleware(async ({ next }) => {
 export const createCallerFactory = t.createCallerFactory;
 export const router = t.router;
 export const publicProcedure = t.procedure.use(filesystemFailures);
-/** Built once: Zod compiles a schema on its first parse, which per request costs more than the parse. */
-const signedInSession = z.object({
-  user: z.object({ id: z.string().min(1) }),
-  session: z
-    .object({ id: z.string().optional(), impersonatedBy: z.string().nullish() })
-    .optional(),
-});
 
 export const protectedProcedure = publicProcedure.use(async ({ ctx, next }) => {
-  const session = signedInSession.safeParse(ctx.session);
-  if (!session.success) {
-    throw new TRPCError({
-      code: "UNAUTHORIZED",
-      message: "Authentication required",
-    });
-  }
-
-  return next({
-    ctx: {
-      ...ctx,
-      session: session.data,
-      /** The administrator signed in as this user, or null in the user's own session. */
-      impersonatedBy: session.data.session?.impersonatedBy ?? null,
-      /**
-       * Whether the request carries the account's own browser session: signed in with a
-       * session row and not impersonated. MCP tools call without one.
-       */
-      ownSession:
-        session.data.session?.id !== undefined &&
-        (session.data.session.impersonatedBy ?? null) === null,
-      access: await getAccess(ctx.drive, session.data.user.id),
-    },
-  });
+  const account = await authorize(ctx.drive, ctx.session).pipe(
+    Effect.mapError(driveError),
+    Effect.runPromise,
+  );
+  return next({ ctx: { ...ctx, ...account } });
 });

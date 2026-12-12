@@ -1,3 +1,4 @@
+import { runDrive } from "./drive-runtime";
 import * as Effect from "effect/Effect";
 import * as Changes from "./implementation/changes";
 import { TRPCError } from "@trpc/server";
@@ -26,7 +27,6 @@ import {
   isWithinPath,
   lexicalSafePath,
   isPathError,
-  runDrive,
 } from "./safe-path";
 import { FilesystemFailure } from "./filesystem-failure";
 import { PendingChanges } from "./pending-changes";

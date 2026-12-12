@@ -1,4 +1,3 @@
-import { VersionConflict } from "./contracts/versions";
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 
@@ -6,18 +5,11 @@ import { getDataRoot } from "./data-root";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
-import { TRPCError } from "@trpc/server";
-import {
-  DriveFailure,
-  DriveRefusal,
-  PathError,
-  type SafePath,
-} from "./contracts/drive";
+import type { TRPCError } from "@trpc/server";
+import { DriveFailure, PathError, type SafePath } from "./contracts/drive";
 import * as Drive from "./implementation/drive";
 export { PathError };
 export const isPathError = Schema.is(PathError);
-const isVersionConflict = Schema.is(VersionConflict);
-const isDriveFailure = Schema.is(DriveFailure);
 export { symbolicLinkRefused } from "./implementation/drive";
 export type SafePathResult = SafePath;
 
@@ -53,7 +45,7 @@ async function statChildren(directory: string, names: readonly string[]) {
   return stats;
 }
 
-const driveLayer = Layer.succeed(Drive.Drive, {
+export const driveLayer = Layer.succeed(Drive.Drive, {
   root: getDataRoot,
   join: path.join,
   locate: (requested) =>
@@ -83,28 +75,6 @@ const driveLayer = Layer.succeed(Drive.Drive, {
       ),
     ),
 });
-
-export const driveError = (
-  error: DriveFailure | DriveRefusal | PathError | VersionConflict,
-) =>
-  isDriveFailure(error)
-    ? error.cause
-    : isVersionConflict(error)
-      ? error
-      : new TRPCError({ code: error.code, message: error.message });
-
-export const runDrive = <A>(
-  program: Effect.Effect<
-    A,
-    DriveFailure | DriveRefusal | PathError | VersionConflict,
-    Drive.Drive
-  >,
-) =>
-  program.pipe(
-    Effect.provide(driveLayer),
-    Effect.mapError(driveError),
-    Effect.runPromise,
-  );
 
 /** Callers outside the API distinguish a PathError from a failed system call. */
 export const resolveSafePath = (requested: string) =>
