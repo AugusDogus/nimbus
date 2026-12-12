@@ -11,14 +11,14 @@ export const linksLayer = Layer.succeed(Links.Links, {
     io("check revoked share", () => store.wasShareRevoked(token)),
   request: (lookup) =>
     io("read upload link", () =>
-      "token" in lookup
+      lookup.token !== undefined
         ? store.fileRequests.getByToken(lookup.token)
         : store.fileRequests.getById(lookup.id),
     ),
   access: (id) => lookupAccess(store, id),
 });
 
-/** A counted transfer may still continue after the last available download. */
+// external: A counted transfer may still continue after the last available download.
 export const getPublicShare = (
   token: string,
   { exhausted }: { exhausted: "allow" | "refuse" } = { exhausted: "refuse" },

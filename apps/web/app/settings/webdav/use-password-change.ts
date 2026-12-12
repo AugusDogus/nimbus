@@ -4,10 +4,15 @@ import * as Atom from "effect/reactivity/Atom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Result from "effect/Result";
 import { queryClient, trpcClient } from "@/lib/trpc";
 import { passwordList } from "./password-list";
 import * as Passwords from "./implementation/passwords";
+
+const decodeFailure = Schema.decodeUnknownOption(
+  Schema.Struct({ message: Schema.NonEmptyString }),
+);
 
 const mutate = <A>(write: () => Promise<A>) =>
   Effect.tryPromise({
@@ -16,9 +21,8 @@ const mutate = <A>(write: () => Promise<A>) =>
       new Passwords.PasswordFailure({
         cause,
         message:
-          cause instanceof Error
-            ? cause.message
-            : "The server could not confirm the change. Refresh the list before trying again.",
+          Option.getOrUndefined(decodeFailure(cause))?.message ??
+          "The server could not confirm the change. Refresh the list before trying again.",
       }),
   });
 
@@ -74,6 +78,7 @@ export function usePasswordChange() {
     run,
     busy: state.kind === "busy",
     stale: state.kind === "stale",
-    error: "message" in state ? state.message : null,
+    error:
+      state.kind === "failed" || state.kind === "stale" ? state.message : null,
   };
 }

@@ -17,13 +17,13 @@ const isDriveFailure = Schema.is(DriveFailure);
 const isVersionConflict = Schema.is(VersionConflict);
 
 export const driveError = (
-  error: DriveFailure | DriveRefusal | PathError | VersionConflict,
+  failure: DriveFailure | DriveRefusal | PathError | VersionConflict,
 ) =>
-  isDriveFailure(error)
-    ? error.cause
-    : isVersionConflict(error)
-      ? error
-      : new TRPCError({ code: error.code, message: error.message });
+  isDriveFailure(failure)
+    ? failure.cause
+    : isVersionConflict(failure)
+      ? failure
+      : new TRPCError({ code: failure.code, message: failure.message });
 
 export const runDrive = <A>(
   program: Effect.Effect<

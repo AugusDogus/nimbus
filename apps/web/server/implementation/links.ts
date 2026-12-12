@@ -13,7 +13,9 @@ import { DeadShareMessage } from "../dead-share-message";
 import { SharePolicy } from "../share-policy";
 
 type Read<A> = Effect.Effect<A, DriveFailure>;
-export type Lookup = { token: string } | { id: string };
+export type Lookup =
+  | { token: string; id?: never }
+  | { id: string; token?: never };
 export class Links extends Context.Service<
   Links,
   {
