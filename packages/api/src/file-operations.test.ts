@@ -10,7 +10,8 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { getAccess } from "./access";
-import { copyItem, moveItem } from "./file-operations";
+import type { TrashItem } from "./drive-store";
+import { copyItem, moveItem, restoreItem, trashItem } from "./file-operations";
 import { FileVersions } from "./file-versions";
 import { createTestDriveStore } from "./testing";
 import { forgetFileMutationsForTest } from "./file-mutations";
@@ -89,6 +90,56 @@ describe("moving and copying onto existing destinations", () => {
     expect(await memory.store.listPendingChanges()).toMatchObject([
       { kind: "move", from: "draft.tmp", to: "docs/new.txt" },
     ]);
+  });
+
+  it("reattaches sharing before settling a failed trash rename", async () => {
+    await share("original", "draft.tmp");
+    const store = {
+      ...memory.store,
+      addTrash: async (item: TrashItem) => {
+        await memory.store.addTrash(item);
+        await mkdir(path.join(root, ".nimbus", "trash", item.id));
+      },
+      removePendingChange: async (id: string) => {
+        expect(await memory.store.listTrash(null)).toEqual([]);
+        expect(await memory.store.getShare("original")).toMatchObject({
+          path: "draft.tmp",
+        });
+        await memory.store.removePendingChange(id);
+      },
+    };
+    await expect(
+      trashItem(store, await owner(), "draft.tmp"),
+    ).rejects.toMatchObject({ code: "EISDIR" });
+    expect(await read("draft.tmp")).toBe("edited");
+    expect(await memory.store.listPendingChanges()).toEqual([]);
+  });
+
+  it("returns a restored file to trash before settling a failed sharing update", async () => {
+    const { trashId } = await trashItem(
+      memory.store,
+      await owner(),
+      "draft.tmp",
+    );
+    const failure = new Error("sharing database unavailable");
+    const store = {
+      ...memory.store,
+      restoreTrash: async () => {
+        expect(await read("draft.tmp")).toBe("edited");
+        throw failure;
+      },
+      removePendingChange: async (id: string) => {
+        expect(await read(`.nimbus/trash/${trashId}`)).toBe("edited");
+        await memory.store.removePendingChange(id);
+      },
+    };
+    await expect(restoreItem(store, await owner(), trashId)).rejects.toBe(
+      failure,
+    );
+    expect(await memory.store.getTrash(trashId)).toMatchObject({
+      path: "draft.tmp",
+    });
+    expect(await memory.store.listPendingChanges()).toEqual([]);
   });
 
   it("refuses an existing destination unless replacement is requested", async () => {

@@ -19,17 +19,91 @@ type Journal = Pick<
   | "movePath"
 >;
 
+type RelocationFiles = {
+  readonly identity: (absolute: string) => Promise<string>;
+  readonly rename: (from: string, to: string) => Promise<void>;
+  readonly partway: (cause: unknown) => Error;
+  readonly moveError: (cause: unknown, from: string, to: string) => unknown;
+};
+
+function steps(store: Journal, change: Change, files: RelocationFiles) {
+  const { source, destination, id } = change;
+  return {
+    rename: io("rename drive item", () => files.rename(source, destination)),
+    reverse: io("reverse failed relocation", () =>
+      files.rename(destination, source),
+    ),
+    settle: io("settle relocation", () => store.removePendingChange(id)),
+    partway: (error: DriveFailure) =>
+      new DriveFailure({
+        operation: error.operation,
+        cause: files.partway(error.cause),
+      }),
+  };
+}
+
+type Steps = ReturnType<typeof steps>;
+
+const move = Effect.fn("Changes.move")(function* (
+  store: Journal,
+  { id, from, to }: Extract<Change, { kind: "move" }>,
+  files: RelocationFiles,
+  { rename, reverse, settle, partway }: Steps,
+) {
+  yield* rename.pipe(
+    Effect.mapError(
+      (error) =>
+        new DriveFailure({
+          operation: error.operation,
+          cause: files.moveError(error.cause, from, to),
+        }),
+    ),
+    Effect.tapError(() => settle),
+  );
+  // external: movePath settles the journal in the same transaction as the metadata.
+  yield* io("relocate sharing and history", () =>
+    store.movePath(from, to, id),
+  ).pipe(
+    Effect.tapError(() =>
+      reverse.pipe(Effect.mapError(partway), Effect.andThen(settle)),
+    ),
+  );
+});
+
+const trash = Effect.fn("Changes.trash")(function* (
+  store: Journal,
+  item: TrashItem,
+  { rename, settle, partway }: Steps,
+) {
+  yield* io("detach sharing", () => store.addTrash(item));
+  yield* rename.pipe(
+    Effect.tapError(() =>
+      io("undo trash record", () => store.restoreTrash(item.id)).pipe(
+        Effect.andThen(settle),
+      ),
+    ),
+  );
+  yield* settle.pipe(Effect.mapError(partway));
+});
+
+const restore = Effect.fn("Changes.restore")(function* (
+  store: Journal,
+  trashId: string,
+  { rename, reverse, settle }: Steps,
+) {
+  yield* rename.pipe(Effect.tapError(() => settle));
+  yield* io("restore sharing", () => store.restoreTrash(trashId)).pipe(
+    Effect.tapError(() => reverse.pipe(Effect.andThen(settle))),
+  );
+  yield* settle;
+});
+
 export const relocate = Effect.fn("Changes.relocate")(function* (
   store: Journal,
   change: Change,
-  files: {
-    readonly identity: (absolute: string) => Promise<string>;
-    readonly rename: (from: string, to: string) => Promise<void>;
-    readonly partway: (cause: unknown) => Error;
-    readonly moveError: (cause: unknown, from: string, to: string) => unknown;
-  },
+  files: RelocationFiles,
 ) {
-  const { source, destination, id } = change;
+  const { source, id } = change;
   const identity = yield* io("identify source", () => files.identity(source));
   const record =
     change.kind === "move"
@@ -41,60 +115,10 @@ export const relocate = Effect.fn("Changes.relocate")(function* (
   yield* io("journal relocation", () =>
     store.addPendingChange({ id, identity, ...record }),
   );
-  const settle = io("settle relocation", () => store.removePendingChange(id));
-  if (change.kind === "trash")
-    yield* io("detach sharing", () => store.addTrash(change.item));
-  yield* io("rename drive item", () => files.rename(source, destination)).pipe(
-    Effect.mapError((error) =>
-      change.kind === "move"
-        ? new DriveFailure({
-            operation: error.operation,
-            cause: files.moveError(error.cause, change.from, change.to),
-          })
-        : error,
-    ),
-    Effect.tapError(() =>
-      change.kind === "trash"
-        ? io("undo trash record", () =>
-            store.restoreTrash(change.item.id),
-          ).pipe(Effect.andThen(settle))
-        : settle,
-    ),
-  );
-  if (change.kind === "trash")
-    return yield* settle.pipe(
-      Effect.mapError(
-        (error) =>
-          new DriveFailure({
-            operation: error.operation,
-            cause: files.partway(error.cause),
-          }),
-      ),
-    );
-  const update =
-    change.kind === "move"
-      ? io("relocate sharing and history", () =>
-          store.movePath(change.from, change.to, id),
-        )
-      : io("restore sharing", () => store.restoreTrash(change.trashId));
-  yield* update.pipe(
-    Effect.tapError(() =>
-      io("reverse failed relocation", () =>
-        files.rename(destination, source),
-      ).pipe(
-        Effect.mapError((error) =>
-          change.kind === "move"
-            ? new DriveFailure({
-                operation: error.operation,
-                cause: files.partway(error.cause),
-              })
-            : error,
-        ),
-        Effect.andThen(settle),
-      ),
-    ),
-  );
-  if (change.kind === "restore") yield* settle;
+  const actions = steps(store, change, files);
+  if (change.kind === "move") return yield* move(store, change, files, actions);
+  if (change.kind === "trash") return yield* trash(store, change.item, actions);
+  return yield* restore(store, change.trashId, actions);
 }, Effect.uninterruptible);
 
 type RecoveryFiles = {
