@@ -13,14 +13,14 @@ export const layer = (host: {
   Layer.effectDiscard(
     Effect.gen(function* () {
       let current: FileWatchHandle | undefined;
+      yield* Effect.acquireRelease(Effect.sync(host.startContent), () =>
+        Effect.promise(host.stopContent),
+      );
       yield* Effect.acquireRelease(
         Effect.sync(() =>
           host.startSearch((folders) => current?.unreadable(folders)),
         ),
         () => Effect.sync(host.stopSearch),
-      );
-      yield* Effect.acquireRelease(Effect.sync(host.startContent), () =>
-        Effect.promise(host.stopContent),
       );
       const handle = yield* Effect.acquireRelease(
         Effect.sync(host.watch),
