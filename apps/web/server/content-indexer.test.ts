@@ -18,6 +18,7 @@ import {
   type ContentIndexWriter,
 } from "@nimbus/api/content-index";
 import { ContentQuery } from "@nimbus/api/content-query";
+import { ContentExtractors } from "./content-extractors";
 import type { ExtractReply } from "./content-extract-protocol";
 import {
   createContentIndexer,
@@ -121,6 +122,32 @@ describe("content indexer", () => {
     expect(find("extension ")).toEqual(["README"]);
     expect(extracted).toHaveLength(1);
     expect(writer.meta(CRAWLED_KEY)).toBe("1");
+  });
+
+  it("retries unchanged files after an extractor could not start", async () => {
+    put("report.docx", "Quarterly deposit");
+    const failures: unknown[] = [];
+    const crawled = Promise.withResolvers<CrawlReport>();
+    // Bun refuses a null byte before the child can start or inspect the file.
+    const unavailable = ContentExtractors.create({ script: "invalid\0path" });
+    indexer = createContentIndexer({
+      root,
+      writer,
+      extractors: unavailable,
+      failed: (error) => failures.push(error),
+      report: crawled.resolve,
+    });
+    try {
+      indexer.start();
+      expect((await crawled.promise).read).toBe(0);
+      expect(failures).toMatchObject([{ _tag: "ProcessStartFailure" }]);
+      expect(writer.paths()).toEqual([]);
+    } finally {
+      await indexer.stop();
+      unavailable.close();
+    }
+    expect((await start()).read).toBe(1);
+    expect(find("deposit ")).toEqual(["report.docx"]);
   });
 
   it("resumes after a restart without reading unchanged files again", async () => {

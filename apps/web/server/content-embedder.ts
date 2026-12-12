@@ -8,7 +8,6 @@ import { CHUNKER_VERSION } from "./content-chunks";
 import {
   ContentEmbedProtocol,
   DIMENSIONS,
-  type EmbedReply,
   type EmbedRequest,
 } from "./content-embed-protocol";
 import { lowPriority } from "./content-extractors";
@@ -46,6 +45,51 @@ export type Embedded<T> =
   | { type: "timeout"; message: string }
   | { type: "failed"; message: string };
 
+const wrong = (message: string) => ({ type: "failed" as const, message });
+
+function decodeReply(line: string) {
+  const reply = ContentEmbedProtocol.parseReply(line);
+  if (!reply) return wrong("The embedding process sent a reply it should not.");
+  if (reply.type === "failed") return reply;
+  if (reply.type === "query") {
+    const vector = ContentEmbedProtocol.decode(reply.vector);
+    return vector?.length === DIMENSIONS
+      ? { type: "query" as const, vector }
+      : wrong("The embedding process sent a vector of the wrong size.");
+  }
+  const documents: EmbeddedPassages[] = [];
+  for (const document of reply.documents) {
+    const vectors = ContentEmbedProtocol.decode(document.vectors);
+    if (vectors?.length !== document.chunks.length * DIMENSIONS)
+      return wrong(
+        "The embedding process sent passage vectors of the wrong size.",
+      );
+    documents.push({
+      id: document.id,
+      chunks: document.chunks.map((chunk, at) => ({
+        ...chunk,
+        vector: vectors.slice(at * DIMENSIONS, (at + 1) * DIMENSIONS),
+      })),
+    });
+  }
+  return { type: "documents" as const, documents };
+}
+
+type DecodedReply = ReturnType<typeof decodeReply>;
+
+function validate(request: EmbedRequest, reply: DecodedReply) {
+  if (reply.type === "failed") return reply;
+  if (request.type === "query" && reply.type === "query") return reply;
+  if (
+    request.type === "documents" &&
+    reply.type === "documents" &&
+    reply.documents.length === request.documents.length &&
+    reply.documents.every((doc, i) => doc.id === request.documents[i]?.id)
+  )
+    return reply;
+  return wrong("The embedding process's reply does not match its request.");
+}
+
 const defaultScript = path.join(import.meta.dir, "content-embed.child.ts");
 
 function create({
@@ -65,17 +109,18 @@ function create({
     // It writes no files: no transpiler cache, which the file size limit would refuse.
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
   };
-  const pool = ProcessPool.make<EmbedRequest, EmbedReply>({
+  const pool = ProcessPool.make<EmbedRequest, DecodedReply>({
     size: 1,
     jobsPerChild,
     retire: retireAfter(idleMs),
     timeout: (ms) => `Embedding took longer than ${ms} ms.`,
     failed: "The embedding process could not be given the text.",
     start,
+    validate,
   });
 
   function start(
-    answer: (reply: EmbedReply) => void,
+    answer: (reply: DecodedReply) => void,
     exit: (reason: string) => void,
   ) {
     const spawned = Bun.spawn(
@@ -119,12 +164,7 @@ function create({
         ) {
           const line = buffered.slice(0, newline);
           buffered = buffered.slice(newline + 1);
-          answer(
-            ContentEmbedProtocol.parseReply(line) ?? {
-              type: "failed",
-              message: "The embedding process sent a reply it should not.",
-            },
-          );
+          answer(decodeReply(line));
         }
       }
     })().catch(() => exit("The embedding process output could not be read."));
@@ -142,8 +182,6 @@ function create({
     };
   }
 
-  const wrong = (message: string) => ({ type: "failed" as const, message });
-
   /** Each file's passages and their vectors, or why there are none. */
   async function documents(
     texts: readonly { id: number; text: string }[],
@@ -157,29 +195,7 @@ function create({
       return wrong(
         "The embedding process answered files with a query's vector.",
       );
-    const value: EmbeddedPassages[] = [];
-    for (const [index, document] of reply.documents.entries()) {
-      const vectors = ContentEmbedProtocol.decode(document.vectors);
-      if (
-        document.id !== texts[index]?.id ||
-        vectors?.length !== document.chunks.length * DIMENSIONS
-      )
-        return wrong(
-          "The embedding process's reply does not match the files it was given.",
-        );
-      value.push({
-        id: document.id,
-        chunks: document.chunks.map((chunk, at) => ({
-          ...chunk,
-          vector: vectors.slice(at * DIMENSIONS, (at + 1) * DIMENSIONS),
-        })),
-      });
-    }
-    if (value.length !== texts.length)
-      return wrong(
-        "The embedding process's reply does not match the files it was given.",
-      );
-    return { type: "done", value };
+    return { type: "done", value: reply.documents };
   }
 
   /** A search's unit vector, or why there is none. */
@@ -188,15 +204,16 @@ function create({
     timeoutMs: number,
   ): Promise<Embedded<Float32Array>> {
     const reply = await Effect.runPromise(
-      pool.submit({ type: "query", text }, timeoutMs),
+      pool.submit({ type: "query", text }, timeoutMs).pipe(
+        Effect.catchTags({
+          ProcessStartFailure: ({ message }) => Effect.succeed(wrong(message)),
+        }),
+      ),
     );
     if (reply.type === "timeout" || reply.type === "failed") return reply;
     if (reply.type !== "query")
       return wrong("The embedding process answered a query with files.");
-    const vector = ContentEmbedProtocol.decode(reply.vector);
-    return vector?.length === DIMENSIONS
-      ? { type: "done", value: vector }
-      : wrong("The embedding process sent a vector of the wrong size.");
+    return { type: "done", value: reply.vector };
   }
 
   return {

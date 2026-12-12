@@ -29,6 +29,9 @@ describe("ContentEmbedder", () => {
       expect(await embedder.query("short", 5_000)).toMatchObject({
         type: "failed",
       });
+      const replacement = await embedder.query("budget", 5_000);
+      if (replacement.type !== "done") throw new Error(replacement.message);
+      expect(replacement.value[0]).not.toBe(after.value[0]);
       expect(await embedder.query("crash", 5_000)).toMatchObject({
         type: "failed",
       });

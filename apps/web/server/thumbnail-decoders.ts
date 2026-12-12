@@ -145,9 +145,16 @@ function create({
       signal.addEventListener("abort", leave, { once: true });
       try {
         const job = Effect.runPromise(
-          pool.submit(request, timeoutMs, () => {
-            started = true;
-          }),
+          pool
+            .submit(request, timeoutMs, () => {
+              started = true;
+            })
+            .pipe(
+              Effect.catchTags({
+                ProcessStartFailure: ({ message }) =>
+                  Effect.succeed({ type: "failed", message } as const),
+              }),
+            ),
           { signal: queued.signal },
         );
         return await Promise.race([job, left]);

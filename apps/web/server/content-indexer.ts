@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+import { ProcessStartFailure } from "./contracts/process";
 import { readdir, lstat } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import path from "node:path";
@@ -76,6 +78,8 @@ const unopenable = (error: unknown) =>
   isApiError(error, "BAD_REQUEST") ||
   isApiError(error, "FORBIDDEN") ||
   (error instanceof Error && "syscall" in error);
+
+const failedToStart = Schema.is(ProcessStartFailure);
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -285,6 +289,11 @@ export function createContentIndexer({
     } catch (error) {
       // Gone, replaced by a folder or a symlink since it was listed: its own event follows.
       if (unopenable(error)) return false;
+      // A launcher failure says nothing about the file. Leave it pending for the next crawl.
+      if (failedToStart(error)) {
+        failed(error);
+        return false;
+      }
       throw error;
     }
     await throttle(

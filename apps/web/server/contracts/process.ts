@@ -7,3 +7,11 @@ export class ProcessFailure extends Schema.TaggedError<ProcessFailure>()(
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {}
+
+export class ProcessStartFailure extends Schema.TaggedError<ProcessStartFailure>()(
+  "ProcessStartFailure",
+  {
+    message: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {}
