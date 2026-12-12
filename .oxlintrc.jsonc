@@ -358,7 +358,6 @@
         "apps/web/{app,client,components}/**/implementation/**/*.{ts,tsx}",
       ],
       "rules": {
-        "executor-v2/loading-counts-as-settling": "error",
         "react/forbid-elements": [
           "error",
           {
