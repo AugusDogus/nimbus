@@ -21,6 +21,10 @@ const subscribeToOrigin = () => () => {};
 const getServerUrl = () => new URL("/dav/", window.location.origin).href;
 const getServerSnapshot = () => "";
 
+type PasswordDialog =
+  | { kind: "create" }
+  | { kind: "revoke"; password: { id: string; name: string } };
+
 export function WebDavSettings({ email }: { email: string }) {
   const passwords = useQuery({
     queryKey: passwordList,
@@ -31,10 +35,7 @@ export function WebDavSettings({ email }: { email: string }) {
     getServerUrl,
     getServerSnapshot,
   );
-  const [creating, setCreating] = useState(false);
-  const [revoking, setRevoking] = useState<{ id: string; name: string } | null>(
-    null,
-  );
+  const [dialog, setDialog] = useState<PasswordDialog | null>(null);
   return (
     <div className="space-y-8">
       <div className="space-y-2">
@@ -75,7 +76,7 @@ export function WebDavSettings({ email }: { email: string }) {
           <Button
             size="compact"
             variant="tertiary"
-            onClick={() => setCreating(true)}
+            onClick={() => setDialog({ kind: "create" })}
             leadingIcon={Plus}
           >
             Create password
@@ -142,7 +143,7 @@ export function WebDavSettings({ email }: { email: string }) {
                 <Button
                   variant="ghost"
                   size="compact"
-                  onClick={() => setRevoking(password)}
+                  onClick={() => setDialog({ kind: "revoke", password })}
                 >
                   Revoke
                   <span className="sr-only"> {password.name}</span>
@@ -152,11 +153,13 @@ export function WebDavSettings({ email }: { email: string }) {
           </ul>
         )}
       </SettingsSection>
-      {creating && <CreatePasswordDialog onClose={() => setCreating(false)} />}
-      {revoking && (
+      {dialog?.kind === "create" && (
+        <CreatePasswordDialog onClose={() => setDialog(null)} />
+      )}
+      {dialog?.kind === "revoke" && (
         <RevokePasswordDialog
-          password={revoking}
-          onClose={() => setRevoking(null)}
+          password={dialog.password}
+          onClose={() => setDialog(null)}
         />
       )}
     </div>

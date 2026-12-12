@@ -16,6 +16,35 @@ async function dataRoot() {
     .parse(manifest).dataRoot;
 }
 
+test("a delayed create dialog cannot reopen over a later revoke action", async ({
+  page,
+  context,
+}) => {
+  const rpc = await client(context);
+  await rpc.appPasswords.create.mutate({ name: "Laptop" });
+  const chunk = /\/create-password-dialog[-.]/;
+  const release = Promise.withResolvers<void>();
+  await page.route(chunk, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  await page.goto("/settings/webdav");
+  const revoke = page.getByRole("button", { name: "Revoke Laptop" });
+  await expect(revoke).toBeVisible();
+  const loading = page.waitForRequest(chunk);
+  await page.getByRole("button", { name: "Create password" }).click();
+  const request = await loading;
+  await revoke.click();
+  const confirmation = page.getByRole("alertdialog");
+  await expect(confirmation).toBeVisible();
+  const loaded = page.waitForEvent("requestfinished", (r) => r === request);
+  release.resolve();
+  await loaded;
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect(revoke).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
 test("WebDAV app passwords support file operations and stop working after revocation", async ({
   account,
   page,
