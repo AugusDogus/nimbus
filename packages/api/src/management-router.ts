@@ -143,8 +143,7 @@ export const managementRouter = router({
             },
           });
         },
-        // Hold the item so it cannot move or go to trash while its sharing record is created.
-        { within: [target.relative] },
+        { sharing: target.relative },
       );
     }),
   revoke: protectedProcedure

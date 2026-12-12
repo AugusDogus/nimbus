@@ -213,6 +213,11 @@ const driveScope = (path: string): HeldScope => ({
 });
 /** The scope a change to trash item `id` holds; "" is the whole trash. */
 const trashScope = (id: string): HeldScope => ({ space: "trash", path: id });
+/** Disjoint shares can commit together. A policy change holds the root of this hierarchy. */
+const sharingScope = (path: string): HeldScope => ({
+  space: "sharing",
+  path: lockKey(path),
+});
 
 const coordinator: Mutations.Mutations["Service"] = {
   acquire: (scopes) =>
@@ -234,7 +239,7 @@ function holdScopes<T>(
   scopes: readonly [HeldScope, ...HeldScope[]],
   operation: () => Promise<T>,
 ): Promise<T> {
-  return Mutations.hold(scopes, io("settle pending changes", operation)).pipe(
+  return Mutations.hold(scopes, io("run scoped mutation", operation)).pipe(
     Effect.provideService(Mutations.Mutations, coordinator),
     Effect.mapError((error) => error.cause),
     Effect.runPromise,
@@ -248,6 +253,7 @@ const acquireScopes = (scopes: readonly [HeldScope, ...HeldScope[]]) =>
 export const FileMutations = {
   driveScope,
   trashScope,
+  sharingScope,
   holdScopes,
   acquireScopes,
 } as const;
@@ -256,6 +262,8 @@ export const FileMutations = {
 export type MutationScope = {
   /** Subtrees held without a WebDAV lock check, such as a folder in which a free name is chosen. */
   within?: readonly string[];
+  /** Creating a grant or link holds both the item and its sharing policy in a single grant. */
+  sharing?: string;
   /** Trash items held by id, or "all" for the whole trash. */
   trash?: readonly string[] | "all";
 };
@@ -293,6 +301,9 @@ export function withMutation<A, E, R>(
 ) {
   const held: HeldScope[] = [
     ...[...paths, ...(scope.within ?? [])].map(driveScope),
+    ...(scope.sharing === undefined
+      ? []
+      : [driveScope(scope.sharing), sharingScope(scope.sharing)]),
     ...(scope.trash === "all"
       ? [trashScope("")]
       : (scope.trash ?? []).map(trashScope)),

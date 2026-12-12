@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import type { DriveStore } from "./drive-store";
+import { FileMutations } from "./file-mutations";
 import { Homes } from "./homes";
 import { DriveRoot } from "./drive-root";
 
@@ -11,7 +12,7 @@ import { DriveRoot } from "./drive-root";
  * container or above it (the drive root included) would reach every account's home. That is
  * refused for everyone, administrators included, unless an administrator allows it in
  * Settings; even then each one needs an explicit acknowledgement. Every way Nimbus creates
- * sharing (the browser, MCP tools, through the same procedures) checks `require` here first.
+ * sharing (the browser, MCP tools, through the same procedures) calls `share` here before writing.
  */
 
 export const sharingKinds = ["grant", "link", "uploadLink"] as const;
@@ -133,24 +134,7 @@ async function exposure(
   };
 }
 
-/**
- * Changes of the setting, and sharing that covers a container, run one at a time, so a share
- * checked while sharing was allowed is written before the setting can turn off: once turning it
- * off returns, the review list is complete and every later share is refused. Nimbus serves a
- * data root from one process (see README), so a lock in this process covers every writer.
- */
-let settingTail: Promise<unknown> = Promise.resolve();
-function exclusive<T>(run: () => Promise<T>): Promise<T> {
-  const result = settingTail.then(run, run);
-  settingTail = result.catch(() => undefined);
-  return result;
-}
-
-/**
- * Write `sharing` on `path` with `write`, unless it covers a home-folder container and that is
- * not allowed, or allowed but not acknowledged. Call it inside the mutation scope that holds the
- * path, with `write` creating the record; it throws `HomesExposureError` without writing.
- */
+/** Check and write under the item's drive and sharing scopes, acquired together by mutateFiles. */
 async function share<T>(
   store: DriveStore,
   path: string,
@@ -158,23 +142,20 @@ async function share<T>(
   acknowledged: boolean | undefined,
   write: () => Promise<T>,
 ): Promise<T> {
-  // Containers change only at startup, so a path that covers none needs no lock. The setting
-  // is read only inside the lock, after any change to it has finished.
-  if (!(await Homes.exposedBy(store, path)).containers.length) return write();
-  return exclusive(async () => {
-    const found = await exposure(store, path);
-    if (
-      found.kind === "refused" ||
-      (found.kind === "warn" && acknowledged !== true)
-    )
-      throw new HomesExposureError(found, message(path, sharing, found));
-    return write();
-  });
+  const found = await exposure(store, path);
+  if (
+    found.kind === "refused" ||
+    (found.kind === "warn" && acknowledged !== true)
+  )
+    throw new HomesExposureError(found, message(path, sharing, found));
+  return write();
 }
 
-/** Change the setting, after any covering share being written; returns the previous value. */
+/** Wait for in-flight sharing across server processes without holding unrelated file operations. */
 const setAllowed = (store: DriveStore, allowed: boolean, by: string) =>
-  exclusive(() => store.setHomeContainerSharingAllowed(allowed, by));
+  FileMutations.holdScopes([FileMutations.sharingScope("")], () =>
+    store.setHomeContainerSharingAllowed(allowed, by),
+  );
 
 export const HomeContainerSharing = {
   exposure,

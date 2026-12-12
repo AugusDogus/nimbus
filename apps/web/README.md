@@ -73,7 +73,7 @@ Commit both the generated SQL and Drizzle metadata. Startup applies the same mig
 bun run format:check
 bun run lint
 bun run typecheck
-bun test
+bun run test
 bun run build
 bun playwright install chromium
 bun run test:e2e
