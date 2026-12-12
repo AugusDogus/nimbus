@@ -9,7 +9,10 @@ function fixture() {
     startSearch: () => events.push("search"),
     stopSearch: () => events.push("stop search"),
     startContent: () => events.push("content"),
-    stopContent: () => events.push("stop content"),
+    stopContent: async () => {
+      await Promise.resolve();
+      events.push("stop content");
+    },
     watch: () => ({
       watching: () => true,
       unreadable: () => undefined,

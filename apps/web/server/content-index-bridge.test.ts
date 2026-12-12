@@ -108,7 +108,7 @@ describe("content index bridge", () => {
     expect(posted[0]?.slice(1)).toEqual([{ type: "pause", ms: 2000 }]);
   });
 
-  it("starts a failed worker again later, and stops for good when asked", () => {
+  it("starts a failed worker again later, and stops for good when asked", async () => {
     const { bridge, posted, ports, timers, logged } = harness();
     bridge.start();
     timers[0]?.run();
@@ -117,16 +117,20 @@ describe("content index bridge", () => {
     expect(timers[1]?.ms).toBe(5000);
     timers[1]?.run();
     expect(posted).toHaveLength(2);
-    bridge.stop();
+    const stopped = bridge.stop();
     expect(posted[1]?.at(-1)).toEqual({ type: "stop" });
     bridge.changed("/data/after.txt");
+    ports[1]?.onmessage?.(
+      new MessageEvent("message", { data: { type: "stopped" } }),
+    );
+    await stopped;
     expect(posted[1]?.at(-1)).toEqual({ type: "stop" });
   });
 
-  it("cancels deferred startup, restarts and lag checks on drain", () => {
+  it("cancels deferred startup, restarts and lag checks on drain", async () => {
     const early = harness();
     early.bridge.start();
-    early.bridge.stop();
+    await early.bridge.stop();
     expect(early.disposed).toEqual([1000]);
     early.timers[0]?.run();
     expect(early.intervals).toHaveLength(0);
@@ -135,8 +139,8 @@ describe("content index bridge", () => {
     timers[0]?.run();
     const fail = ports[0]?.onerror;
     fail?.(new ErrorEvent("error", { message: "boom" }));
-    bridge.stop();
-    bridge.stop();
+    await bridge.stop();
+    await bridge.stop();
     expect(disposed.sort()).toEqual([100, 5000]);
     fail?.(new ErrorEvent("error", { message: "late" }));
     timers[1]?.run();
@@ -145,26 +149,46 @@ describe("content index bridge", () => {
     expect(ports[0]?.onmessage).toBeNull();
   });
 
-  it("retains the worker until its stop acknowledgement and never restarts on drain", () => {
+  it("retains the worker until its stop acknowledgement and never restarts on drain", async () => {
     const { bridge, timers, ports } = harness();
     bridge.start();
     timers[0]?.run();
-    bridge.stop();
+    const stopped = bridge.stop();
+    expect(bridge.stop()).toBe(stopped);
+    let finished = false;
+    const drained = stopped.then(() => {
+      finished = true;
+    });
+    await Promise.resolve();
+    expect(finished).toBe(false);
     const port = ports[0];
     expect(port?.onmessage).toBeFunction();
     port?.onmessage?.(
       new MessageEvent("message", { data: { type: "stopped" } }),
     );
     expect(port?.onmessage).toBeNull();
+    await drained;
+    expect(finished).toBe(true);
     expect(port?.onerror).toBeNull();
     expect(timers).toHaveLength(1);
   });
 
-  it("reports a final flush failure without restarting a draining worker", () => {
+  it("finishes draining when the worker crashes instead of acknowledging stop", async () => {
     const { bridge, timers, ports, logged } = harness();
     bridge.start();
     timers[0]?.run();
-    bridge.stop();
+    const stopped = bridge.stop();
+    ports[0]?.onerror?.(new ErrorEvent("error", { message: "lost worker" }));
+    await stopped;
+    expect(logged[0]).toContain("lost worker");
+    expect(timers).toHaveLength(1);
+  });
+
+  it("reports a final flush failure without restarting a draining worker", async () => {
+    const { bridge, timers, ports, logged } = harness();
+    bridge.start();
+    timers[0]?.run();
+    const stopped = bridge.stop();
     const port = ports[0];
     port?.onmessage?.(
       new MessageEvent("message", {
@@ -176,6 +200,7 @@ describe("content index bridge", () => {
     port?.onmessage?.(
       new MessageEvent("message", { data: { type: "stopped" } }),
     );
+    await stopped;
     expect(port?.onmessage).toBeNull();
     expect(timers).toHaveLength(1);
   });
