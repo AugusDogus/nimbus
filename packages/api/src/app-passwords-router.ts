@@ -1,4 +1,6 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -9,14 +11,23 @@ import * as Passwords from "./implementation/app-passwords";
 import * as Contract from "./contracts/app-passwords";
 
 const live = Layer.succeed(Passwords.AppPasswords, {
-  generate: check("generate app password", () => {
-    const token = randomBytes(32).toString("base64url");
+  generate: Effect.gen(function* () {
+    const random = yield* SecureRandom.SecureRandom;
+    const digest = yield* Digest.Digest;
+    const token = Base64Url.encode(yield* random.randomBytes(32));
     return {
-      id: randomUUID(),
+      id: yield* random.uuidV4(),
       token: Redacted.make(token),
-      tokenHash: createHash("sha256").update(token).digest("hex"),
+      tokenHash: yield* digest.digestHex(
+        Digest.sha256,
+        new TextEncoder().encode(token),
+      ),
     };
-  }),
+  }).pipe(
+    Effect.provide(
+      Layer.merge(SecureRandom.layerWebCrypto, Digest.layerWebCrypto),
+    ),
+  ),
   audit: (user, action, id, name) =>
     check("audit app password change", () =>
       recordAudit({
