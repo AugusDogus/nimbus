@@ -200,7 +200,7 @@ export function make(host: Host) {
         replaced,
       } satisfies PublishResult;
     }
-  }, Effect.uninterruptible);
+  });
 
   const commit = Effect.fn("Uploads.commit")(function* (
     store: UploadStore,
