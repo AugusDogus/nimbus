@@ -25,6 +25,11 @@ export const check = <A>(operation: string, run: () => A) =>
     catch: (cause) => new DriveFailure({ operation, cause }),
   });
 
+type DirectoryChild = Pick<FileEntry, "name" | "type"> & {
+  readonly mtime: null;
+  readonly size: null;
+};
+
 export class Drive extends Context.Service<
   Drive,
   {
@@ -42,13 +47,7 @@ export class Drive extends Context.Service<
     ) => Effect.Effect<readonly (NodeFS.Stats | null)[], DriveFailure>;
     readonly children: (
       absolute: string,
-    ) => Effect.Effect<
-      readonly (Pick<FileEntry, "name" | "type"> & {
-        mtime: null;
-        size: null;
-      })[],
-      DriveFailure
-    >;
+    ) => Effect.Effect<readonly DirectoryChild[], DriveFailure>;
   }
 >()("@nimbus/api/implementation/drive") {}
 
