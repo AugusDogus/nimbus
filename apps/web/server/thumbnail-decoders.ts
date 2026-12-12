@@ -1,5 +1,7 @@
 import path from "node:path";
-import type { Subprocess } from "bun";
+import * as Effect from "effect/Effect";
+import * as ProcessPool from "./implementation/process-pool";
+import { retireAfter } from "./process-idle";
 import {
   ThumbnailFrames,
   type DecodeReply,
@@ -33,16 +35,6 @@ const script = path.join(import.meta.dir, "thumbnail-decode.child.ts");
 /** A thumbnail is a few KB, the largest poster a few MB; a reply this large means the process is broken. */
 const maxReplyBytes = 32 * 1024 * 1024;
 
-type Settle = (reply: DecodeReply) => void;
-
-type Decoder = {
-  child: Subprocess<"pipe", "pipe", "ignore">;
-  jobs: number;
-  /** Who waits for the job running, if one is. */
-  running: Settle | null;
-  idle: ReturnType<typeof setTimeout> | null;
-};
-
 function create({
   size,
   thumbnailSize,
@@ -52,27 +44,27 @@ function create({
   idleMs = 30_000,
   memoryBytes = 1024 * 1024 * 1024,
 }: DecoderOptions) {
-  const free: Decoder[] = [];
-  const all = new Set<Decoder>();
-  const waiting: ((decoder: Decoder) => void)[] = [];
+  const pool = ProcessPool.make<DecodeRequest, DecodeReply>({
+    size: size,
+    jobsPerChild,
+    retire: retireAfter(idleMs),
+    timeout: (ms) => `The thumbnail decoder did not finish within ${ms} ms.`,
+    failed: "The thumbnail decoder could not be given the image.",
+    start,
+    validate: (request, sent) =>
+      ThumbnailFrames.answers(request, sent)
+        ? sent
+        : {
+            type: "failed",
+            message: `The thumbnail decoder answered a ${request.type} request with a ${sent.type} reply.`,
+          },
+  });
 
-  /** Answer the job running on `decoder`, once. */
-  function settle(decoder: Decoder, reply: DecodeReply) {
-    const running = decoder.running;
-    decoder.running = null;
-    running?.(reply);
-  }
-
-  function end(decoder: Decoder) {
-    if (!all.delete(decoder)) return;
-    const index = free.indexOf(decoder);
-    if (index >= 0) free.splice(index, 1);
-    if (decoder.idle) clearTimeout(decoder.idle);
-    decoder.child.kill("SIGKILL");
-  }
-
-  function start(): Decoder {
-    const child = Bun.spawn(
+  function start(
+    answer: (reply: DecodeReply) => void,
+    exit: (reason: string) => void,
+  ) {
+    const spawned = Bun.spawn(
       [
         "prlimit",
         `--data=${memoryBytes}`,
@@ -100,146 +92,70 @@ function create({
       },
     );
     // Idle decoders never keep the server, or a test run, from exiting.
-    child.unref();
-    const decoder: Decoder = { child, jobs: 0, running: null, idle: null };
-    all.add(decoder);
+    spawned.unref();
     void (async () => {
       const frames = ThumbnailFrames.reader(maxReplyBytes);
-      for await (const chunk of child.stdout) {
+      for await (const chunk of spawned.stdout) {
         const complete = frames.push(chunk);
         if (complete === null) {
-          settle(decoder, {
+          answer({
             type: "failed",
             message: `The thumbnail decoder sent a reply over ${maxReplyBytes} bytes.`,
           });
-          end(decoder);
+
           return;
         }
         for (const { type, payload } of complete)
-          settle(
-            decoder,
+          answer(
             ThumbnailFrames.parseReply(type, payload) ?? {
               type: "failed",
               message: `The thumbnail decoder sent a reply of unknown type ${type}.`,
             },
           );
       }
-    })().catch(() => end(decoder));
-    void child.exited.then((code) => {
-      settle(decoder, {
-        type: "failed",
-        message: `The thumbnail decoder ended with ${child.signalCode ?? `code ${code}`} while drawing it.`,
-      });
-      end(decoder);
-    });
-    return decoder;
-  }
-
-  function acquire(signal: AbortSignal) {
-    const decoder = free.pop();
-    if (decoder) {
-      if (decoder.idle) clearTimeout(decoder.idle);
-      decoder.idle = null;
-      return Promise.resolve(decoder);
-    }
-    if (all.size < size) return Promise.resolve(start());
-    return new Promise<Decoder>((resolve, reject) => {
-      const take = (next: Decoder) => {
-        signal.removeEventListener("abort", leave);
-        resolve(next);
-      };
-      const leave = () => {
-        const index = waiting.indexOf(take);
-        if (index >= 0) waiting.splice(index, 1);
-        reject(signal.reason);
-      };
-      waiting.push(take);
-      signal.addEventListener("abort", leave, { once: true });
-    });
-  }
-
-  /** Hand a decoder to the next waiter, or keep it until it has been idle too long. */
-  function release(decoder: Decoder, reusable: boolean) {
-    if (!reusable || decoder.jobs >= jobsPerChild) end(decoder);
-    const next = waiting.shift();
-    if (next) {
-      next(all.has(decoder) ? decoder : start());
-      return;
-    }
-    if (!all.has(decoder)) return;
-    decoder.idle = setTimeout(() => end(decoder), idleMs);
-    decoder.idle.unref();
-    free.push(decoder);
-  }
-
-  function run(decoder: Decoder, request: DecodeRequest) {
-    decoder.jobs++;
-    return new Promise<DecodeReply>((resolve) => {
-      const deadline = setTimeout(() => {
-        settle(decoder, {
-          type: "timeout",
-          message: `The thumbnail decoder did not finish within ${timeoutMs} ms.`,
-        });
-        end(decoder);
-      }, timeoutMs);
-      decoder.running = (reply) => {
-        clearTimeout(deadline);
-        resolve(reply);
-      };
-      try {
-        void decoder.child.stdin.write(ThumbnailFrames.request(request));
-        void decoder.child.stdin.flush();
-      } catch (error) {
-        // Its process ended since it was last free; its exit answers nothing it was not given.
-        settle(decoder, {
-          type: "failed",
-          message: `The thumbnail decoder could not be given the image: ${String(error)}`,
-        });
-        end(decoder);
-      }
-    });
+    })().catch(() => exit("The thumbnail decoder output could not be read."));
+    void spawned.exited.then((code) =>
+      exit(
+        `The thumbnail decoder ended with ${spawned.signalCode ?? `code ${code}`}.`,
+      ),
+    );
+    return {
+      send: async (request: DecodeRequest) => {
+        await spawned.stdin.write(ThumbnailFrames.request(request));
+        await spawned.stdin.flush();
+      },
+      kill: () => spawned.kill("SIGKILL"),
+    };
   }
 
   return {
-    /**
-     * The thumbnail of `request`, or why there is none, as a value. A caller that leaves stops
-     * waiting at once; its job still finishes, within its deadline, before the process is reused.
-     */
+    /** Waiters can leave immediately. A decoder already drawing finishes before reuse. */
     async decode(
       request: DecodeRequest,
       signal: AbortSignal,
     ): Promise<DecodeReply> {
       if (signal.aborted) throw signal.reason;
       const { promise: left, reject } = Promise.withResolvers<never>();
-      const leave = () => reject(signal.reason);
+      const queued = new AbortController();
+      let started = false;
+      const leave = () => {
+        reject(signal.reason);
+        if (!started) queued.abort();
+      };
       signal.addEventListener("abort", leave, { once: true });
-      const job = acquire(signal).then((decoder) => {
-        // Left while a decoder was found: it goes back unused.
-        if (signal.aborted) {
-          release(decoder, true);
-          throw signal.reason;
-        }
-        return run(decoder, request).then((sent) => {
-          const reply: DecodeReply = ThumbnailFrames.answers(request, sent)
-            ? sent
-            : {
-                type: "failed",
-                message: `The thumbnail decoder answered a ${request.type} request with a ${sent.type} reply.`,
-              };
-          release(decoder, reply.type !== "timeout" && reply.type !== "failed");
-          return reply;
-        });
-      });
       try {
+        const job = Effect.runPromise(
+          pool.submit(request, timeoutMs, () => {
+            started = true;
+          }),
+          { signal: queued.signal },
+        );
         return await Promise.race([job, left]);
       } finally {
         signal.removeEventListener("abort", leave);
       }
     },
-    /** Stop every process, for tests and shutdown. */
-    close() {
-      for (const decoder of [...all]) end(decoder);
-    },
+    close: pool.close,
   };
 }
 

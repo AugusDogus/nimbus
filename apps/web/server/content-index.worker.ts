@@ -1,3 +1,6 @@
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 // The content index's only writer, in a Bun Worker so its batches never hold the server's event
 // loop. Files are read in bounded processes it starts (content-extractors.ts); where the semantic
 // assets are installed, what it reads is embedded in another (content-embedder.ts) into the
@@ -28,7 +31,7 @@ const post = (message: ContentIndexOutbound) => self.postMessage(message);
 const describe = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
-let stop: (() => Promise<void>) | null = null;
+let owner: Scope.Closeable | undefined;
 let indexer: ContentIndexer | null = null;
 let meaning: VectorIndexer | null = null;
 
@@ -87,47 +90,74 @@ function startMeaning(
       const stopping = started.stop();
       // Ends a batch being embedded at once; it is embedded again after a restart.
       embedder.close();
-      await stopping;
-      vectors.close();
+      try {
+        await stopping;
+      } finally {
+        vectors.close();
+      }
     },
   };
 }
+
+const reconcile = (started: ContentIndexer) =>
+  setInterval(() => started.rescan(), reconcileIntervalMs());
+
+const openIndex = Effect.fn("ContentIndex.open")(function* (
+  message: Extract<ContentIndexInbound, { type: "start" }>,
+) {
+  const writer = yield* Effect.acquireRelease(
+    Effect.sync(() => ContentIndex.openWriter(message.database)),
+    (resource) => Effect.sync(() => resource.close()),
+  );
+  const vectors = yield* Effect.acquireRelease(
+    Effect.sync(() => startMeaning(writer, message.database, message.vectors)),
+    (service) => (service ? Effect.promise(() => service.stop()) : Effect.void),
+  );
+  meaning = vectors?.indexer ?? null;
+  // What the content indexer writes may need embedding, or forgetting.
+  const told = <T>(change: T) => {
+    meaning?.nudge();
+    return change;
+  };
+  const extractors = yield* Effect.acquireRelease(
+    Effect.sync(() => ContentExtractors.create()),
+    (resource) => Effect.sync(resource.close),
+  );
+  const started = createContentIndexer({
+    root: message.root,
+    writer: {
+      ...writer,
+      write: (entries) => told(writer.write(entries)),
+      remove: (paths) => told(writer.remove(paths)),
+    },
+    extractors,
+    report: (report) => post({ type: "crawled", report }),
+    failed: (error) => post({ type: "failed", message: describe(error) }),
+  });
+  yield* Effect.acquireRelease(
+    Effect.sync(() => started.start()),
+    () => Effect.promise(() => started.stop()),
+  );
+  yield* Effect.acquireRelease(
+    Effect.sync(() => reconcile(started)),
+    (timer) => Effect.sync(() => clearInterval(timer)),
+  );
+  return started;
+});
 
 self.onmessage = (event: MessageEvent<ContentIndexInbound>) => {
   const message = event.data;
   switch (message.type) {
     case "start": {
       if (indexer) return;
-      const writer = ContentIndex.openWriter(message.database);
-      const vectors = startMeaning(writer, message.database, message.vectors);
-      meaning = vectors?.indexer ?? null;
-      // What the content indexer writes may need embedding, or forgetting.
-      const told = <T>(change: T) => {
-        meaning?.nudge();
-        return change;
-      };
-      const extractors = ContentExtractors.create();
-      const started = createContentIndexer({
-        root: message.root,
-        writer: {
-          ...writer,
-          write: (entries) => told(writer.write(entries)),
-          remove: (paths) => told(writer.remove(paths)),
-        },
-        extractors,
-        report: (report) => post({ type: "crawled", report }),
-        failed: (error) => post({ type: "failed", message: describe(error) }),
-      });
-      indexer = started;
-      started.start();
-      // Catches anything the watcher missed, as the names index's reconciliation does.
-      const timer = setInterval(() => started.rescan(), reconcileIntervalMs());
-      stop = async () => {
-        clearInterval(timer);
-        await Promise.all([started.stop(), vectors?.stop()]);
-        extractors.close();
-        writer.close();
-      };
+      const scope = Scope.makeUnsafe();
+      owner = scope;
+      indexer = Effect.runSync(
+        openIndex(message).pipe(
+          Scope.provide(scope),
+          Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+        ),
+      );
       return;
     }
     case "changed":
@@ -147,8 +177,10 @@ self.onmessage = (event: MessageEvent<ContentIndexInbound>) => {
       indexer?.pause(message.ms);
       meaning?.pause(message.ms);
       return;
-    case "stop":
-      void (stop?.() ?? Promise.resolve()).then(
+    case "stop": {
+      self.onmessage = null;
+      const closing = owner ? Scope.close(owner, Exit.void) : Effect.void;
+      void Effect.runPromise(closing).then(
         () => post({ type: "stopped" }),
         (error: unknown) => {
           post({ type: "failed", message: describe(error) });
@@ -156,5 +188,6 @@ self.onmessage = (event: MessageEvent<ContentIndexInbound>) => {
         },
       );
       return;
+    }
   }
 };
