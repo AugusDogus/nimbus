@@ -5,7 +5,7 @@ import type { Access } from "@nimbus/api/access";
 import { auditUser, recordAudit } from "@nimbus/api/audit";
 import { DriveRoot } from "@nimbus/api/drive-root";
 import { Homes } from "@nimbus/api/homes";
-import { isFsError, PathError, resolveSafePath } from "@nimbus/api/safe-path";
+import { isFsError, isPathError, resolveSafePath } from "@nimbus/api/safe-path";
 import { libraries, libraryFolders } from "../db/library-schema";
 import type { LibraryContext } from "./library-context";
 import { PairedDevices } from "./paired-devices";
@@ -66,7 +66,7 @@ async function folderRefusal(
   try {
     path = (await resolveSafePath(requested)).relative;
   } catch (error) {
-    if (error instanceof PathError)
+    if (isPathError(error))
       return {
         refusal: {
           kind: error.code === "FORBIDDEN" ? "forbidden" : "invalid",

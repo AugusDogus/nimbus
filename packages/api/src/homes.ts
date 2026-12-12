@@ -14,7 +14,7 @@ import { VacantPath } from "./vacant-path";
 import {
   isFsError,
   isWithinPath,
-  PathError,
+  isPathError,
   resolveSafePath,
 } from "./safe-path";
 
@@ -170,7 +170,7 @@ async function prepare(
   try {
     target = await resolveSafePath(container);
   } catch (error) {
-    if (error instanceof PathError) return refuse([error.message]);
+    if (isPathError(error)) return refuse([error.message]);
     throw error;
   }
   if ((await store.listHomeContainers()).includes(container)) {
@@ -317,7 +317,7 @@ function provisionUnlocked(
           () => undefined,
         );
       const reason =
-        error instanceof PathError || error instanceof Error
+        isPathError(error) || error instanceof Error
           ? error.message
           : String(error);
       return {

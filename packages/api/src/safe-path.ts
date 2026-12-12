@@ -1,24 +1,23 @@
-import { lstat } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 
 import { getDataRoot } from "./data-root";
-import type { TRPCError } from "@trpc/server";
-
-export class PathError extends Error {
-  constructor(
-    readonly code: "BAD_REQUEST" | "FORBIDDEN",
-    message: string,
-  ) {
-    super(message);
-    this.name = "PathError";
-  }
-}
-
-export type SafePathResult = { absolute: string; relative: string };
-
-/** Why a path through a symbolic link is refused, and the way to reach what it points to. */
-export const symbolicLinkRefused =
-  "This path goes through a symbolic link on the server. Symbolic links are never followed, so they cannot reach files outside the drive. Nothing was changed. To use what the link points to, ask a server administrator to replace it with the real file or folder, or to mount that folder inside the drive.";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Layer from "effect/Layer";
+import { TRPCError } from "@trpc/server";
+import {
+  DriveFailure,
+  DriveRefusal,
+  PathError,
+  type SafePath,
+} from "./contracts/drive";
+import * as Drive from "./implementation/drive";
+export { PathError };
+export const isPathError = Schema.is(PathError);
+const isDriveFailure = Schema.is(DriveFailure);
+export { symbolicLinkRefused } from "./implementation/drive";
+export type SafePathResult = SafePath;
 
 export const isWithinPath = (parent: string, child: string) =>
   parent === "" || parent === child || child.startsWith(`${parent}/`);
@@ -26,26 +25,88 @@ export const isWithinPath = (parent: string, child: string) =>
 export const isFsError = (error: unknown, code: string) =>
   error instanceof Error && "code" in error && error.code === code;
 
-/** Paths are already decoded by the HTTP/router boundary. Symlinks are never served. */
-export async function resolveSafePath(
-  requested: string,
-): Promise<SafePathResult> {
-  const target = lexicalSafePath(requested);
-  let current = getDataRoot();
-  for (const segment of target.relative ? target.relative.split("/") : []) {
-    current = path.join(current, segment);
-    try {
-      if ((await lstat(current)).isSymbolicLink()) {
-        throw new PathError("FORBIDDEN", symbolicLinkRefused);
+/** One native batch per directory keeps the 50,000-entry listing off the fiber scheduler. */
+async function statChildren(directory: string, names: readonly string[]) {
+  const stats: (import("node:fs").Stats | null)[] = Array.from(
+    { length: names.length },
+    () => null,
+  );
+  let next = 0;
+  async function readNext() {
+    while (next < names.length) {
+      const index = next++;
+      const name = names[index];
+      if (name === undefined) continue;
+      try {
+        stats[index] = await lstat(path.join(directory, name));
+      } catch (cause) {
+        if (!isFsError(cause, "ENOENT") && !isFsError(cause, "ENOTDIR"))
+          throw cause;
       }
-    } catch (error) {
-      // Nothing exists below a missing folder or a file, so the rest is a missing path.
-      if (isFsError(error, "ENOENT") || isFsError(error, "ENOTDIR")) break;
-      throw error;
     }
   }
-  return target;
+  await Promise.all(
+    Array.from({ length: Math.min(names.length, 64) }, readNext),
+  );
+  return stats;
 }
+
+const driveLayer = Layer.succeed(Drive.Drive, {
+  root: getDataRoot,
+  join: path.join,
+  locate: (requested) =>
+    Effect.try({
+      try: () => lexicalSafePath(requested),
+      catch: (cause) =>
+        isPathError(cause)
+          ? cause
+          : new DriveFailure({ operation: "resolve path", cause }),
+    }),
+  stat: (absolute) =>
+    Drive.io("lstat", () => lstat(absolute)).pipe(
+      Effect.catchIf(
+        ({ cause }) =>
+          isFsError(cause, "ENOENT") || isFsError(cause, "ENOTDIR"),
+        () => Effect.succeed(null),
+      ),
+    ),
+  statChildren: (directory, names) =>
+    Drive.io("stat children", () => statChildren(directory, names)),
+  names: (absolute) =>
+    Drive.io("readdir", () => readdir(absolute, { withFileTypes: true })).pipe(
+      Effect.map((entries) =>
+        entries
+          .filter((entry) => entry.isFile() || entry.isDirectory())
+          .map((entry) => entry.name),
+      ),
+    ),
+});
+
+export const driveError = (error: DriveFailure | DriveRefusal | PathError) =>
+  isDriveFailure(error)
+    ? error.cause
+    : new TRPCError({ code: error.code, message: error.message });
+
+export const runDrive = <A>(
+  program: Effect.Effect<
+    A,
+    DriveFailure | DriveRefusal | PathError,
+    Drive.Drive
+  >,
+) =>
+  program.pipe(
+    Effect.provide(driveLayer),
+    Effect.mapError(driveError),
+    Effect.runPromise,
+  );
+
+/** Callers outside the API distinguish a PathError from a failed system call. */
+export const resolveSafePath = (requested: string) =>
+  Drive.resolve(requested).pipe(
+    Effect.provide(driveLayer),
+    Effect.mapError((error) => (isPathError(error) ? error : error.cause)),
+    Effect.runPromise,
+  );
 
 /**
  * The checks of `resolveSafePath` that read nothing from disk. A permission check on its result
@@ -59,7 +120,10 @@ export function lexicalSafePath(requested: string): SafePathResult {
     requested.includes("\\") ||
     /[\x00-\x1f]/.test(requested)
   ) {
-    throw new PathError("BAD_REQUEST", "Use a path inside your drive.");
+    throw new PathError({
+      code: "BAD_REQUEST",
+      message: "Use a path inside your drive.",
+    });
   }
   const absolute = path.resolve(root, requested);
   const nativeRelative = path.relative(root, absolute);
@@ -68,11 +132,17 @@ export function lexicalSafePath(requested: string): SafePathResult {
     nativeRelative.startsWith(`..${path.sep}`) ||
     path.isAbsolute(nativeRelative)
   ) {
-    throw new PathError("BAD_REQUEST", "Use a path inside your drive.");
+    throw new PathError({
+      code: "BAD_REQUEST",
+      message: "Use a path inside your drive.",
+    });
   }
   const segments = nativeRelative ? nativeRelative.split(path.sep) : [];
   if (segments.some((segment) => segment.toLowerCase() === ".nimbus")) {
-    throw new PathError("FORBIDDEN", "Nimbus internal storage is private.");
+    throw new PathError({
+      code: "FORBIDDEN",
+      message: "Nimbus internal storage is private.",
+    });
   }
   return { absolute, relative: segments.join("/") };
 }

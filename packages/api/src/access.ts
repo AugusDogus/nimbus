@@ -1,3 +1,6 @@
+import * as Effect from "effect/Effect";
+import * as Accounts from "./implementation/access";
+import { driveError } from "./safe-path";
 import { TRPCError } from "@trpc/server";
 import type { DriveStore, DriveUser, Grant, Permission } from "./drive-store";
 
@@ -44,39 +47,22 @@ export const canAccess = (
   required: Permission,
 ) => rankAt(indexGrants(grants), requested) >= rank[required];
 
-type CachedAccess = { epoch: number; access: Access };
-/** Recently used access per store and user, valid while the store's access epoch is unchanged. */
-const cache = new WeakMap<DriveStore, Map<string, CachedAccess>>();
-const maxCachedUsers = 10_000;
-/**
- * The caller's account and grants. Reloaded whenever any grant, group,
- * membership or account changes, so revoked grants and disabled accounts take
- * effect on the next request; otherwise served from memory.
- */
-export async function getAccess(
+/** One grant cache per store. A new epoch invalidates grants, group changes and bans together. */
+const accounts = new WeakMap<DriveStore, ReturnType<typeof Accounts.make>>();
+
+export function getAccess(
   store: DriveStore,
   userId: string,
-  /** An epoch read after the change being handled, shared by callers handling the same change. */
-  epochRead: Promise<number> = store.accessEpoch(),
+  epochRead?: Promise<number>,
 ) {
-  const epoch = await epochRead;
-  let users = cache.get(store);
-  const cached = users?.get(userId);
-  if (cached?.epoch === epoch) return cached.access;
-  const user = await store.getUser(userId);
-  if (!user || user.banned)
-    throw new TRPCError({
-      code: "UNAUTHORIZED",
-      message: "Sign in to access your drive.",
-    });
-  const access = accessFor(user, await store.grantsForUser(userId));
-  if (!users) {
-    users = new Map();
-    cache.set(store, users);
+  let account = accounts.get(store);
+  if (!account) {
+    account = Accounts.make(store, accessFor);
+    accounts.set(store, account);
   }
-  if (users.size >= maxCachedUsers) users.clear();
-  users.set(userId, { epoch, access });
-  return access;
+  return account
+    .lookup(userId, epochRead)
+    .pipe(Effect.mapError(driveError), Effect.runPromise);
 }
 
 export function accessFor(user: DriveUser, grants: Grant[]) {

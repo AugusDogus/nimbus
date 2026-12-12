@@ -6,7 +6,7 @@ import type { DriveStore } from "./drive-store";
 import type { McpScope } from "./mcp-scope";
 import { FilesystemFailure } from "./filesystem-failure";
 import { createCaller } from "./routers";
-import { PathError } from "./safe-path";
+import { isPathError } from "./safe-path";
 import type { UploadDestination } from "./upload-destination";
 
 /**
@@ -121,9 +121,7 @@ function failureMessage(thrown: unknown, toolName: string): string {
   const error = FilesystemFailure.toApiError(thrown) ?? thrown;
   const parsed = z
     .object({ code: z.string(), message: z.string() })
-    .safeParse(
-      error instanceof TRPCError || error instanceof PathError ? error : null,
-    );
+    .safeParse(error instanceof TRPCError || isPathError(error) ? error : null);
   if (parsed.success && parsed.data.code !== "INTERNAL_SERVER_ERROR") {
     if (parsed.data.code === "UNAUTHORIZED")
       return "This Nimbus account can no longer be used: it was disabled or removed. Nothing was changed. Ask a Nimbus administrator to restore access.";
