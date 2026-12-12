@@ -113,6 +113,19 @@ describe("file content", () => {
     ).toMatchObject({ kind: "binary", size: 4 });
   });
 
+  it("treats invalid UTF-8 without NUL bytes as binary", async () => {
+    await writeFile(
+      path.join(root, "docs", "bad.bin"),
+      new Uint8Array([0x41, 0xc3, 0x28]),
+    );
+    expect(
+      await readFileText(await access(), "docs/bad.bin", {
+        offset: 0,
+        maxBytes: 100,
+      }),
+    ).toMatchObject({ kind: "binary", size: 3 });
+  });
+
   it("requires read permission and refuses folders, internal storage, and symlinks", async () => {
     await expect(
       readFileText(await access("reader"), "docs/notes.txt", {

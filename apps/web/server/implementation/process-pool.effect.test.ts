@@ -7,6 +7,7 @@ import * as ProcessPool from "./process-pool";
 function fixture() {
   const clock = requestClock();
   const events: string[] = [];
+  const blocked = Promise.withResolvers<void>();
   const pool = ProcessPool.make<string, { type: "done" }>({
     size: 1,
     jobsPerChild: 2,
@@ -19,6 +20,7 @@ function fixture() {
         send: async (message) => {
           events.push(message);
           clock.dispatched();
+          if (message === "blocked") return blocked.promise;
           if (message === "ok") answer({ type: "done" });
         },
         kill: () => {
@@ -27,7 +29,7 @@ function fixture() {
       };
     },
   });
-  return { clock, events, pool };
+  return { clock, events, pool, blocked };
 }
 
 it.effect(
@@ -65,4 +67,18 @@ it.effect("shutdown completes a pending job and prevents respawning", () =>
     expect((yield* pool.submit("ok", 1000)).type).toBe("failed");
     expect(events).toEqual(["start", "stalled", "kill"]);
   }),
+);
+
+it.effect(
+  "shutdown releases a writer still waiting for the subprocess to read stdin",
+  () =>
+    Effect.gen(function* () {
+      const { clock, pool, blocked } = fixture();
+      const job = yield* clock.fork(pool.submit("blocked", 1000));
+      pool.close();
+      yield* clock.advance(1000);
+      const result = yield* Fiber.join(job);
+      blocked.resolve();
+      expect(result.type).toBe("failed");
+    }),
 );

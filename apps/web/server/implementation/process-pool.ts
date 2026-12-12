@@ -95,12 +95,17 @@ export function make<Request, Reply extends { type: string }>(host: {
         child.jobs++;
         const pending = Deferred.makeUnsafe<Reply, ProcessFailure>();
         child.pending = pending;
-        return Effect.tryPromise({
+        const send = Effect.tryPromise({
           try: () => child.port.send(request),
           catch: (cause) => new ProcessFailure({ message: host.failed, cause }),
-        }).pipe(
-          Effect.andThen(Deferred.await(pending)),
-          Effect.map((reply) => host.validate?.(request, reply) ?? reply),
+        });
+        // external: A dead subprocess can leave stdin.flush pending even after exit.
+        return Effect.zipWith(
+          send,
+          Deferred.await(pending),
+          (_, reply) => host.validate?.(request, reply) ?? reply,
+          { concurrent: true },
+        ).pipe(
           Effect.timeoutOrElse({
             duration: ms,
             orElse: () =>
