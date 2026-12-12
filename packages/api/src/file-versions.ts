@@ -1,9 +1,13 @@
+import * as Effect from "effect/Effect";
+import * as Versions from "./implementation/versions";
+import { io } from "./implementation/drive";
+import type { FileVersion } from "./contracts/versions";
 import { randomUUID } from "node:crypto";
-import { constants, type BigIntStats } from "node:fs";
+import { constants } from "node:fs";
 import { copyFile, link, lstat, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type { DriveStore } from "./drive-store";
-import { isFsError } from "./safe-path";
+import { isFsError, driveError } from "./safe-path";
 import { DriveFile } from "./drive-file";
 import { Staging } from "./staging";
 import { VacantPath } from "./vacant-path";
@@ -25,21 +29,7 @@ import { VacantPath } from "./vacant-path";
  * numbers change across reboots and when Mover relocates a file. Renames made
  * outside Nimbus leave history at the old path, as they leave links and grants.
  */
-export type FileVersion = {
-  id: string;
-  /**
-   * Where the file lives, relative to the data root: its drive path, or a
-   * location under `trashLocation` while it is in trash.
-   */
-  path: string;
-  /** File name when the version was archived, used for downloads. */
-  name: string;
-  size: number;
-  /** Modification time of the archived content. */
-  modifiedAt: number;
-  archivedAt: number;
-  archivedBy: string | null;
-};
+export type { FileVersion };
 
 /**
  * Version records. Relocation under a path is not here: the drive store does
@@ -91,10 +81,6 @@ async function fileStats(absolute: string) {
     throw error;
   }
 }
-
-/** Content written in place changes size or modification time. Inode numbers and ctime are not compared: neither is stable everywhere. */
-const sameContent = (a: BigIntStats, b: BigIntStats | null) =>
-  b !== null && a.size === b.size && a.mtimeNs === b.mtimeNs;
 
 const unsupported = [
   "EXDEV",
@@ -214,80 +200,43 @@ export type ReplacementResult =
  * file moved over another one, whose own history the caller discards. If
  * preserving fails, nothing is replaced and `incoming` is left where it was.
  */
-async function commitReplacement({
-  drive,
-  dataRoot,
-  path: relative,
-  incoming,
-  archivedBy,
-  now = Date.now(),
-}: {
-  /** Version records, and the claim of a vacant path when the file is new. */
-  drive: ContentDrive;
-  dataRoot: string;
-  path: string;
-  incoming: string;
-  archivedBy: string | null;
-  now?: number;
-}): Promise<ReplacementResult> {
-  const store = drive.versions;
+function commitReplacement(input: Versions.Replacement) {
+  return replaceContent(input).pipe(
+    Effect.mapError(driveError),
+    Effect.runPromise,
+  );
+}
+
+export function replaceContent(input: Versions.Replacement) {
+  const { drive, dataRoot, path: relative, incoming } = input;
   const target = path.join(dataRoot, relative);
-  const previous = await fileStats(target);
-  if (!previous) {
-    // Records left by content removed outside Nimbus never attach to a new file.
-    const claim = await VacantPath.claim(drive, {
-      absolute: target,
-      relative,
-    });
-    if (claim.kind === "occupied")
-      throw new Error(
-        `${target} is not a regular file, so Nimbus did not replace it. Callers refuse folders and special files before committing; nothing was changed and the new content is still staged.`,
-      );
-    await DriveFile.renameChecked(incoming, target, dataRoot);
-    return { kind: "created" };
-  }
-  if (previous.size === BigInt(0)) {
-    // An empty file, such as one created by a WebDAV LOCK before its PUT, has
-    // nothing to keep; its earlier history stays with the path.
-    await DriveFile.renameChecked(incoming, target, dataRoot);
-    return { kind: "replaced", version: null };
-  }
-  const version: FileVersion = {
-    id: randomUUID(),
-    path: relative,
-    name: path.basename(target),
-    size: Number(previous.size),
-    modifiedAt: Number(previous.mtimeMs),
-    archivedAt: now,
-    archivedBy,
-  };
-  const payload = payloadPath(dataRoot, version.id);
-  await mkdir(path.dirname(payload), { recursive: true });
-  await preserve(dataRoot, target, payload, Date.now());
-  if (!sameContent(previous, await fileStats(target))) {
-    // Another program changed the file while it was being preserved.
-    await rm(payload, { force: true });
-    throw new Error(
-      `${target} changed while its previous version was being saved. Nothing was replaced and the new content is still staged; try saving again.`,
-    );
-  }
-  // Recorded before the content is replaced, so a crash in between leaves at worst a version
-  // identical to the current content, never replaced content without its version.
-  await store.add(version);
-  try {
-    await DriveFile.renameChecked(incoming, target, dataRoot);
-  } catch (error) {
-    await store.remove([version.id]);
-    await rm(payload, { force: true });
-    throw error;
-  }
-  const excess = (await store.list(relative)).slice(versionRetention.maxCount);
-  if (excess.length)
-    await removePayloads(
-      dataRoot,
-      await store.remove(excess.map((entry) => entry.id)),
-    );
-  return { kind: "replaced", version };
+  return Versions.replace(input).pipe(
+    Effect.provideService(Versions.Versions, {
+      target,
+      name: path.basename(target),
+      id: Effect.sync(() => randomUUID()),
+      maxCount: versionRetention.maxCount,
+      stat: io("stat version target", () => fileStats(target)),
+      claim: io("claim vacant path", () =>
+        VacantPath.claim(drive, { absolute: target, relative }),
+      ),
+      publish: io("publish replacement", () =>
+        DriveFile.renameChecked(incoming, target, dataRoot),
+      ),
+      preserve: (id, now) =>
+        io("preserve previous content", async () => {
+          const payload = payloadPath(dataRoot, id);
+          await mkdir(path.dirname(payload), { recursive: true });
+          await preserve(dataRoot, target, payload, now);
+        }),
+      discard: (id) =>
+        io("discard version payload", () =>
+          rm(payloadPath(dataRoot, id), { force: true }),
+        ),
+      remove: (versions) =>
+        io("remove expired payloads", () => removePayloads(dataRoot, versions)),
+    }),
+  );
 }
 
 /** History of the file at a drive path, newest first. */

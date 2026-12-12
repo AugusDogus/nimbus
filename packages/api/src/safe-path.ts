@@ -1,3 +1,4 @@
+import { VersionConflict } from "./contracts/versions";
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 
@@ -15,6 +16,7 @@ import {
 import * as Drive from "./implementation/drive";
 export { PathError };
 export const isPathError = Schema.is(PathError);
+const isVersionConflict = Schema.is(VersionConflict);
 const isDriveFailure = Schema.is(DriveFailure);
 export { symbolicLinkRefused } from "./implementation/drive";
 export type SafePathResult = SafePath;
@@ -82,15 +84,19 @@ const driveLayer = Layer.succeed(Drive.Drive, {
     ),
 });
 
-export const driveError = (error: DriveFailure | DriveRefusal | PathError) =>
+export const driveError = (
+  error: DriveFailure | DriveRefusal | PathError | VersionConflict,
+) =>
   isDriveFailure(error)
     ? error.cause
-    : new TRPCError({ code: error.code, message: error.message });
+    : isVersionConflict(error)
+      ? error
+      : new TRPCError({ code: error.code, message: error.message });
 
 export const runDrive = <A>(
   program: Effect.Effect<
     A,
-    DriveFailure | DriveRefusal | PathError,
+    DriveFailure | DriveRefusal | PathError | VersionConflict,
     Drive.Drive
   >,
 ) =>

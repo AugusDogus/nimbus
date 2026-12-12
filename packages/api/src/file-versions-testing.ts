@@ -43,7 +43,10 @@ export function createTestFileVersionStore() {
       take((version) => isWithinPath(to, version.path));
       for (const version of versions.values())
         if (isWithinPath(from, version.path))
-          version.path = to + version.path.slice(from.length);
+          versions.set(version.id, {
+            ...version,
+            path: to + version.path.slice(from.length),
+          });
     },
   };
 }
