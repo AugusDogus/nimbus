@@ -80,8 +80,10 @@ describe.skipIf(!built)("in-app updates with real processes: installs", () => {
     );
   }, 120_000);
 
-  test("a newer release installs, and a rollback returns to the one before", async () => {
-    const before = await h.active();
+  test("two concurrent installs switch to the newer release exactly once", async () => {
+    expect(await h.active()).toBe(
+      ReleaseManifest.releaseName(h.bundle101.manifest),
+    );
     const next = await h.variant(105, h.bundle101.tree);
     await h.publish(next.manifest, next.bytes);
     expect((await ControlClient.checkForUpdate(h.socket)).status).toBe(200);
@@ -95,8 +97,14 @@ describe.skipIf(!built)("in-app updates with real processes: installs", () => {
     if (turnedAway && !turnedAway.ok)
       expect(turnedAway.error.kind).toBe("busy");
     expect(await h.active()).toBe(ReleaseManifest.releaseName(next.manifest));
+  }, 120_000);
+
+  // Each handover verifies an installed release tree and starts a real server.
+  test("rollback returns to the previous release and serves requests", async () => {
     expect((await ControlClient.update(h.socket, "rollback"))?.ok).toBe(true);
-    expect(await h.active()).toBe(before);
+    expect(await h.active()).toBe(
+      ReleaseManifest.releaseName(h.bundle101.manifest),
+    );
     expect(await h.health()).toBe(200);
   }, 120_000);
 
