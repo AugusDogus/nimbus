@@ -21,17 +21,18 @@ export const listing = Effect.fn("Drive.listing")(function* (
       message:
         "You do not have access to this folder. Ask its owner to share it with you.",
     });
+  const isFixed = yield* io("read protected home folders", () =>
+    Homes.protection(store),
+  );
+  const { permissionOf } = FolderAccess.of(access, relative);
+  const visible = (name: string) => permissionOf(name) !== null;
+  // external: A folder may have changed while the store was loading home protections.
   const directory = yield* existing(relative);
   if (!directory.stats.isDirectory())
     return yield* new DriveRefusal({
       code: "NOT_FOUND",
       message: "This path is not a folder.",
     });
-  const isFixed = yield* io("read protected home folders", () =>
-    Homes.protection(store),
-  );
-  const { permissionOf } = FolderAccess.of(access, relative);
-  const visible = (name: string) => permissionOf(name) !== null;
   const files = includeStats
     ? yield* detailed(directory, visible)
     : yield* children(directory, visible);
