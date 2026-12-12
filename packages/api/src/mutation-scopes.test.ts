@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { getAccess } from "./access";
 import { mutateFiles } from "./file-mutations";
+import { HomeContainerSharing } from "./home-container-sharing";
 import { moveItem, purgeItem, restoreItem, trashItem } from "./file-operations";
 import { createTestDriveStore } from "./testing";
 
@@ -95,6 +96,42 @@ test("overlapping changes run one at a time in arrival order", async () => {
   finish();
   await Promise.all([outer, inner]);
   expect(order).toEqual(["elsewhere", "folder", "file in folder"]);
+});
+
+test("a sharing policy change waits for grants but leaves unrelated writes free", async () => {
+  const entered = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const order: string[] = [];
+  const credentials = { userId: "user-1" };
+  const creating = mutateFiles(
+    [],
+    credentials,
+    async () => {
+      entered.resolve();
+      await finish.promise;
+      order.push("shared");
+    },
+    { sharing: "docs" },
+  );
+  await entered.promise;
+  const changing = HomeContainerSharing.setAllowed(
+    memory.store,
+    true,
+    credentials.userId,
+  ).then(() => order.push("policy"));
+  const moving = mutateFiles(["docs/a.txt"], credentials, async () =>
+    order.push("moved"),
+  );
+  try {
+    await mutateFiles(["other"], credentials, async () => order.push("other"));
+    expect(order).toEqual(["other"]);
+    expect(await memory.store.homeContainerSharingAllowed()).toBe(false);
+  } finally {
+    finish.resolve();
+    await Promise.all([creating, changing, moving]);
+  }
+  expect(order[1]).toBe("shared");
+  expect(await memory.store.homeContainerSharingAllowed()).toBe(true);
 });
 
 test("a mutation without a scope is refused", async () => {

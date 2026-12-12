@@ -15,7 +15,7 @@ Run an operation at the outer adapter. For example, `files.list` passes its inpu
 | Area | Implementation | Behavior to preserve |
 | --- | --- | --- |
 | Storage | API `storage` and `filesystem-capacity` | Require admin access. Fail a missing index read. Report unknown capacity as null on unsupported filesystems. |
-| Sessions and links | API `session` and `access`, server `links` | Validate identities, recheck sessions on streams, invalidate grants by epoch and hide inactive link owners. |
+| Sessions and links | API `session` and `access`, server `links` | Validate identities, recheck sessions on streams, invalidate grants by epoch and hide inactive link owners. Grant and link creation acquire the item and its sharing scope together so a policy change waits for pending shares. |
 | Directory and text reads | API `drive`, `listing` and `text` | Refuse symlinks, check visibility before bulk stats, keep the two listing modes consistent and close descriptors on every exit. |
 | Writes | API `mutations`, `staged-file`, `versions` and `changes` | Check WebDAV locks and preconditions under the path grant. Protect publication, version rollback and journal settlement from interruption. Retain recovery evidence when rollback fails. |
 | Uploads | Server `reservations` and `uploads` | Use the tighter known free-space floor and reserve pending bytes atomically. Recheck the owner under the current folder lock. Share publishing and completion markers across signed-in and public tus uploads. |
@@ -30,7 +30,7 @@ Run `bun run format:check`, `bun run lint`, `bun run typecheck --force` and `bun
 
 Run `bun run build`, `bun scripts/page-modules.ts` and `bun scripts/first-load-js.ts --budget scripts/first-load-js-budget.json` for browser changes. Inspect `apps/web/node_modules/.cache/nimbus-chunk-modules-build.json` for unexpected dependencies. Run production Playwright flows with `CI=true bun run test:e2e` and the relevant spec names.
 
-Use `bun run bench:files --only=list,safepath` to check listing performance. The native adapter batches up to 64 outstanding stats. Per-entry fibers were slower in the 50,000-entry benchmark. One local before/after run measured warm medians of 269 and 195 ms and maximum event-loop stalls of 51 and 67 ms. Check both latency and stalls when tuning this loop. These are local observations, not CI thresholds.
+Use `bun run bench:files --only=list,safepath` to check listing performance. The native adapter batches up to 64 outstanding stats. Per-entry fibers were slower in the 50,000-entry benchmark. One local before/after run measured warm medians of 269 and 195 ms and maximum event-loop stalls of 51 and 67 ms. Check both latency and stalls when tuning this loop. These measurements depend on the host and workload.
 
 ## Upstream sources
 
