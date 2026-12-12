@@ -90,10 +90,7 @@ export function accessFor(user: DriveUser, grants: Grant[]) {
     canBrowse,
     require(requested: string, permission: Permission) {
       if (!can(requested, permission))
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: `You need ${permission} permission for this item. Ask its owner for access.`,
-        });
+        throw driveError(Accounts.denied(permission));
     },
     requireAdmin() {
       if (!isAdmin)

@@ -21,7 +21,7 @@ export type { TextRead };
  * character boundary, so consecutive reads via `nextOffset` reassemble the file.
  */
 export function readFileText(
-  access: Pick<Access, "require">,
+  access: Pick<Access, "can">,
   requested: string,
   range: { offset: number; maxBytes: number },
 ): Promise<TextRead> {

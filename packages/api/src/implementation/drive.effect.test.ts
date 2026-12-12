@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { DriveFailure, PathError } from "../contracts/drive";
+import * as Text from "./text";
 import { Drive, list, resolve } from "./drive";
 
 const host: Drive["Service"] = {
@@ -63,4 +64,23 @@ it.effect("refuses invalid drive paths before filesystem inspection", () =>
     expect(error).toBe(refusal);
     expect(visited).toEqual([]);
   }),
+);
+
+it.effect(
+  "denies a text read as a domain refusal before opening the file",
+  () =>
+    Effect.gen(function* () {
+      const failure = yield* Text.read(
+        () => expect.fail("A denied file must not be opened"),
+        { can: () => false },
+        "private.txt",
+        { offset: 0, maxBytes: 10 },
+      ).pipe(Effect.provideService(Drive, host), Effect.flip);
+      expect(failure).toMatchObject({
+        _tag: "DriveRefusal",
+        code: "FORBIDDEN",
+        message:
+          "You need read permission for this item. Ask its owner for access.",
+      });
+    }),
 );

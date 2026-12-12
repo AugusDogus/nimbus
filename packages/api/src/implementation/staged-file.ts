@@ -6,6 +6,7 @@ import type { StagedFile } from "../file-content";
 import { withMutation, type MutationCredentials } from "../file-mutations";
 import { replaceContent, type ContentDrive } from "../file-versions";
 import { Staging } from "../staging";
+import { authorize } from "./access";
 import { Drive, check, entry, existing, io, resolve } from "./drive";
 
 export type Credentials = MutationCredentials & {
@@ -31,9 +32,7 @@ const write = Effect.fn("StagedFile.write")(function* (
   const access = yield* io("reload write permissions", () =>
     credentials.authorize(),
   );
-  yield* check("authorize staged file", () =>
-    access.require(relative, "write"),
-  );
+  yield* authorize(access, relative, "write");
   const target = yield* resolve(relative);
   const current = yield* entry(relative).pipe(
     Effect.catchTags({
