@@ -31,15 +31,21 @@ function removeLease(file: string) {
   rmSync(`${file}-journal`, { force: true });
 }
 
-/** The pids of processes still holding a lease; free ones are removed. */
+/** Only exclusive startup may remove stale files. A running server probes its predecessors only. */
 function heldLeases(
   configRoot: string,
+  predecessors?: ReadonlySet<string>,
 ): { ok: true; pids: number[] } | { ok: false; error: LeaseError } {
   let names: string[];
   try {
     names = readdirSync(leases(configRoot));
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+    if (
+      !predecessors &&
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "ENOENT"
+    )
       return { ok: true, pids: [] };
     return {
       ok: false,
@@ -51,13 +57,14 @@ function heldLeases(
   }
   const pids: number[] = [];
   for (const name of names) {
+    if (predecessors && !predecessors.has(name)) continue;
     const pid = leaseName.exec(name)?.[1];
     if (pid === undefined) continue;
     const file = path.join(leases(configRoot), name);
     const free = ExclusiveFile.acquire(file);
     if (free.ok) {
       free.value.release();
-      removeLease(file);
+      if (!predecessors) removeLease(file);
     } else if (free.error.kind === "held") pids.push(Number(pid));
     else
       return {
@@ -78,19 +85,23 @@ export const InstallationLock = {
   lease(
     configRoot: string,
     processId: string,
-  ): { ok: true; value: ExclusiveFile } | { ok: false; error: LeaseError } {
+  ):
+    | { ok: true; value: ExclusiveFile & { predecessorsExited: () => boolean } }
+    | { ok: false; error: LeaseError } {
     const file = path.join(
       leases(configRoot),
       `${processId}.${process.pid}.lease`,
     );
+    let predecessors: Set<string>;
     try {
       mkdirSync(leases(configRoot), { recursive: true });
+      predecessors = new Set(readdirSync(leases(configRoot)));
     } catch (error) {
       return {
         ok: false,
         error: {
           kind: "unavailable",
-          message: `Nimbus could not create ${leases(configRoot)} (${error instanceof Error ? error.message : String(error)}), so this server did not start. Check that the config root is writable.`,
+          message: `Nimbus could not prepare ${leases(configRoot)} (${error instanceof Error ? error.message : String(error)}), so this server did not start. Check that the config root is writable.`,
         },
       };
     }
@@ -109,6 +120,15 @@ export const InstallationLock = {
     return {
       ok: true,
       value: {
+        predecessorsExited() {
+          if (!predecessors.size) return true;
+          const held = heldLeases(configRoot, predecessors);
+          if (!held.ok) {
+            console.error(held.error.message);
+            return false;
+          }
+          return held.pids.length === 0;
+        },
         release() {
           held.value.release();
           removeLease(file);
