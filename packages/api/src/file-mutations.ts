@@ -65,7 +65,10 @@ function memoryLockStore(): FileLockStore {
  * supervisor, several servers can run at once during an update, so the supervisor grants them
  * for all (see `setScopeAuthority`): no two servers change overlapping paths at once.
  */
-export type ScopeAuthority = Pick<PathLocks, "acquire">;
+export type ScopeAuthority = Pick<PathLocks, "acquire"> & {
+  /** This server started while a previous release could still be serving requests. */
+  readonly predecessor?: boolean;
+};
 
 /** Who is changing what, and the active WebDAV locks. */
 type MutationState = { scopes: ScopeAuthority; locks: FileLockStore };
@@ -250,10 +253,19 @@ function holdScopes<T>(
 const acquireScopes = (scopes: readonly [HeldScope, ...HeldScope[]]) =>
   state().scopes.acquire(scopes);
 
+/** Older servers hold only drive scopes, whose spelling rules are narrower than Homes.spelling. */
+function holdSharingPolicy<T>(operation: () => Promise<T>) {
+  const policy = sharingScope("");
+  return holdScopes(
+    sharedScopes?.predecessor ? [policy, driveScope("")] : [policy],
+    operation,
+  );
+}
+
 export const FileMutations = {
   driveScope,
   trashScope,
-  sharingScope,
+  holdSharingPolicy,
   holdScopes,
   acquireScopes,
 } as const;

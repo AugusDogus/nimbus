@@ -188,7 +188,7 @@ setFileLockStore(DavLockStore.create(db));
 GuessBudgets.keepIn(db);
 if (supervision.kind === "supervised") {
   // Every server the supervisor runs takes path scopes from it, so their changes never overlap.
-  setScopeAuthority(supervision.scopes);
+  setScopeAuthority({ ...supervision.scopes, predecessor: replacing });
   // A transfer may be sent by another server than the one where its device or library changed.
   Transfers.relayTo((signal) =>
     supervision.send({ kind: "transfer-signal", signal }),
