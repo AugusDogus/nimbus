@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { getAccess } from "./access";
 import { mutateFiles } from "./file-mutations";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { permissionSchema, subjectSchema } from "./drive-store";
 import {
@@ -267,51 +267,4 @@ export const trashRouter = router({
     // The client sends a large trash in batches of this size.
     .input(z.object({ ids: z.array(z.uuid()).max(5_000) }))
     .mutation(({ ctx, input }) => emptyTrash(ctx.drive, ctx.access, input.ids)),
-});
-
-export const appPasswordsRouter = router({
-  list: protectedProcedure.query(async ({ ctx }) =>
-    (await ctx.drive.listAppPasswords(ctx.access.user.id)).map(
-      ({ id, name, createdAt }) => ({ id, name, createdAt }),
-    ),
-  ),
-  create: protectedProcedure
-    .input(z.object({ name: z.string().trim().min(1).max(100) }))
-    .mutation(async ({ ctx, input }) => {
-      if (ctx.impersonatedBy !== null)
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "An administrator signed in as this person cannot create app passwords for them. Stop impersonating, or ask them to create it. No password was created.",
-        });
-      const token = randomBytes(32).toString("base64url");
-      const id = randomUUID();
-      await ctx.drive.addAppPassword({
-        id,
-        userId: ctx.access.user.id,
-        name: input.name,
-        tokenHash: createHash("sha256").update(token).digest("hex"),
-        createdAt: Date.now(),
-      });
-      recordAudit({
-        action: "app_password.created",
-        actor: auditUser(ctx.access.user),
-        target: { type: "app_password", id, label: input.name },
-      });
-      return { token };
-    }),
-  revoke: protectedProcedure
-    .input(z.object({ id: z.uuid() }))
-    .mutation(async ({ ctx, input }) => {
-      const password = (
-        await ctx.drive.listAppPasswords(ctx.access.user.id)
-      ).find((entry) => entry.id === input.id);
-      if (!password) return;
-      await ctx.drive.removeAppPassword(input.id, ctx.access.user.id);
-      recordAudit({
-        action: "app_password.revoked",
-        actor: auditUser(ctx.access.user),
-        target: { type: "app_password", id: password.id, label: password.name },
-      });
-    }),
 });

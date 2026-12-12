@@ -1,3 +1,4 @@
+import { appPasswordsRouter } from "./app-passwords-router";
 import { TRPCError, tracked } from "@trpc/server";
 import { lstat, mkdir, readdir } from "node:fs/promises";
 import { readDirectory } from "./file-browser";
@@ -28,11 +29,7 @@ import {
   undoTransfer,
   type UndoOutcome,
 } from "./file-operations";
-import {
-  managementRouter,
-  trashRouter,
-  appPasswordsRouter,
-} from "./management-router";
+import { managementRouter, trashRouter } from "./management-router";
 import { sharesRouter } from "./shares-router";
 import { fileRequestsRouter } from "./file-requests-router";
 import { versionsRouter } from "./versions-router";

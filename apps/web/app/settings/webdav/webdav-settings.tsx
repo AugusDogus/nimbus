@@ -1,22 +1,20 @@
 import { useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { KeyRound, Laptop, Plus } from "lucide-react";
-import { queryClient, trpcClient } from "@/lib/trpc";
+import { trpcClient } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/alert-dialog";
+import { lazyComponent } from "@/components/lazy-component";
+import { passwordList } from "./password-list";
 import { SettingsRow, SettingsSection } from "../settings-section";
 import { CopyField } from "./copy-field";
-import { CreatePasswordDialog } from "./create-password-dialog";
+
+const CreatePasswordDialog = lazyComponent(
+  () => import("./create-password-dialog"),
+);
+const RevokePasswordDialog = lazyComponent(
+  () => import("./revoke-password-dialog"),
+);
 
 // The origin is fixed for the document, but unavailable during server rendering.
 const subscribeToOrigin = () => () => {};
@@ -25,7 +23,7 @@ const getServerSnapshot = () => "";
 
 export function WebDavSettings({ email }: { email: string }) {
   const passwords = useQuery({
-    queryKey: ["appPasswords"],
+    queryKey: passwordList,
     queryFn: () => trpcClient.appPasswords.list.query(),
   });
   const serverUrl = useSyncExternalStore(
@@ -37,8 +35,6 @@ export function WebDavSettings({ email }: { email: string }) {
   const [revoking, setRevoking] = useState<{ id: string; name: string } | null>(
     null,
   );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   return (
     <div className="space-y-8">
       <div className="space-y-2">
@@ -146,10 +142,7 @@ export function WebDavSettings({ email }: { email: string }) {
                 <Button
                   variant="ghost"
                   size="compact"
-                  onClick={() => {
-                    setError(null);
-                    setRevoking(password);
-                  }}
+                  onClick={() => setRevoking(password)}
                 >
                   Revoke
                   <span className="sr-only"> {password.name}</span>
@@ -160,57 +153,12 @@ export function WebDavSettings({ email }: { email: string }) {
         )}
       </SettingsSection>
       {creating && <CreatePasswordDialog onClose={() => setCreating(false)} />}
-      <AlertDialog
-        open={revoking !== null}
-        onOpenChange={(open) => {
-          if (!open && !busy) setRevoking(null);
-        }}
-      >
-        <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto [&>*]:min-w-0">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="text-balance">
-              Revoke app password?
-            </AlertDialogTitle>
-            <AlertDialogDescription className="break-words text-pretty">
-              {revoking?.name} will lose access. Your files will remain intact.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {error && (
-            <p role="alert" className="text-pretty text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={busy}
-              onClick={() => {
-                if (!revoking) return;
-                setBusy(true);
-                setError(null);
-                void trpcClient.appPasswords.revoke
-                  .mutate({ id: revoking.id })
-                  .then(async () => {
-                    await queryClient.invalidateQueries({
-                      queryKey: ["appPasswords"],
-                    });
-                    setRevoking(null);
-                  })
-                  .catch((error: unknown) => {
-                    setError(
-                      error instanceof Error
-                        ? error.message
-                        : "The password could not be revoked. Try again.",
-                    );
-                  })
-                  .finally(() => setBusy(false));
-              }}
-            >
-              {busy ? "Revoking…" : "Revoke"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {revoking && (
+        <RevokePasswordDialog
+          password={revoking}
+          onClose={() => setRevoking(null)}
+        />
+      )}
     </div>
   );
 }

@@ -30,3 +30,21 @@ test("an administrator signed in as someone else cannot create app passwords for
   const created = await own.appPasswords.create({ name: "Laptop" });
   expect(created.token.length).toBeGreaterThan(20);
 });
+
+test("app passwords validate names, return the secret once and keep revocation idempotent", async () => {
+  const caller = callerFor({ user: { id: "reader" } });
+  await expect(
+    caller.appPasswords.create({ name: "  " }),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  const { token } = await caller.appPasswords.create({
+    name: "   Office laptop   ",
+  });
+  const [item] = await caller.appPasswords.list();
+  if (!item) throw new Error("Expected the created app password.");
+  expect(item.name).toBe("Office laptop");
+  expect(Object.keys(item).sort()).toEqual(["createdAt", "id", "name"]);
+  expect(JSON.stringify(item)).not.toContain(token);
+  await caller.appPasswords.revoke({ id: item.id });
+  await caller.appPasswords.revoke({ id: item.id });
+  expect(await caller.appPasswords.list()).toEqual([]);
+});

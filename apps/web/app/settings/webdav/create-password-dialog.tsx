@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useFormChanges } from "@/lib/form-changes";
 import { KeyRound } from "lucide-react";
-import { queryClient, trpcClient } from "@/lib/trpc";
+import { usePasswordChange } from "./use-password-change";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -19,11 +19,14 @@ type PasswordStep =
   | { kind: "create" }
   | { kind: "created"; name: string; token: string };
 
-export function CreatePasswordDialog({ onClose }: { onClose: () => void }) {
+export default function CreatePasswordDialog({
+  onClose,
+}: {
+  onClose: () => void;
+}) {
   const [step, setStep] = useState<PasswordStep>({ kind: "create" });
   const form = useFormChanges();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { run, busy, error } = usePasswordChange();
   return (
     <Dialog
       open
@@ -58,6 +61,11 @@ export function CreatePasswordDialog({ onClose }: { onClose: () => void }) {
               <p className="text-sm font-medium">App password</p>
               <CopyField label="App password" value={step.token} />
             </div>
+            {error && (
+              <p role="alert" className="text-pretty text-sm text-destructive">
+                {error}
+              </p>
+            )}
             <DialogFooter>
               <Button onClick={onClose}>I’ve saved it</Button>
             </DialogFooter>
@@ -66,36 +74,17 @@ export function CreatePasswordDialog({ onClose }: { onClose: () => void }) {
           <form
             onInput={form.onInput}
             className="space-y-5"
-            onSubmit={(event) =>
-              void (async () => {
-                event.preventDefault();
-                const name = new FormData(event.currentTarget).get("name");
-                if (typeof name !== "string") return;
-                setBusy(true);
-                setError(null);
-                try {
-                  const result = await trpcClient.appPasswords.create.mutate({
-                    name,
-                  });
-                  setStep({
-                    kind: "created",
-                    name: name.trim(),
-                    token: result.token,
-                  });
-                  await queryClient.invalidateQueries({
-                    queryKey: ["appPasswords"],
-                  });
-                } catch (error) {
-                  setError(
-                    error instanceof Error
-                      ? error.message
-                      : "The app password could not be created. Try again.",
-                  );
-                } finally {
-                  setBusy(false);
-                }
-              })()
-            }
+            onSubmit={(event) => {
+              event.preventDefault();
+              const name = new FormData(event.currentTarget).get("name");
+              if (typeof name !== "string" || busy) return;
+              void run({
+                kind: "create",
+                name,
+                reveal: (token) =>
+                  setStep({ kind: "created", name: name.trim(), token }),
+              });
+            }}
           >
             <div className="space-y-2">
               <FieldLabel htmlFor="device-name">Device name</FieldLabel>
