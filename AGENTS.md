@@ -1,6 +1,6 @@
 # Nimbus development
 
-Follow [the Effect migration guide](docs/effect.md). Executor sets the architecture and lint policy. Apply compatible T3 Code conventions where Executor leaves room. Skills in `.agents/skills` describe the relevant patterns. Run operational workflows only when requested.
+Follow [the Effect guide](docs/effect.md). Executor sets the architecture and lint policy. Apply compatible T3 Code conventions where Executor leaves room. Skills in `.agents/skills` describe the relevant patterns. Run operational workflows only when requested.
 
 - Keep contracts and tagged errors in `src/contracts`, services in `src/implementation`, and host adapters next to their composition root. Import other workspaces only through package exports.
 - Use Effect v4 within a migrated capability. Name operations with `Effect.fn`, inject dependencies through `Context.Service` and layers, and keep expected failures typed. Run an Effect once at a Promise boundary. Preserve the original public error, authorization order and interruption behavior.
