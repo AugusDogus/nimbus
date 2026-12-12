@@ -8,7 +8,15 @@ const host: Drive["Service"] = {
   join: (folder, name) => `${folder}/${name}`,
   locate: (relative) =>
     Effect.succeed({ relative, absolute: `/drive/${relative}` }),
-  names: () => Effect.succeed([".Nimbus", "private", "open", "bad\\name"]),
+  children: () =>
+    Effect.succeed(
+      [".Nimbus", "private", "open", "bad\\name"].map((name) => ({
+        name,
+        type: "file" as const,
+        mtime: null,
+        size: null,
+      })),
+    ),
   stat: () => Effect.succeed(null),
   statChildren: () => Effect.succeed([]),
 };

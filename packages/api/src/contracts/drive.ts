@@ -6,6 +6,13 @@ export const SafePath = Schema.Struct({
 });
 export type SafePath = typeof SafePath.Type;
 
+export const ListingInput = Schema.toStandardSchemaV1(
+  Schema.Struct({
+    path: Schema.optional(Schema.String),
+    includeStats: Schema.optional(Schema.Boolean),
+  }),
+);
+
 export const FileEntry = Schema.Struct({
   name: Schema.String,
   path: Schema.String,

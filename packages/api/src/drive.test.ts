@@ -105,6 +105,35 @@ describe("drive workflows", () => {
       caller("reader").files.list({ path: "docs" }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
+  it("keeps fast and detailed listings consistent for grants and unsupported names", async () => {
+    await caller().access.grant({
+      path: "docs",
+      subject: { type: "user", id: "reader" },
+      permission: "read",
+    });
+    await writeFile(path.join(root, "docs", "bad\\name"), "hidden");
+    await symlink(
+      path.join(root, "private.txt"),
+      path.join(root, "docs", "alias"),
+    );
+    const reader = caller("reader");
+    for (const includeStats of [false, true]) {
+      const top = FileListing.entries(
+        await reader.files.list({ includeStats }),
+      );
+      expect(top.map((item) => item.name)).toEqual(["docs"]);
+      const files = FileListing.entries(
+        await reader.files.list({ path: "docs", includeStats }),
+      );
+      expect(files).toHaveLength(1);
+      expect(files[0]).toMatchObject({
+        path: "docs/report.txt",
+        permission: "read",
+        type: "file",
+        size: includeStats ? 6 : null,
+      });
+    }
+  });
   it("lists accounts only to callers who can manage sharing for the path", async () => {
     await expect(
       caller("reader").access.people({ path: "docs" }),
