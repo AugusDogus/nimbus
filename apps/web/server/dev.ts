@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+
 /**
  * `bun dev`: the Vite dev server for the browser app, and the Nimbus server, restarted when its
  * code changes. Open the Nimbus server's address; it loads pages and modules from Vite, whose
@@ -10,7 +12,7 @@ const env = {
   NIMBUS_VITE_PORT: vitePort,
   NIMBUS_VITE_ORIGIN: `http://localhost:${vitePort}`,
 };
-const cwd = new URL("..", import.meta.url).pathname;
+const cwd = fileURLToPath(new URL("..", import.meta.url));
 const children = [
   Bun.spawn(["bun", "--bun", "vite", "--configLoader", "runner"], {
     cwd,

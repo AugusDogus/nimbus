@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { z } from "zod";
+import * as Schema from "effect/Schema";
 import { symbolicLinkRefused } from "./safe-path";
 
 /**
@@ -14,7 +14,9 @@ import { symbolicLinkRefused } from "./safe-path";
  * the server log, through the boundary's own error logging or `cause`.
  */
 
-const systemError = z.object({ code: z.string(), syscall: z.string() });
+const isSystemError = Schema.is(
+  Schema.Struct({ code: Schema.String, syscall: Schema.String }),
+);
 
 type Failure = { code: TRPCError["code"]; message: string };
 
@@ -90,16 +92,14 @@ const failures: Record<string, Failure> = {
  * server log; null for anything else, which stays an internal error.
  */
 function toApiError(error: unknown): TRPCError | null {
-  const parsed = systemError.safeParse(error);
-  if (!parsed.success) return null;
-  const failure = failures[parsed.data.code];
-  return failure
-    ? new TRPCError({
-        code: failure.code,
-        message: failure.message,
-        cause: error,
-      })
-    : null;
+  if (!isSystemError(error) || !Object.hasOwn(failures, error.code))
+    return null;
+  const failure = failures[error.code];
+  return new TRPCError({
+    code: failure.code,
+    message: failure.message,
+    cause: error,
+  });
 }
 
 export const FilesystemFailure = { toApiError } as const;
