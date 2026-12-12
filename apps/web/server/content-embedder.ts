@@ -1,5 +1,7 @@
 import path from "node:path";
-import type { Subprocess } from "bun";
+import * as Effect from "effect/Effect";
+import * as ProcessPool from "./implementation/process-pool";
+import { retireAfter } from "./process-idle";
 import type { VectorModel } from "@nimbus/api/content-vectors";
 import type { ModelFiles } from "@nimbus/api/semantic-assets";
 import { CHUNKER_VERSION } from "./content-chunks";
@@ -46,13 +48,6 @@ export type Embedded<T> =
 
 const defaultScript = path.join(import.meta.dir, "content-embed.child.ts");
 
-type Child = {
-  process: Subprocess<"pipe", "pipe", "ignore">;
-  jobs: number;
-  running: ((reply: EmbedReply | null) => void) | null;
-  idle: ReturnType<typeof setTimeout> | null;
-};
-
 function create({
   model,
   threads,
@@ -70,22 +65,19 @@ function create({
     // It writes no files: no transpiler cache, which the file size limit would refuse.
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
   };
-  let child: Child | null = null;
-  let queue: Promise<unknown> = Promise.resolve();
+  const pool = ProcessPool.make<EmbedRequest, EmbedReply>({
+    size: 1,
+    jobsPerChild,
+    retire: retireAfter(idleMs),
+    timeout: (ms) => `Embedding took longer than ${ms} ms.`,
+    failed: "The embedding process could not be given the text.",
+    start,
+  });
 
-  function settle(target: Child, reply: EmbedReply | null) {
-    const running = target.running;
-    target.running = null;
-    running?.(reply);
-  }
-
-  function end(target: Child) {
-    if (child === target) child = null;
-    if (target.idle) clearTimeout(target.idle);
-    target.process.kill("SIGKILL");
-  }
-
-  function start(): Child {
+  function start(
+    answer: (reply: EmbedReply) => void,
+    exit: (reason: string) => void,
+  ) {
     const spawned = Bun.spawn(
       [
         ...prefix,
@@ -107,23 +99,17 @@ function create({
       { stdin: "pipe", stdout: "pipe", stderr: "ignore", env },
     );
     spawned.unref();
-    const started: Child = {
-      process: spawned,
-      jobs: 0,
-      running: null,
-      idle: null,
-    };
     void (async () => {
       const decoder = new TextDecoder();
       let buffered = "";
       for await (const chunk of spawned.stdout) {
         buffered += decoder.decode(chunk, { stream: true });
         if (buffered.length > ContentEmbedProtocol.maxReplyChars) {
-          settle(started, {
+          answer({
             type: "failed",
             message: `The embedding process sent a reply over ${ContentEmbedProtocol.maxReplyChars} characters.`,
           });
-          end(started);
+
           return;
         }
         for (
@@ -133,81 +119,27 @@ function create({
         ) {
           const line = buffered.slice(0, newline);
           buffered = buffered.slice(newline + 1);
-          settle(started, ContentEmbedProtocol.parseReply(line));
-        }
-      }
-    })().catch(() => end(started));
-    void spawned.exited.then((code) => {
-      settle(started, {
-        type: "failed",
-        message: `The embedding process ended with ${spawned.signalCode ?? `code ${code}`}.`,
-      });
-      end(started);
-    });
-    return started;
-  }
-
-  function run(
-    request: EmbedRequest,
-    timeoutMs: number,
-  ): Promise<EmbedReply | { type: "timeout"; message: string }> {
-    const target = child ?? start();
-    child = target;
-    if (target.idle) clearTimeout(target.idle);
-    target.idle = null;
-    target.jobs++;
-    return new Promise<EmbedReply | { type: "timeout"; message: string }>(
-      (resolve) => {
-        const deadline = setTimeout(() => {
-          target.running = null;
-          resolve({
-            type: "timeout",
-            message: `Embedding took longer than ${timeoutMs} ms.`,
-          });
-          end(target);
-        }, timeoutMs);
-        target.running = (reply) => {
-          clearTimeout(deadline);
-          resolve(
-            reply ?? {
+          answer(
+            ContentEmbedProtocol.parseReply(line) ?? {
               type: "failed",
               message: "The embedding process sent a reply it should not.",
             },
           );
-        };
-        try {
-          void target.process.stdin.write(
-            ContentEmbedProtocol.request(request),
-          );
-          void target.process.stdin.flush();
-        } catch (error) {
-          settle(target, {
-            type: "failed",
-            message: `The embedding process could not be given the text: ${String(error)}`,
-          });
-          end(target);
         }
-      },
-    ).then((reply) => {
-      if (
-        reply.type === "failed" ||
-        target.jobs >= jobsPerChild ||
-        child !== target
-      )
-        end(target);
-      else {
-        target.idle = setTimeout(() => end(target), idleMs);
-        target.idle.unref();
       }
-      return reply;
-    });
-  }
-
-  /** Run `job` after every job before it. */
-  function inTurn<T>(job: () => Promise<T>) {
-    const result = queue.then(job);
-    queue = result.catch(() => undefined);
-    return result;
+    })().catch(() => exit("The embedding process output could not be read."));
+    void spawned.exited.then((code) =>
+      exit(
+        `The embedding process ended with ${spawned.signalCode ?? `code ${code}`}.`,
+      ),
+    );
+    return {
+      send: async (request: EmbedRequest) => {
+        await spawned.stdin.write(ContentEmbedProtocol.request(request));
+        await spawned.stdin.flush();
+      },
+      kill: () => spawned.kill("SIGKILL"),
+    };
   }
 
   const wrong = (message: string) => ({ type: "failed" as const, message });
@@ -217,8 +149,8 @@ function create({
     texts: readonly { id: number; text: string }[],
     timeoutMs: number,
   ): Promise<Embedded<EmbeddedPassages[]>> {
-    const reply = await inTurn(() =>
-      run({ type: "documents", documents: [...texts] }, timeoutMs),
+    const reply = await Effect.runPromise(
+      pool.submit({ type: "documents", documents: [...texts] }, timeoutMs),
     );
     if (reply.type === "timeout" || reply.type === "failed") return reply;
     if (reply.type !== "documents")
@@ -255,7 +187,9 @@ function create({
     text: string,
     timeoutMs: number,
   ): Promise<Embedded<Float32Array>> {
-    const reply = await inTurn(() => run({ type: "query", text }, timeoutMs));
+    const reply = await Effect.runPromise(
+      pool.submit({ type: "query", text }, timeoutMs),
+    );
     if (reply.type === "timeout" || reply.type === "failed") return reply;
     if (reply.type !== "query")
       return wrong("The embedding process answered a query with files.");
@@ -269,9 +203,7 @@ function create({
     documents,
     query,
     /** Stop the embedding process, for tests and shutdown. */
-    close() {
-      if (child) end(child);
-    },
+    close: pool.close,
   };
 }
 

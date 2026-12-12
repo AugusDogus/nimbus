@@ -1,5 +1,8 @@
+import { ProcessFailure } from "./contracts/process";
 import path from "node:path";
-import type { Subprocess } from "bun";
+import * as Effect from "effect/Effect";
+import * as ProcessPool from "./implementation/process-pool";
+import { retireAfter } from "./process-idle";
 import {
   ContentExtractProtocol,
   type ExtractReply,
@@ -42,13 +45,6 @@ export function lowPriority() {
   return prefix;
 }
 
-type Child = {
-  process: Subprocess<"pipe", "pipe", "ignore">;
-  jobs: number;
-  running: ((reply: ExtractReply) => void) | null;
-  idle: ReturnType<typeof setTimeout> | null;
-};
-
 function create({
   timeoutMs = 20_000,
   memoryBytes = 1024 * 1024 * 1024,
@@ -64,23 +60,19 @@ function create({
     // It writes no files: no transpiler cache, which the file size limit would refuse.
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
   };
-  let child: Child | null = null;
-  /** Jobs run one at a time, in order. */
-  let queue: Promise<unknown> = Promise.resolve();
+  const pool = ProcessPool.make<ExtractRequest, ExtractReply>({
+    size: 1,
+    jobsPerChild,
+    retire: retireAfter(idleMs),
+    timeout: (ms) => `Reading the file took longer than ${ms} ms.`,
+    failed: "The extraction process could not be given the file.",
+    start,
+  });
 
-  function settle(target: Child, reply: ExtractReply) {
-    const running = target.running;
-    target.running = null;
-    running?.(reply);
-  }
-
-  function end(target: Child) {
-    if (child === target) child = null;
-    if (target.idle) clearTimeout(target.idle);
-    target.process.kill("SIGKILL");
-  }
-
-  function start(): Child {
+  function start(
+    answer: (reply: ExtractReply) => void,
+    exit: (reason: string) => void,
+  ) {
     const spawned = Bun.spawn(
       [
         ...prefix,
@@ -99,23 +91,17 @@ function create({
       { stdin: "pipe", stdout: "pipe", stderr: "ignore", env },
     );
     spawned.unref();
-    const started: Child = {
-      process: spawned,
-      jobs: 0,
-      running: null,
-      idle: null,
-    };
     void (async () => {
       const decoder = new TextDecoder();
       let buffered = "";
       for await (const chunk of spawned.stdout) {
         buffered += decoder.decode(chunk, { stream: true });
         if (buffered.length > ContentExtractProtocol.maxReplyChars) {
-          settle(started, {
+          answer({
             type: "failed",
             message: `The extraction process sent a reply over ${ContentExtractProtocol.maxReplyChars} characters.`,
           });
-          end(started);
+
           return;
         }
         for (
@@ -125,8 +111,7 @@ function create({
         ) {
           const line = buffered.slice(0, newline);
           buffered = buffered.slice(newline + 1);
-          settle(
-            started,
+          answer(
             ContentExtractProtocol.parseReply(line) ?? {
               type: "failed",
               message: "The extraction process sent a reply it should not.",
@@ -134,61 +119,19 @@ function create({
           );
         }
       }
-    })().catch(() => end(started));
-    void spawned.exited.then((code) => {
-      settle(started, {
-        type: "failed",
-        message: `The extraction process ended with ${spawned.signalCode ?? `code ${code}`} while reading the file.`,
-      });
-      end(started);
-    });
-    return started;
-  }
-
-  function run(request: ExtractRequest) {
-    const target = child ?? start();
-    child = target;
-    if (target.idle) clearTimeout(target.idle);
-    target.idle = null;
-    target.jobs++;
-    return new Promise<ExtractReply>((resolve) => {
-      const deadline = setTimeout(() => {
-        settle(target, {
-          type: "timeout",
-          message: `Reading the file took longer than ${timeoutMs} ms.`,
-        });
-        end(target);
-      }, timeoutMs);
-      target.running = (reply) => {
-        clearTimeout(deadline);
-        resolve(reply);
-      };
-      try {
-        void target.process.stdin.write(
-          ContentExtractProtocol.request(request),
-        );
-        void target.process.stdin.flush();
-      } catch (error) {
-        settle(target, {
-          type: "failed",
-          message: `The extraction process could not be given the file: ${String(error)}`,
-        });
-        end(target);
-      }
-    }).then((reply) => {
-      // A failure may have left it in any state; a timeout ended it already.
-      if (
-        reply.type === "failed" ||
-        target.jobs >= jobsPerChild ||
-        child !== target
-      )
-        end(target);
-      else {
-        target.idle = setTimeout(() => end(target), idleMs);
-        target.idle.unref();
-      }
-      return reply;
-    });
+    })().catch(() => exit("The extraction process output could not be read."));
+    void spawned.exited.then((code) =>
+      exit(
+        `The extraction process ended with ${spawned.signalCode ?? `code ${code}`}.`,
+      ),
+    );
+    return {
+      send: async (request: ExtractRequest) => {
+        await spawned.stdin.write(ContentExtractProtocol.request(request));
+        await spawned.stdin.flush();
+      },
+      kill: () => spawned.kill("SIGKILL"),
+    };
   }
 
   /** pdftotext's text of the PDF at `file`, cut at `limit` characters. */
@@ -268,22 +211,23 @@ function create({
       : { type: "text", text, partial: false };
   }
 
-  /** Run `job` after every job before it, so only one process reads at a time. */
-  function inTurn<T>(job: () => Promise<T>) {
-    const result = queue.then(job);
-    queue = result.catch(() => undefined);
-    return result;
-  }
-
   return {
-    /** The text of an office document or spreadsheet, or why there is none, as a value. */
-    extract: (request: ExtractRequest) => inTurn(() => run(request)),
-    /** The text of a PDF, or why there is none, as a value. */
-    pdf: (file: string, limit: number) => inTurn(() => pdf(file, limit)),
-    /** Stop the extraction process, for tests and shutdown. */
-    close() {
-      if (child) end(child);
-    },
+    extract: (request: ExtractRequest) =>
+      Effect.runPromise(pool.submit(request, timeoutMs)),
+    pdf: (file: string, limit: number) =>
+      pool
+        .exclusive(
+          Effect.tryPromise({
+            try: () => pdf(file, limit),
+            catch: (cause) =>
+              new ProcessFailure({ message: "PDF extraction failed.", cause }),
+          }),
+        )
+        .pipe(
+          Effect.mapError((error) => error.cause ?? error),
+          Effect.runPromise,
+        ),
+    close: pool.close,
   };
 }
 
