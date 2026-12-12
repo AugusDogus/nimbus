@@ -101,9 +101,13 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
   function connect(started: ContentIndexPort) {
     worker = started;
     started.onmessage = (event) => {
-      if (worker !== started || (!wanted && event.data.type !== "stopped"))
-        return;
+      if (worker !== started) return;
       const message = event.data;
+      if (!wanted && message.type !== "stopped") {
+        if (message.type === "failed" || message.type === "embedding-failed")
+          failed(message.message);
+        return;
+      }
       switch (message.type) {
         case "crawled":
           if (message.report.crawled)

@@ -160,6 +160,26 @@ describe("content index bridge", () => {
     expect(timers).toHaveLength(1);
   });
 
+  it("reports a final flush failure without restarting a draining worker", () => {
+    const { bridge, timers, ports, logged } = harness();
+    bridge.start();
+    timers[0]?.run();
+    bridge.stop();
+    const port = ports[0];
+    port?.onmessage?.(
+      new MessageEvent("message", {
+        data: { type: "failed", message: "flush failed" },
+      }),
+    );
+    expect(logged[0]).toContain("flush failed");
+    expect(port?.onmessage).toBeFunction();
+    port?.onmessage?.(
+      new MessageEvent("message", { data: { type: "stopped" } }),
+    );
+    expect(port?.onmessage).toBeNull();
+    expect(timers).toHaveLength(1);
+  });
+
   it("logs what search by meaning did, and why it is off", () => {
     const { bridge, ports, timers, logged } = harness();
     bridge.start();
