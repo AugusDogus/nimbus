@@ -14,6 +14,8 @@ export type ContentIndexPort = {
   onerror: ((event: ErrorEvent) => void) | null;
 };
 
+type Timer = { unref?: () => unknown; [Symbol.dispose]: () => void };
+
 export type ContentIndexBridgeOptions = {
   spawn: () => ContentIndexPort;
   root: () => string;
@@ -31,8 +33,8 @@ export type ContentIndexBridgeOptions = {
   lag?: { intervalMs: number; thresholdMs: number; pauseMs: number };
   log?: { info: (line: string) => void; error: (line: string) => void };
   /** Timers, replaceable in tests. */
-  setTimeout?: (run: () => void, ms: number) => { unref?: () => unknown };
-  setInterval?: (run: () => void, ms: number) => { unref?: () => unknown };
+  setTimeout?: (run: () => void, ms: number) => Timer;
+  setInterval?: (run: () => void, ms: number) => Timer;
   now?: () => number;
 };
 
@@ -53,13 +55,54 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
   } = options;
   let worker: ContentIndexPort | null = null;
   let wanted = false;
-  let monitoring = false;
+  let scheduled: Timer | undefined;
+  let monitoring: Timer | undefined;
+
+  function schedule(ms: number) {
+    scheduled = later(() => {
+      scheduled = undefined;
+      if (!wanted) return;
+      spawn();
+      monitor();
+    }, ms);
+    scheduled.unref?.();
+  }
+
+  function terminate(started: ContentIndexPort) {
+    started.onmessage = null;
+    started.onerror = null;
+    started.terminate();
+    if (worker === started) worker = null;
+  }
+
+  function failed(reason: string) {
+    if (!wanted) {
+      log.error(
+        `Nimbus's content indexer failed while stopping: ${reason}. The next crawl will check for missing changes.`,
+      );
+      return;
+    }
+    log.error(
+      `Nimbus's index of words inside files stopped: ${reason}. Searching by name is unaffected; it starts again in ${Math.round(restartMs / 1000)} s and picks up where it was.`,
+    );
+    schedule(restartMs);
+  }
 
   function spawn() {
     if (!wanted || worker) return;
-    const started = options.spawn();
+    try {
+      connect(options.spawn());
+    } catch (cause) {
+      if (worker) terminate(worker);
+      failed(String(cause));
+    }
+  }
+
+  function connect(started: ContentIndexPort) {
     worker = started;
     started.onmessage = (event) => {
+      if (worker !== started || (!wanted && event.data.type !== "stopped"))
+        return;
       const message = event.data;
       switch (message.type) {
         case "crawled":
@@ -89,17 +132,14 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
           );
           return;
         case "stopped":
-          started.terminate();
+          terminate(started);
           return;
       }
     };
     started.onerror = (event) => {
-      log.error(
-        `Nimbus's index of words inside files stopped: ${event.message}. Searching by name is unaffected; it starts again in ${Math.round(restartMs / 1000)} s and picks up where it was.`,
-      );
-      started.terminate();
-      if (worker === started) worker = null;
-      later(spawn, restartMs).unref?.();
+      if (worker !== started) return;
+      terminate(started);
+      failed(event.message);
     };
     started.postMessage({
       type: "start",
@@ -111,37 +151,47 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
 
   function monitor() {
     if (monitoring) return;
-    monitoring = true;
+
     let last = now();
-    every(() => {
+    monitoring = every(() => {
+      if (!wanted) return;
       const at = now();
       const late = at - last - lag.intervalMs;
       last = at;
       if (late > lag.thresholdMs)
-        worker?.postMessage({ type: "pause", ms: lag.pauseMs });
-    }, lag.intervalMs).unref?.();
+        active()?.postMessage({ type: "pause", ms: lag.pauseMs });
+    }, lag.intervalMs);
+    monitoring.unref?.();
   }
 
+  const active = () => (wanted ? worker : null);
   return {
     /** Start indexing after the startup delay. */
     start() {
       if (wanted) return;
       wanted = true;
-      later(() => {
-        spawn();
-        monitor();
-      }, delayMs).unref?.();
+      schedule(delayMs);
     },
     changed: (absolute: string) =>
-      worker?.postMessage({ type: "changed", path: absolute }),
+      active()?.postMessage({ type: "changed", path: absolute }),
     relocated: (from: string, to: string) =>
-      worker?.postMessage({ type: "relocated", from, to }),
-    rescan: () => worker?.postMessage({ type: "rescan" }),
+      active()?.postMessage({ type: "relocated", from, to }),
+    rescan: () => active()?.postMessage({ type: "rescan" }),
     /** Stop for good, as a draining server does; what was read is written first. */
     stop() {
+      if (!wanted) return;
       wanted = false;
-      worker?.postMessage({ type: "stop" });
-      worker = null;
+      scheduled?.[Symbol.dispose]();
+      monitoring?.[Symbol.dispose]();
+      scheduled = monitoring = undefined;
+      if (worker) {
+        try {
+          worker.postMessage({ type: "stop" });
+        } catch (cause) {
+          terminate(worker);
+          failed(String(cause));
+        }
+      }
     },
   };
 }

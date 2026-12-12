@@ -1,3 +1,8 @@
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
+import * as FileWatcher from "./implementation/file-watcher";
 import { getDataRoot } from "@nimbus/api/data-root";
 import { publishFileEvent, subscribeFileEvents } from "@nimbus/api/file-events";
 import {
@@ -16,21 +21,7 @@ import { FileWatchThread } from "./file-watch-thread";
 import { reconcileIntervalMs } from "./search-protocol";
 import type { FileWatchHandle } from "./watch.worker";
 
-let watching: FileWatchHandle | null = null;
-
-/** Stop watching the drive for good, as a draining server does. Search stops with it. */
-export const stopFileWatcher = () => {
-  watching?.close();
-  watching = null;
-  stopSearchIndex();
-  stopContentIndex();
-};
-
-export const ensureFileWatcher = () => {
-  if (watching) return;
-  // Bun names only the first folder its watch cannot add; the index finds every one.
-  ensureSearchIndex((folders) => watching?.unreadable(folders));
-  ensureContentIndex();
+function watch() {
   const root = getDataRoot();
   const configuredDebounce = Number(
     process.env.NIMBUS_WATCH_DEBOUNCE_MS ?? "300",
@@ -40,7 +31,7 @@ export const ensureFileWatcher = () => {
       ? configuredDebounce
       : 300;
   // On a thread of its own: setting the watch up walks every folder (see FileWatchThread).
-  const handle = FileWatchThread.start({
+  return FileWatchThread.start({
     spawn: () =>
       new Worker(new URL("./file-watch.thread.ts", import.meta.url), {
         type: "module",
@@ -62,13 +53,43 @@ export const ensureFileWatcher = () => {
     // Unreadable folders are checked again as often as the index is reconciled.
     recheckMs: reconcileIntervalMs(),
   });
-  watching = handle;
+}
+
+function subscribe(handle: FileWatchHandle) {
   // Changes Nimbus makes itself are published as they happen. While the watcher is not
   // running, such as at the system's watch limit, they reach search this way instead of
   // waiting for the next reconciliation.
-  subscribeFileEvents((event) => {
+  return subscribeFileEvents((event) => {
     if (handle.watching()) return;
     notifySearchChange(event.path);
     notifyContentChange(event.path);
   });
-};
+}
+
+const live = FileWatcher.layer({
+  startSearch: ensureSearchIndex,
+  stopSearch: stopSearchIndex,
+  startContent: ensureContentIndex,
+  stopContent: stopContentIndex,
+  watch,
+  subscribe,
+});
+
+let scope: Scope.Closeable | undefined;
+
+export function ensureFileWatcher() {
+  if (scope) return;
+  const owner = Scope.makeUnsafe();
+  Effect.runSync(
+    Layer.buildWithScope(live, owner).pipe(
+      Effect.onError((cause) => Scope.close(owner, Exit.failCause(cause))),
+    ),
+  );
+  scope = owner;
+}
+
+export function stopFileWatcher() {
+  const owner = scope;
+  scope = undefined;
+  if (owner) Effect.runSync(Scope.close(owner, Exit.void));
+}

@@ -110,7 +110,20 @@ export const FileWatchThread = {
   }): FileWatchHandle {
     const port = spawn();
     let watching = false;
+    let closed = false;
+    const close = (notify: boolean) => {
+      if (closed) return;
+      closed = true;
+      watching = false;
+      port.onerror = port.onmessage = null;
+      try {
+        if (notify) port.postMessage({ type: "close" });
+      } finally {
+        port.terminate();
+      }
+    };
     port.onmessage = (event) => {
+      if (closed) return;
       const message = event.data;
       switch (message.type) {
         case "events":
@@ -130,23 +143,26 @@ export const FileWatchThread = {
       }
     };
     port.onerror = (event) => {
-      watching = false;
-      port.terminate();
+      if (closed) return;
+      close(false);
       log(
         `Nimbus's file watcher stopped unexpectedly (${event.message}). Files are unaffected and Nimbus keeps serving; changes made outside Nimbus now reach search and storage usage only at the next periodic reconciliation, and open folders no longer update by themselves. Restart Nimbus to watch again.`,
       );
       onLost();
     };
-    port.postMessage({ type: "start", root, debounceMs, recheckMs });
+    try {
+      port.postMessage({ type: "start", root, debounceMs, recheckMs });
+    } catch (cause) {
+      close(false);
+      throw cause;
+    }
     return {
       watching: () => watching,
-      unreadable: (folders) =>
-        port.postMessage({ type: "unreadable", folders: [...folders] }),
-      close: () => {
-        watching = false;
-        port.postMessage({ type: "close" });
-        port.terminate();
+      unreadable: (folders) => {
+        if (!closed)
+          port.postMessage({ type: "unreadable", folders: [...folders] });
       },
+      close: () => close(true),
     };
   },
 } as const;
