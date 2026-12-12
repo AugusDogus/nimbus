@@ -1,32 +1,36 @@
-# Migrating Nimbus to Effect v4
+# Effect v4 in Nimbus
 
-Migrate one capability at a time behind the existing API. The first example is the storage report requested by the file browser. The remaining steps below are proposed work.
+Nimbus uses Effect 4.2.1 behind the existing tRPC, HTTP, WebDAV, MCP and tus interfaces. Executor is the primary reference. T3 Code supplies compatible rules and service conventions.
 
-## Storage report
+## Where code belongs
 
-1. The tRPC procedure in `packages/api/src/routers.ts` checks administrator access before reading storage. It validates the result with the Standard Schema adapter in `contracts/storage.ts`. The response is still `{ usedBytes, capacity }`.
-2. `implementation/storage.ts` reads the index and then the host capacity using an injected service. A failed index read fails the request. Capacity is optional on unsupported filesystems, and the browser already understands `null`.
-3. `storage.ts` provides the live layer. Only the outer adapter restores the worker error expected by tRPC. The host call in `filesystem-capacity.ts` uses Node's bigint statfs because Effect FileSystem does not expose available blocks. WebDAV and upload code can still call the existing Promise API.
-4. `implementation/storage.effect.test.ts` replaces the service to exercise failures deterministically. `drive-usage.test.ts` covers the tRPC boundary and real index. `filesystem-failure.test.ts` checks classification and path redaction.
+Define external data in `contracts/` with Effect Schema, infer the TypeScript types and compile decoders at module scope. Pass Standard Schema validators to tRPC where it accepts them. Keep library schemas at endpoints that use Zod parsing or share existing validators.
 
-## Order of work
+Put operations in `implementation/`. Name reusable effects with `Effect.fn`. Use a `Context.Service` and a layer for dependencies shared across operations. Keep request data explicit. A stateful factory owns its instance's queues and counters. Acquire resources in the scope that owns their lifetime.
 
-| Capability | What to preserve before switching callers |
-| --- | --- |
-| Search worker and watcher | Request IDs, per-caller limits, cancellation, timeouts, shutdown and worker replacement. Scope listeners and timers to their owner. |
-| Drive reads and metadata | Grant checks, path confinement, symlink refusal, descriptor lifetimes and existing tRPC, MCP and WebDAV responses. |
-| Uploads, moves, versions and trash | Reservations across filesystems, lock order, atomic publication, rollback and recovery after a killed process. Run the crash tests for each write path. |
-| Background indexing, previews and document workers | Process isolation, memory limits, cancellation, bounded concurrency and search relevance. Measure representative workloads before switching. |
-| Auth, sharing and public routes | Existing sessions, OAuth flows, scope checks, cookie behavior and public error redaction. Keep library-required Zod and Promise adapters at the edge. |
-| Browser | Measure a single route first. Keep Effect out of shared startup chunks until the existing budgets pass. Test overlapping writes and failed refreshes before moving any query to Atom. |
+Run an operation at the outer adapter. For example, `files.list` passes its input to `implementation/listing.ts`. The drive layer supplies filesystem operations, and `drive-runtime.ts` converts tagged refusals to tRPC errors while preserving host failures for the existing error middleware. Public endpoints redact internal paths and causes. Keep Bun worker messages, SQLite transactions, native descriptors, streams and third-party callbacks in their host adapters.
 
-Keep compatible transports during the migration. A service with several callers should own the shared behavior. Avoid a second implementation or a runtime per helper. For a stateful service, acquire resources in a scoped layer and release them on shutdown. Delete the previous adapter when its last caller moves.
+## Ownership and invariants
 
-## Checks
+| Area | Implementation | Behavior to preserve |
+| --- | --- | --- |
+| Storage | API `storage` and `filesystem-capacity` | Require admin access. Fail a missing index read. Report unknown capacity as null on unsupported filesystems. |
+| Sessions and links | API `session` and `access`, server `links` | Validate identities, recheck sessions on streams, invalidate grants by epoch and hide inactive link owners. |
+| Directory and text reads | API `drive`, `listing` and `text` | Refuse symlinks, check visibility before bulk stats, keep the two listing modes consistent and close descriptors on every exit. |
+| Writes | API `mutations`, `staged-file`, `versions` and `changes` | Check WebDAV locks and preconditions under the path grant. Protect publication, version rollback and journal settlement from interruption. Retain recovery evidence when rollback fails. |
+| Uploads | Server `reservations` and `uploads` | Use the tighter known free-space floor and reserve pending bytes atomically. Recheck the owner under the current folder lock. Share publishing and completion markers across signed-in and public tus uploads. |
+| Search and indexing | Server `search-requests`, `file-watcher`, `process-pool` and `content-index.worker.ts` | Bound admission, drop stale replies, cancel timed-out work, drain subscriptions before their indexes and isolate document, embedding and thumbnail jobs in limited subprocesses. |
+| WebDAV passwords | API `app-passwords` and the settings dialogs | Hash tokens before storage. Reveal each secret once. Each lazy dialog has its own Atom action with a Promise Exit. TanStack Query owns the list. A failed refresh after a successful write must not prompt a duplicate mutation. |
 
-Run `bun run test:effect` for the Effect suite and `bun test ./packages/api/src/drive-usage.test.ts` for the first integration boundary. `bun run test` runs both runners. Node 24 is the CI runtime for Vitest. The Bun suite guards against repo writes, so finish builds and typechecks before starting it.
+The browser imports API types without pulling server code into startup chunks. Open the WebDAV password dialog to load the Atom runtime. Existing query caches, pure indexing algorithms and native I/O loops keep their own responsibilities. The tus locker must retain its lock across the protocol handler's HEAD handoff.
 
-For client and shared dependency changes, run the production build, `bun scripts/page-modules.ts` and `bun scripts/first-load-js.ts --budget scripts/first-load-js-budget.json`. Inspect `apps/web/node_modules/.cache/nimbus-chunk-modules-build.json` to locate new browser dependencies.
+## Verification
+
+Run `bun run format:check`, `bun run lint`, `bun run typecheck --force` and `bun run test`. Finish other jobs that write to the checkout before the Bun test guard starts. The test command includes Bun integration and crash recovery tests followed by `@effect/vitest` tests. Run the latter alone with `bun run test:effect`. CI uses Node 24 for Vitest. Install the semantic assets per the web README to exercise vector search.
+
+Run `bun run build`, `bun scripts/page-modules.ts` and `bun scripts/first-load-js.ts --budget scripts/first-load-js-budget.json` for browser changes. Inspect `apps/web/node_modules/.cache/nimbus-chunk-modules-build.json` for unexpected dependencies. Run production Playwright flows with `CI=true bun run test:e2e` and the relevant spec names.
+
+Use `bun run bench:files --only=list,safepath` to check listing performance. The native adapter batches up to 64 outstanding stats. Per-entry fibers were slower in the 50,000-entry benchmark. One local before/after run measured warm medians of 269 and 195 ms and maximum event-loop stalls of 51 and 67 ms. Check both latency and stalls when tuning this loop. These are local observations, not CI thresholds.
 
 ## Upstream sources
 
