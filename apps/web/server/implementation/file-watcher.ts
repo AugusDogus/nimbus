@@ -6,7 +6,7 @@ export const layer = (host: {
   readonly startSearch: (unreadable: FileWatchHandle["unreadable"]) => void;
   readonly stopSearch: () => void;
   readonly startContent: () => void;
-  readonly stopContent: () => void;
+  readonly stopContent: () => Promise<void>;
   readonly watch: () => FileWatchHandle;
   readonly subscribe: (handle: FileWatchHandle) => () => void;
 }) =>
@@ -20,7 +20,7 @@ export const layer = (host: {
         () => Effect.sync(host.stopSearch),
       );
       yield* Effect.acquireRelease(Effect.sync(host.startContent), () =>
-        Effect.sync(host.stopContent),
+        Effect.promise(host.stopContent),
       );
       const handle = yield* Effect.acquireRelease(
         Effect.sync(host.watch),

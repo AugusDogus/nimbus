@@ -23,7 +23,7 @@ setInterval(() => {
   last = now;
 }, 10);
 
-ensureFileWatcher();
+await ensureFileWatcher();
 for (let index = 0; index < subscribers; index++) {
   const caller = appRouter.createCaller(
     {

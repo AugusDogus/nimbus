@@ -55,6 +55,7 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
   } = options;
   let worker: ContentIndexPort | null = null;
   let wanted = false;
+  let stopping: PromiseWithResolvers<void> | undefined;
   let scheduled: Timer | undefined;
   let monitoring: Timer | undefined;
 
@@ -72,7 +73,10 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
     started.onmessage = null;
     started.onerror = null;
     started.terminate();
-    if (worker === started) worker = null;
+    if (worker === started) {
+      worker = null;
+      stopping?.resolve();
+    }
   }
 
   function failed(reason: string) {
@@ -172,7 +176,7 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
   return {
     /** Start indexing after the startup delay. */
     start() {
-      if (wanted) return;
+      if (wanted || stopping) return;
       wanted = true;
       schedule(delayMs);
     },
@@ -183,7 +187,8 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
     rescan: () => active()?.postMessage({ type: "rescan" }),
     /** Stop for good, as a draining server does; what was read is written first. */
     stop() {
-      if (!wanted) return;
+      if (stopping) return stopping.promise;
+      stopping = Promise.withResolvers<void>();
       wanted = false;
       scheduled?.[Symbol.dispose]();
       monitoring?.[Symbol.dispose]();
@@ -195,7 +200,10 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
           terminate(worker);
           failed(String(cause));
         }
+      } else {
+        stopping.resolve();
       }
+      return stopping.promise;
     },
   };
 }

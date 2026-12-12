@@ -77,10 +77,10 @@ const live = FileWatcher.layer({
 
 let scope: Scope.Closeable | undefined;
 
-export function ensureFileWatcher() {
+export async function ensureFileWatcher() {
   if (scope) return;
   const owner = Scope.makeUnsafe();
-  Effect.runSync(
+  await Effect.runPromise(
     Layer.buildWithScope(live, owner).pipe(
       Effect.onError((cause) => Scope.close(owner, Exit.failCause(cause))),
     ),
@@ -88,8 +88,8 @@ export function ensureFileWatcher() {
   scope = owner;
 }
 
-export function stopFileWatcher() {
+export async function stopFileWatcher() {
   const owner = scope;
   scope = undefined;
-  if (owner) Effect.runSync(Scope.close(owner, Exit.void));
+  if (owner) await Effect.runPromise(Scope.close(owner, Exit.void));
 }

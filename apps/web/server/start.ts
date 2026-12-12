@@ -170,7 +170,7 @@ if (replacing) {
   }
 }
 // Live updates and search follow the data root from here on, now that it is known to exist.
-ensureFileWatcher();
+await ensureFileWatcher();
 // A supervised server takes over with search complete, and migrates only then, so a server it
 // replaces runs against a newer schema for as short a time as possible.
 if (supervision.kind === "supervised") await searchIndexed();
@@ -540,7 +540,12 @@ function drain(deadline: number) {
   streams.abort();
   if (cleanupTimer) clearInterval(cleanupTimer);
   stopCatalogs?.();
-  stopFileWatcher();
+  const indexesStopped = stopFileWatcher().catch((error: unknown) => {
+    console.error(
+      "Nimbus could not finish stopping the indexes. The next crawl will check for missing changes.",
+      error,
+    );
+  });
   // Give back what the stopped work held, once the search worker has ended.
   setTimeout(() => Bun.gc(true), 2_000).unref();
   if (supervision.kind === "supervised") {
@@ -549,7 +554,7 @@ function drain(deadline: number) {
     report();
     setInterval(report, 10_000).unref();
   }
-  void stopped.then(() => finish(false));
+  void Promise.all([stopped, indexesStopped]).then(() => finish(false));
 }
 
 let finishing: Promise<void> | null = null;
