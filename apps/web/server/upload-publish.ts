@@ -1,23 +1,10 @@
 import { mkdir } from "node:fs/promises";
 import { UploadLocks } from "./upload-locks";
 import path from "node:path";
-import { TRPCError } from "@trpc/server";
 import { getDataRoot } from "@nimbus/api/data-root";
-import { publishFileEvent } from "@nimbus/api/file-events";
-import {
-  requireUnlocked,
-  type MutationCredentials,
-} from "@nimbus/api/file-mutations";
+import * as Uploads from "./implementation/uploads";
 import { FileVersions, type ContentDrive } from "@nimbus/api/file-versions";
 import type { FileRequestStore } from "@nimbus/api/file-request";
-import { numberedName } from "@nimbus/api/numbered-name";
-import { requireExisting, safePath } from "@nimbus/api/file-operations";
-import { isApiError, isFsError } from "@nimbus/api/safe-path";
-import { VacantPath } from "@nimbus/api/vacant-path";
-import {
-  FileActivityQueue,
-  type ActivityActor,
-} from "@nimbus/api/file-activity";
 import { UploadStore } from "./upload-store";
 
 /** Staged tus uploads expire, with their reservations, after this long. */
@@ -112,104 +99,13 @@ async function replaceWithUpload(
       archivedBy: conflict.archivedBy,
     }),
   );
-  publishFileEvent({
-    path: destination.absolute,
-    event: "change",
-    ts: Date.now(),
-  });
 }
 
-/**
- * Publish a completed upload into `folder`. A taken name gets " (n)" added,
- * unless `conflict` is `replace`, which replaces an existing file but never a
- * folder. Both tus servers call this inside `mutateFiles`, after their own
- * authorization, so commits are serialized and locks apply.
- */
-export async function publishUpload({
-  store,
-  drive,
-  uploadId,
-  filename,
-  folder,
-  conflict,
-  credentials,
-  requireWrite,
-  actor,
-}: {
-  store: UploadStore;
-  /** Keeps a replaced file's content as a version, and claims new paths. */
-  drive: ContentDrive;
-  uploadId: string;
-  filename: string;
-  folder: string;
-  conflict: PublishConflict;
-  credentials: MutationCredentials;
-  /** Throws when the uploader may not write `relative`. */
-  requireWrite: (relative: string) => void;
-  /** Who uploaded it, for the file's history. */
-  actor: ActivityActor;
-}): Promise<PublishResult> {
-  requireWrite(folder);
-  const parent = await requireExisting(folder);
-  if (!parent.stats.isDirectory())
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "Upload destination must be a folder.",
-    });
-  const published = await publishedLocation(store, uploadId);
-  if (published.kind === "published")
-    return { kind: "already-published", path: published.path };
-  for (let index = 0; ; index++) {
-    const destination = await safePath(
-      [folder, numberedName(filename, index, true)].filter(Boolean).join("/"),
-    );
-    requireWrite(destination.relative);
-    requireUnlocked([destination.relative], credentials);
-    let existing: Awaited<ReturnType<typeof requireExisting>> | null = null;
-    try {
-      existing = await requireExisting(destination.relative);
-    } catch (error) {
-      if (!isApiError(error, "NOT_FOUND")) throw error;
-    }
-    if (existing && conflict.kind === "replace") {
-      if (!existing.stats.isFile())
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: `A folder named “${filename}” already exists here. Uploads cannot replace folders; rename the file or keep both.`,
-        });
-      await replaceWithUpload(store, drive, uploadId, destination, conflict);
-      FileActivityQueue.record(destination.relative, actor, {
-        action: "replaced",
-      });
-      return { kind: "published", path: destination.relative, replaced: true };
-    }
-    if (existing) {
-      // Taken, unless an earlier attempt published this upload there before failing.
-      if (!(await store.isPublishedAt(uploadId, destination.absolute)))
-        continue;
-    } else if (
-      // Records left by content removed outside Nimbus never attach to the new file.
-      (await VacantPath.claim(drive, destination)).kind === "occupied"
-    )
-      continue;
-    try {
-      await store.publish(uploadId, destination.absolute);
-    } catch (error) {
-      if (isFsError(error, "EEXIST")) continue;
-      throw error;
-    }
-    publishFileEvent({
-      path: destination.absolute,
-      event: "rename",
-      ts: Date.now(),
-    });
-    // Queued, not written: a folder of thousands of files costs one commit per batch.
-    FileActivityQueue.record(destination.relative, actor, {
-      action: "uploaded",
-    });
-    return { kind: "published", path: destination.relative, replaced: false };
-  }
-}
+export const uploads = Uploads.make({
+  mkdir,
+  location: publishedLocation,
+  replace: replaceWithUpload,
+});
 
 /**
  * Runs each upload's publish step at most once at a time, since tus completion

@@ -68,3 +68,6 @@ export const FilesystemCapacity = {
   read: (directory: string) =>
     Effect.runPromise(readCapacity(directory).pipe(optionalCapacity)),
 } as const;
+
+export { optionalCapacity };
+export { CapacityUnavailable };
