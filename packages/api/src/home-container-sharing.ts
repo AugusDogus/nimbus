@@ -151,17 +151,10 @@ async function share<T>(
   return write();
 }
 
-/** A draining server from before sharing scopes holds only the drive path of a pending share. */
-async function setAllowed(store: DriveStore, allowed: boolean, by: string) {
-  const containers = await Homes.containers(store);
-  return FileMutations.holdScopes(
-    [
-      FileMutations.sharingScope(""),
-      ...containers.map(FileMutations.driveScope),
-    ],
-    () => store.setHomeContainerSharingAllowed(allowed, by),
+const setAllowed = (store: DriveStore, allowed: boolean, by: string) =>
+  FileMutations.holdSharingPolicy(() =>
+    store.setHomeContainerSharingAllowed(allowed, by),
   );
-}
 
 export const HomeContainerSharing = {
   exposure,

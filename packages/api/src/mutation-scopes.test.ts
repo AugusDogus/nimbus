@@ -3,7 +3,12 @@ import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { getAccess } from "./access";
-import { mutateFiles } from "./file-mutations";
+import {
+  FileMutations,
+  mutateFiles,
+  setScopeAuthority,
+} from "./file-mutations";
+import { createPathLocks } from "./path-locks";
 import { HomeContainerSharing } from "./home-container-sharing";
 import { moveItem, purgeItem, restoreItem, trashItem } from "./file-operations";
 import { createTestDriveStore } from "./testing";
@@ -98,51 +103,68 @@ test("overlapping changes run one at a time in arrival order", async () => {
   expect(order).toEqual(["elsewhere", "folder", "file in folder"]);
 });
 
-test.each([
-  ["current", { sharing: "docs" }, "homes"],
-  ["draining", { within: ["docs"] }, "docs/homes"],
-] as const)(
-  "disabling sharing waits for a %s server's grant but leaves unrelated writes free",
-  async (_, scope, container) => {
-    await memory.store.addHomeContainer(container);
-    await memory.store.setHomeContainerSharingAllowed(true, "user-1");
-    const entered = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
-    const order: string[] = [];
-    const credentials = { userId: "user-1" };
-    const creating = mutateFiles(
-      [],
-      credentials,
-      async () => {
-        entered.resolve();
-        await finish.promise;
-        order.push("shared");
-      },
-      scope,
-    );
-    await entered.promise;
-    const changing = HomeContainerSharing.setAllowed(
-      memory.store,
-      false,
-      credentials.userId,
-    ).then(() => order.push("policy"));
-    const moving = mutateFiles(["docs/a.txt"], credentials, async () =>
-      order.push("moved"),
-    );
-    try {
-      await mutateFiles(["other"], credentials, async () =>
-        order.push("other"),
-      );
-      expect(order).toEqual(["other"]);
-      expect(await memory.store.homeContainerSharingAllowed()).toBe(true);
-    } finally {
-      finish.resolve();
-      await Promise.all([creating, changing, moving]);
-    }
-    expect(order[1]).toBe("shared");
+test("a sharing policy change waits for grants but leaves unrelated writes free", async () => {
+  const entered = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const order: string[] = [];
+  const credentials = { userId: "user-1" };
+  const creating = mutateFiles(
+    [],
+    credentials,
+    async () => {
+      entered.resolve();
+      await finish.promise;
+      order.push("shared");
+    },
+    { sharing: "docs" },
+  );
+  await entered.promise;
+  const changing = HomeContainerSharing.setAllowed(
+    memory.store,
+    true,
+    credentials.userId,
+  ).then(() => order.push("policy"));
+  const moving = mutateFiles(["docs/a.txt"], credentials, async () =>
+    order.push("moved"),
+  );
+  try {
+    await mutateFiles(["other"], credentials, async () => order.push("other"));
+    expect(order).toEqual(["other"]);
     expect(await memory.store.homeContainerSharingAllowed()).toBe(false);
-  },
-);
+  } finally {
+    finish.resolve();
+    await Promise.all([creating, changing, moving]);
+  }
+  expect(order[1]).toBe("shared");
+  expect(await memory.store.homeContainerSharingAllowed()).toBe(true);
+});
+
+test("disabling sharing waits for a draining server using a different spelling of the home container", async () => {
+  await memory.store.addHomeContainer("users");
+  await memory.store.setHomeContainerSharingAllowed(true, "user-1");
+  const locks = createPathLocks();
+  const release = await locks.acquire([FileMutations.driveScope("uſers")]);
+  const submitted = Promise.withResolvers<void>();
+  setScopeAuthority({
+    predecessor: true,
+    acquire(scopes) {
+      const grant = locks.acquire(scopes);
+      submitted.resolve();
+      return grant;
+    },
+  });
+  const change = HomeContainerSharing.setAllowed(memory.store, false, "user-1");
+  try {
+    await submitted.promise;
+    expect(locks.waiting).toBe(1);
+    expect(await memory.store.homeContainerSharingAllowed()).toBe(true);
+  } finally {
+    release();
+    setScopeAuthority(null);
+    await change;
+  }
+  expect(await memory.store.homeContainerSharingAllowed()).toBe(false);
+});
 
 test("a mutation without a scope is refused", async () => {
   let ran = false;
