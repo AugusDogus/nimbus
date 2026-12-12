@@ -6,13 +6,11 @@ import path from "node:path";
 import type { Access } from "./access";
 import { getDataRoot } from "./data-root";
 import { DriveFile } from "./drive-file";
-import { entryAt, type FileEntry } from "./file-browser";
+import type { FileEntry } from "./file-browser";
 import { publishFileEvent } from "./file-events";
-import { mutateFiles } from "./file-mutations";
-import { FileVersions, type ContentDrive } from "./file-versions";
+import * as Staged from "./implementation/staged-file";
 import { ActivityActor, FileActivityQueue } from "./file-activity";
-import { requireExisting, safePath } from "./file-operations";
-import { isApiError, runDrive } from "./safe-path";
+import { runDrive } from "./safe-path";
 import { Staging } from "./staging";
 
 export { fileTag } from "./implementation/text";
@@ -73,73 +71,32 @@ export type WriteOutcome =
  * effect before anything changes. `accepts` decides from the current entry
  * (null when absent) whether the write may proceed, e.g. If-Match semantics.
  */
-export async function commitStagedFile(
-  credentials: {
-    userId: string;
-    lockTokens?: readonly string[];
-    authorize: () => Promise<Access>;
-    /** Keeps the replaced content as a version, and claims the path for a new file. */
-    drive: ContentDrive;
-  },
+export function commitStagedFile(
+  credentials: Staged.Credentials,
   requested: string,
   staged: StagedFile,
   accepts: (current: FileEntry | null) => boolean,
 ): Promise<WriteOutcome> {
-  const initial = await safePath(requested);
-  return mutateFiles(
-    [initial.relative],
-    { userId: credentials.userId, lockTokens: credentials.lockTokens },
-    async () => {
-      const access = await credentials.authorize();
-      access.require(initial.relative, "write");
-      const target = await safePath(initial.relative);
-      let current: FileEntry | null = null;
-      try {
-        current = await entryAt(target.relative);
-      } catch (error) {
-        if (!isApiError(error, "NOT_FOUND")) throw error;
-      }
-      if (current?.type === "dir") return { kind: "is_directory" };
-      if (!accepts(current)) return { kind: "precondition_failed", current };
-      const parent = path.posix.dirname(target.relative);
-      try {
-        const folder = await requireExisting(parent === "." ? "" : parent);
-        if (!folder.stats.isDirectory()) return { kind: "missing_parent" };
-      } catch (error) {
-        if (isApiError(error, "NOT_FOUND")) return { kind: "missing_parent" };
-        throw error;
-      }
-      // Renames only work within a filesystem; a folder may be a mount inside the drive.
-      const incoming = await Staging.onFilesystemOf(
-        getDataRoot(),
-        staged.path,
-        target.absolute,
-      );
-      try {
-        // The single commit point for staged content: a replaced file's content is kept as a version.
-        await FileVersions.commitReplacement({
-          drive: credentials.drive,
-          dataRoot: getDataRoot(),
-          path: target.relative,
-          incoming: incoming.path,
-          archivedBy: access.user.id,
+  return runDrive(
+    Staged.commit(
+      credentials,
+      requested,
+      staged,
+      accepts,
+      (target, access, replaced, ts) => {
+        publishFileEvent({
+          path: target.absolute,
+          event: replaced ? "change" : "rename",
+          ts,
         });
-      } finally {
-        await incoming.discard();
-      }
-      publishFileEvent({
-        path: target.absolute,
-        event: current ? "change" : "rename",
-        ts: Date.now(),
-      });
-      // The editor, WebDAV PUT and MCP uploads all write here.
-      FileActivityQueue.record(target.relative, ActivityActor.of(access.user), {
-        action: current ? "edited" : "uploaded",
-      });
-      return {
-        kind: current ? "replaced" : "created",
-        entry: await entryAt(target.relative),
-      };
-    },
+        FileActivityQueue.record(
+          target.relative,
+          ActivityActor.of(access.user),
+          {
+            action: replaced ? "edited" : "uploaded",
+          },
+        );
+      },
+    ),
   );
 }

@@ -1,3 +1,6 @@
+import * as Effect from "effect/Effect";
+import * as Changes from "./implementation/changes";
+import { io } from "./implementation/drive";
 import type { BigIntStats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
@@ -62,26 +65,6 @@ const identityOf = (
 const identityAt = async (absolute: string, stat: StatAt = statAt) =>
   identityOf(await stat(absolute));
 
-/** Whether the item recorded as `identity` is at `absolute`. */
-async function holds(absolute: string, identity: string, stat: StatAt) {
-  try {
-    return identityOf(await stat(absolute)) === identity;
-  } catch (error) {
-    if (isFsError(error, "ENOENT") || isFsError(error, "ENOTDIR")) return false;
-    throw error;
-  }
-}
-
-async function exists(absolute: string, stat: StatAt) {
-  try {
-    await stat(absolute);
-    return true;
-  } catch (error) {
-    if (isFsError(error, "ENOENT") || isFsError(error, "ENOTDIR")) return false;
-    throw error;
-  }
-}
-
 export type Recovery = {
   change: PendingChange;
   /**
@@ -94,59 +77,27 @@ export type Recovery = {
   outcome: "finished" | "undone" | "unclear";
 };
 
-async function recoverOne(
+function recoverOne(
   store: DriveStore,
   dataRoot: string,
   change: PendingChange,
   stat: StatAt,
-): Promise<Recovery["outcome"]> {
-  if (change.kind === "move") {
-    const [from, to] = await Promise.all([
-      holds(path.join(dataRoot, change.from), change.identity, stat),
-      holds(path.join(dataRoot, change.to), change.identity, stat),
-    ]);
-    if (!from && to) {
-      // Settles the record in the same transaction, so this never runs twice.
-      await store.movePath(change.from, change.to, change.id);
-      return "finished";
-    }
-    await store.removePendingChange(change.id);
-    return from && !to ? "undone" : "unclear";
-  }
-  const item = await store.getTrash(change.trashId);
-  const payload = trashedAt(dataRoot, change.trashId);
-  // In trash only as the item itself: other content there is not taken for it.
-  const trashed = await holds(payload, change.identity, stat);
-  const somethingInTrash = trashed || (await exists(payload, stat));
-  const original =
-    item !== null &&
-    (await holds(path.join(dataRoot, item.path), change.identity, stat));
-  // Other content in the item's trash place: restoring it would give that content the item's
-  // sharing, so the record stays and blocks restoring until the item is purged.
-  if (somethingInTrash && !trashed) return "unclear";
-  // No trash record: a trash writes it before its rename into trash, and a restore removes it
-  // only after its rename out, so the trash's database step never ran and nothing moved, or the
-  // restore's had finished. Either way the item's records are as that step left them.
-  if (item === null && !somethingInTrash) {
-    await store.removePendingChange(change.id);
-    return change.kind === "trash" ? "undone" : "finished";
-  }
-  let outcome: Recovery["outcome"];
-  if (change.kind === "trash") {
-    if (trashed) outcome = "finished";
-    else if (original) {
-      // The item never reached trash: give its sharing back.
-      await store.restoreTrash(change.trashId);
-      outcome = "undone";
-    } else outcome = "unclear";
-  } else if (trashed) outcome = "undone";
-  else if (original) {
-    // The item is back at its path: reattach its sharing, as the restore would have.
-    await store.restoreTrash(change.trashId);
-    outcome = "finished";
-  } else outcome = "unclear";
-  await store.removePendingChange(change.id);
-  return outcome;
+) {
+  const read = (absolute: string) =>
+    io("identify file for recovery", () => identityAt(absolute, stat)).pipe(
+      Effect.catchIf(
+        ({ cause }) =>
+          isFsError(cause, "ENOENT") || isFsError(cause, "ENOTDIR"),
+        () => Effect.succeed(null),
+      ),
+    );
+  return Changes.recover(store, change, {
+    identity: (relative) => read(path.join(dataRoot, relative)),
+    trashIdentity: (id) => read(trashedAt(dataRoot, id)),
+  }).pipe(
+    Effect.mapError((error) => error.cause),
+    Effect.runPromise,
+  );
 }
 
 /**

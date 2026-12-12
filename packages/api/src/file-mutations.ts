@@ -1,3 +1,6 @@
+import * as Effect from "effect/Effect";
+import * as Mutations from "./implementation/mutations";
+import { check, io } from "./implementation/drive";
 import { TRPCError } from "@trpc/server";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
@@ -211,21 +214,31 @@ const driveScope = (path: string): HeldScope => ({
 /** The scope a change to trash item `id` holds; "" is the whole trash. */
 const trashScope = (id: string): HeldScope => ({ space: "trash", path: id });
 
+const coordinator: Mutations.Mutations["Service"] = {
+  acquire: (scopes) =>
+    io("acquire mutation scopes", () => state().scopes.acquire(scopes)),
+  unlocked: (paths, credentials) =>
+    check("check WebDAV locks", () => requireUnlocked(paths, credentials)),
+  precondition: Effect.suspend(() => {
+    const verify = preconditions.getStore();
+    return verify ? io("check mutation precondition", verify) : Effect.void;
+  }),
+};
+
 /**
  * Hold `scopes` while `operation` runs, without the WebDAV lock checks a change makes: for work
  * that settles changes rather than making them, such as recovering a crashed server's
  * unfinished ones.
  */
-async function holdScopes<T>(
+function holdScopes<T>(
   scopes: readonly [HeldScope, ...HeldScope[]],
   operation: () => Promise<T>,
 ): Promise<T> {
-  const release = await state().scopes.acquire(scopes);
-  try {
-    return await operation();
-  } finally {
-    release();
-  }
+  return Mutations.hold(scopes, io("settle pending changes", operation)).pipe(
+    Effect.provideService(Mutations.Mutations, coordinator),
+    Effect.mapError((error) => error.cause),
+    Effect.runPromise,
+  );
 }
 
 /** Wait for `scopes` and hold them until the release is called, for locks held across calls. */
@@ -261,6 +274,23 @@ export async function mutateFiles<T>(
   operation: () => Promise<T>,
   scope: MutationScope = {},
 ): Promise<T> {
+  return withMutation(
+    paths,
+    credentials,
+    io("commit drive change", operation),
+    scope,
+  ).pipe(
+    Effect.mapError((error) => error.cause),
+    Effect.runPromise,
+  );
+}
+
+export function withMutation<A, E, R>(
+  paths: readonly string[],
+  credentials: MutationCredentials,
+  operation: Effect.Effect<A, E, R>,
+  scope: MutationScope = {},
+) {
   const held: HeldScope[] = [
     ...[...paths, ...(scope.within ?? [])].map(driveScope),
     ...(scope.trash === "all"
@@ -272,14 +302,9 @@ export async function mutateFiles<T>(
     throw new Error(
       "mutateFiles was called without a scope, so it would not exclude any concurrent change. Name the paths or trash items the operation changes; nothing was changed.",
     );
-  const release = await state().scopes.acquire([first, ...rest]);
-  try {
-    requireUnlocked(paths, credentials);
-    await preconditions.getStore()?.();
-    return await operation();
-  } finally {
-    release();
-  }
+  return Mutations.commit([first, ...rest], paths, credentials, operation).pipe(
+    Effect.provideService(Mutations.Mutations, coordinator),
+  );
 }
 
 export type LockRequest = {

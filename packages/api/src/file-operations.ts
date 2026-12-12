@@ -1,3 +1,5 @@
+import * as Effect from "effect/Effect";
+import * as Changes from "./implementation/changes";
 import { TRPCError } from "@trpc/server";
 import { constants, type Stats } from "node:fs";
 import { lstat, mkdir, rm } from "node:fs/promises";
@@ -221,6 +223,23 @@ function recordMove(access: Access, from: string, to: string) {
     });
 }
 
+/** Journal before renaming. If a rollback fails, keep the journal for startup recovery. */
+function relocate(
+  store: DriveStore,
+  change: Parameters<typeof Changes.relocate>[1],
+) {
+  return Changes.relocate(store, change, {
+    identity: PendingChanges.identityAt,
+    rename: DriveFile.renameChecked,
+    partway: (cause) => new PartwayError(cause),
+    moveError: (cause, from, to) =>
+      isFsError(cause, "EXDEV") ? crossDevice(from, to) : cause,
+  }).pipe(
+    Effect.mapError((error) => error.cause),
+    Effect.runPromise,
+  );
+}
+
 async function moveUnlocked(
   store: DriveStore,
   access: Access,
@@ -283,34 +302,14 @@ async function moveUnlocked(
       // arriving item; movePath drops those at its exact path in its own transaction.
       if ((await VacantPath.claim(store, target)).kind === "occupied")
         await requireUnused(target.absolute);
-      // Recorded first, so startup can relocate the sharing of content that already moved.
-      const pending = randomUUID();
-      await store.addPendingChange({
-        id: pending,
-        identity: await PendingChanges.identityAt(existing.absolute),
+      await relocate(store, {
+        id: randomUUID(),
         kind: "move",
         from: source.relative,
         to: target.relative,
+        source: source.absolute,
+        destination: target.absolute,
       });
-      try {
-        await DriveFile.renameChecked(source.absolute, target.absolute);
-      } catch (error) {
-        await store.removePendingChange(pending);
-        if (isFsError(error, "EXDEV"))
-          throw crossDevice(source.relative, target.relative);
-        throw error;
-      }
-      try {
-        await store.movePath(source.relative, target.relative, pending);
-      } catch (error) {
-        // Checked like the move itself, so a folder swapped meanwhile cannot redirect it.
-        // When it cannot go back, it stays moved without its records: partway.
-        await afterCommit(() =>
-          DriveFile.renameChecked(target.absolute, source.absolute),
-        );
-        await store.removePendingChange(pending);
-        throw error;
-      }
     }
   } catch (error) {
     await undoReplacement(store, access, replacement);
@@ -552,24 +551,14 @@ async function trashUnlocked(
     deletedAt: Date.now(),
     expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
   };
-  // Recorded first, so startup can tell a trash record whose rename never ran; see PendingChanges.
-  const pending = PendingChanges.trashMarker(id);
-  await store.addPendingChange({
-    id: pending,
-    identity: await PendingChanges.identityAt(existing.absolute),
+  await relocate(store, {
+    id: PendingChanges.trashMarker(id),
     kind: "trash",
-    trashId: id,
+    item,
+    source: existing.absolute,
+    destination,
   });
-  await store.addTrash(item);
-  try {
-    await DriveFile.renameChecked(target.absolute, destination);
-  } catch (error) {
-    await store.restoreTrash(id);
-    await store.removePendingChange(pending);
-    throw error;
-  }
   return afterCommit(async () => {
-    await store.removePendingChange(pending);
     forgetFileLocks(target.relative);
     publishFileEvent({
       path: target.absolute,
@@ -637,28 +626,13 @@ async function restoreUnlocked(store: DriveStore, access: Access, id: string) {
   if ((await VacantPath.claim(store, target)).kind === "occupied")
     await requireUnused(target.absolute);
   const source = path.join(getDataRoot(), ".nimbus", "trash", item.id);
-  // Recorded first, so startup can finish a restore whose sharing was not yet reattached.
-  const pending = PendingChanges.restoreMarker(id);
-  await store.addPendingChange({
-    id: pending,
-    identity: await PendingChanges.identityAt(source),
+  await relocate(store, {
+    id: PendingChanges.restoreMarker(id),
     kind: "restore",
     trashId: id,
+    source,
+    destination: target.absolute,
   });
-  try {
-    await DriveFile.renameChecked(source, target.absolute);
-  } catch (error) {
-    await store.removePendingChange(pending);
-    throw error;
-  }
-  try {
-    await store.restoreTrash(id);
-  } catch (error) {
-    await DriveFile.renameChecked(target.absolute, source);
-    await store.removePendingChange(pending);
-    throw error;
-  }
-  await store.removePendingChange(pending);
   publishFileEvent({ path: target.absolute, event: "rename", ts: Date.now() });
   FileActivityQueue.record(target.relative, ActivityActor.of(access.user), {
     action: "restored",

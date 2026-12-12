@@ -53,6 +53,44 @@ describe("moving and copying onto existing destinations", () => {
     else process.env.NIMBUS_DATA_ROOT = previousRoot;
   });
 
+  it("rolls back the rename before settling its journal if sharing cannot move", async () => {
+    const failure = new Error("sharing database unavailable");
+    const order: string[] = [];
+    const store = {
+      ...memory.store,
+      movePath: async () => {
+        order.push(await read("docs/new.txt"));
+        throw failure;
+      },
+      removePendingChange: async (id: string) => {
+        order.push(await read("draft.tmp"));
+        await memory.store.removePendingChange(id);
+      },
+    };
+    await expect(
+      moveItem(store, await owner(), "draft.tmp", "docs/new.txt"),
+    ).rejects.toBe(failure);
+    expect(order).toEqual(["edited", "edited"]);
+    expect(await readdir(path.join(root, "docs"))).not.toContain("new.txt");
+    expect(await memory.store.listPendingChanges()).toEqual([]);
+  });
+
+  it("leaves the journal intact if an interrupted move cannot be put back", async () => {
+    const store = {
+      ...memory.store,
+      movePath: async () => {
+        await rm(path.join(root, "docs/new.txt"));
+        throw new Error("sharing database unavailable");
+      },
+    };
+    await expect(
+      moveItem(store, await owner(), "draft.tmp", "docs/new.txt"),
+    ).rejects.toMatchObject({ name: "PartwayError" });
+    expect(await memory.store.listPendingChanges()).toMatchObject([
+      { kind: "move", from: "draft.tmp", to: "docs/new.txt" },
+    ]);
+  });
+
   it("refuses an existing destination unless replacement is requested", async () => {
     await expect(
       moveItem(memory.store, await owner(), "draft.tmp", "docs/report.txt"),
