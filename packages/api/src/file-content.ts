@@ -10,7 +10,7 @@ import type { FileEntry } from "./file-browser";
 import { publishFileEvent } from "./file-events";
 import * as Staged from "./implementation/staged-file";
 import { ActivityActor, FileActivityQueue } from "./file-activity";
-import { runDrive } from "./safe-path";
+import { runDrive } from "./drive-runtime";
 import { Staging } from "./staging";
 
 export { fileTag } from "./implementation/text";

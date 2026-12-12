@@ -1,60 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
-import { TRPCError } from "@trpc/server";
-import { getAccess, type Access } from "@nimbus/api/access";
 import { FileRequest } from "@nimbus/api/file-request";
 import { FilesystemCapacity } from "@nimbus/api/filesystem-capacity";
-import { requireExisting } from "@nimbus/api/file-operations";
-import { isApiError } from "@nimbus/api/safe-path";
-import { httpDriveStore } from "./http-files";
 import { recordAudit } from "@nimbus/api/audit";
 import { ClientIp } from "./client-ip";
 import { LinkPasswordAttempts } from "./link-password-attempts";
 import { RateLimiter } from "./rate-limit";
 import { UnlockCookie } from "./unlock-cookie";
 
-const unavailable = () =>
-  new TRPCError({
-    code: "NOT_FOUND",
-    message:
-      "This upload link has expired or been revoked. Ask the person who sent it for a new link.",
-  });
-
-/**
- * A file request works only while it is unexpired, its folder exists, and its
- * creator is active and still manages sharing for the folder, mirroring public
- * download links.
- */
-export async function activeFileRequest(
-  lookup: { token: string } | { id: string },
-): Promise<{ request: FileRequest; owner: Access }> {
-  const request =
-    "token" in lookup
-      ? await httpDriveStore.fileRequests.getByToken(lookup.token)
-      : await httpDriveStore.fileRequests.getById(lookup.id);
-  if (
-    !request ||
-    FileRequest.availability(request, Date.now()).kind !== "available"
-  )
-    throw unavailable();
-  let owner: Access;
-  try {
-    owner = await getAccess(httpDriveStore, request.createdBy);
-  } catch (error) {
-    if (isApiError(error, "UNAUTHORIZED")) throw unavailable();
-    throw error;
-  }
-  if (!owner.can(request.path, "admin")) throw unavailable();
-  // A trashed or moved folder stops the link before anyone uploads into nothing.
-  let folder;
-  try {
-    folder = await requireExisting(request.path);
-  } catch (error) {
-    if (isApiError(error, "NOT_FOUND")) throw unavailable();
-    throw error;
-  }
-  if (!folder.stats.isDirectory()) throw unavailable();
-  return { request, owner };
-}
+export { activeFileRequest } from "./link-access";
 
 const unlockScope = (
   request: FileRequest & { passwordHash: string },

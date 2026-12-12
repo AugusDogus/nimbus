@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Accounts from "./implementation/access";
-import { driveError } from "./safe-path";
+import { driveError } from "./drive-runtime";
 import { TRPCError } from "@trpc/server";
 import type { DriveStore, DriveUser, Grant, Permission } from "./drive-store";
 
@@ -50,7 +50,7 @@ export const canAccess = (
 /** One grant cache per store. A new epoch invalidates grants, group changes and bans together. */
 const accounts = new WeakMap<DriveStore, ReturnType<typeof Accounts.make>>();
 
-export function getAccess(
+export function lookupAccess(
   store: DriveStore,
   userId: string,
   epochRead?: Promise<number>,
@@ -60,10 +60,18 @@ export function getAccess(
     account = Accounts.make(store, accessFor);
     accounts.set(store, account);
   }
-  return account
-    .lookup(userId, epochRead)
-    .pipe(Effect.mapError(driveError), Effect.runPromise);
+  return account.lookup(userId, epochRead);
 }
+
+export const getAccess = (
+  store: DriveStore,
+  userId: string,
+  epochRead?: Promise<number>,
+) =>
+  lookupAccess(store, userId, epochRead).pipe(
+    Effect.mapError(driveError),
+    Effect.runPromise,
+  );
 
 export function accessFor(user: DriveUser, grants: Grant[]) {
   const isAdmin = user.role.split(",").includes("admin");
