@@ -105,6 +105,22 @@ describe("drive workflows", () => {
       caller("reader").files.list({ path: "docs" }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
+  it("checks the folder after loading home protections in both listing modes", async () => {
+    await mkdir(path.join(root, "other"));
+    for (const includeStats of [false, true]) {
+      const folder = includeStats ? "detailed" : "fast";
+      const target = path.join(root, folder);
+      await mkdir(target);
+      memory.store.listHomeContainers = async () => {
+        await rm(target, { recursive: true });
+        await symlink(path.join(root, "other"), target);
+        return [];
+      };
+      await expect(
+        caller().files.list({ path: folder, includeStats }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+  });
   it("keeps fast and detailed listings consistent for grants and unsupported names", async () => {
     await caller().access.grant({
       path: "docs",
