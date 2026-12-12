@@ -204,6 +204,13 @@ describe("createVectorIndexer", () => {
     }
   });
 
+  it("drains without entering a new idle wait when stopped at startup", async () => {
+    const run = indexer(0, async (ids) => passages(ids));
+    run.created.start();
+    await run.created.stop();
+    expect(run.requests).toEqual([]);
+  });
+
   it("stores nothing for a request that stopping ended", async () => {
     const answer = Promise.withResolvers<Embedded<EmbeddedPassages[]>>();
     const run = indexer(1, () => answer.promise);

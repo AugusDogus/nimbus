@@ -150,6 +150,15 @@ describe("content indexer", () => {
     expect(find("deposit ")).toEqual(["report.docx"]);
   });
 
+  it("wakes a paused crawl on shutdown without reading another file", async () => {
+    put("report.docx", "Quarterly deposit");
+    indexer = createContentIndexer({ root, writer, extractors });
+    indexer.pause(60_000);
+    indexer.start();
+    await indexer.stop();
+    expect(extracted).toEqual([]);
+  });
+
   it("resumes after a restart without reading unchanged files again", async () => {
     put("a.docx", "first");
     put("b.docx", "second");
