@@ -1,8 +1,9 @@
 import { appPasswordsRouter } from "./app-passwords-router";
 import { TRPCError, tracked } from "@trpc/server";
-import { lstat, mkdir, readdir } from "node:fs/promises";
-import { readDirectory } from "./file-browser";
-import { FileListing } from "./file-listing";
+import { lstat, mkdir } from "node:fs/promises";
+import { ListingInput } from "./contracts/drive";
+import { runDrive } from "./drive-runtime";
+import { listing } from "./implementation/listing";
 import path from "node:path";
 import { z } from "zod";
 
@@ -11,9 +12,7 @@ import { getDataRoot } from "./data-root";
 import { statPath } from "./fs-utils";
 import { isFsError } from "./safe-path";
 import { getAccess, permissionFor } from "./access";
-import type { DriveStore, Permission } from "./drive-store";
-import { FolderAccess } from "./folder-access";
-import { Homes } from "./homes";
+import type { DriveStore } from "./drive-store";
 import { numberedName } from "./numbered-name";
 import { fileNameSchema } from "./file-name";
 import { mutateFiles } from "./file-mutations";
@@ -279,81 +278,17 @@ export const appRouter = router({
       return storageReport(getDataRoot());
     }),
     list: protectedProcedure
-      .input(
-        z.object({
-          path: z.string().optional(),
-          includeStats: z.boolean().optional(),
-        }),
-      )
-      .query(async ({ ctx, input }) => {
-        const { absolute: resolved, relative } = await safePath(
-          input.path ?? "",
-        );
-        if (!ctx.access.canBrowse(relative))
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message:
-              "You do not have access to this folder. Ask its owner to share it with you.",
-          });
-        const folderAccess = FolderAccess.of(ctx.access, relative);
-        const isFixed = await Homes.protection(ctx.drive);
-        const prefix = relative ? `${relative}/` : "";
-        const allowed = <T extends { name: string }>(entries: T[]) => {
-          const visible: (T & { permission: Permission; fixed: boolean })[] =
-            [];
-          for (const entry of entries) {
-            const permission = folderAccess.permissionOf(entry.name);
-            if (permission)
-              visible.push({
-                ...entry,
-                permission,
-                fixed: isFixed(prefix + entry.name),
-              });
-          }
-          return visible;
-        };
-
-        const directory = await requireExisting(relative);
-        if (!directory.stats.isDirectory())
-          throw new TRPCError({
-            code: "NOT_FOUND",
-            message: "This path is not a folder.",
-          });
-        // Without stats, names and types come from the directory itself.
-        if (!input.includeStats)
-          return FileListing.encode(
-            relative,
-            allowed(
-              (await readdir(resolved, { withFileTypes: true }))
-                .filter(
-                  (entry) =>
-                    entry.name.toLowerCase() !== ".nimbus" &&
-                    (entry.isFile() || entry.isDirectory()),
-                )
-                .map((entry) => ({
-                  name: entry.name,
-                  type: entry.isDirectory()
-                    ? ("dir" as const)
-                    : ("file" as const),
-                  mtime: null,
-                  size: null,
-                })),
-            ),
-            false,
-          );
-        return FileListing.encode(
-          relative,
-          allowed(
-            (await readDirectory(relative, ctx.access)).map((entry) => ({
-              name: entry.name,
-              type: entry.type,
-              mtime: entry.mtime,
-              size: entry.size,
-            })),
+      .input(ListingInput)
+      .query(({ ctx, input }) =>
+        runDrive(
+          listing(
+            ctx.drive,
+            ctx.access,
+            input.path ?? "",
+            input.includeStats ?? false,
           ),
-          true,
-        );
-      }),
+        ),
+      ),
 
     /**
      * What the caller may do in one folder, for choosing it as a destination: the folder's own

@@ -4,6 +4,7 @@ import {
   DriveFailure,
   DriveRefusal,
   PathError,
+  type FileEntry,
   type SafePath,
   type StatedEntry,
 } from "../contracts/drive";
@@ -39,9 +40,15 @@ export class Drive extends Context.Service<
       directory: string,
       names: readonly string[],
     ) => Effect.Effect<readonly (NodeFS.Stats | null)[], DriveFailure>;
-    readonly names: (
+    readonly children: (
       absolute: string,
-    ) => Effect.Effect<readonly string[], DriveFailure>;
+    ) => Effect.Effect<
+      readonly (Pick<FileEntry, "name" | "type"> & {
+        mtime: null;
+        size: null;
+      })[],
+      DriveFailure
+    >;
   }
 >()("@nimbus/api/implementation/drive") {}
 
@@ -106,27 +113,45 @@ export const entry = Effect.fn("Drive.entry")(function* (requested: string) {
   return stated(DriveRoot.nameOf(relative), relative, stats);
 });
 
+export const children = Effect.fn("Drive.children")(function* (
+  target: SafePath,
+  visible: (name: string) => boolean,
+) {
+  const drive = yield* Drive;
+  const entries = yield* drive.children(target.absolute);
+  return entries.filter(
+    ({ name }) =>
+      name.toLowerCase() !== ".nimbus" &&
+      !/[\x00-\x1f\\]/.test(name) &&
+      visible(name),
+  );
+});
+
+export const detailed = Effect.fn("Drive.detailed")(function* (
+  target: SafePath,
+  visible: (name: string) => boolean,
+) {
+  const drive = yield* Drive;
+  const files = yield* children(target, visible);
+  const stats = yield* drive.statChildren(
+    target.absolute,
+    files.map(({ name }) => name),
+  );
+  const entries: StatedEntry[] = [];
+  const prefix = target.relative ? `${target.relative}/` : "";
+  for (const [index, { name }] of files.entries()) {
+    const item = stats[index];
+    if (item && (item.isDirectory() || item.isFile()))
+      entries.push(stated(name, prefix + name, item));
+  }
+  return entries;
+});
+
 export const list = Effect.fn("Drive.list")(function* (
   requested: string,
   access: Pick<Access, "canBrowse">,
 ) {
-  const drive = yield* Drive;
   const target = yield* resolve(requested);
-  const names = yield* drive.names(target.absolute);
-  const relative = (name: string) =>
-    target.relative ? `${target.relative}/${name}` : name;
-  const visible = names.filter(
-    (name) =>
-      name.toLowerCase() !== ".nimbus" &&
-      !/[\x00-\x1f\\]/.test(name) &&
-      access.canBrowse(relative(name)),
-  );
-  const stats = yield* drive.statChildren(target.absolute, visible);
-  const entries: StatedEntry[] = [];
-  for (const [index, name] of visible.entries()) {
-    const item = stats[index];
-    if (item && (item.isDirectory() || item.isFile()))
-      entries.push(stated(name, relative(name), item));
-  }
-  return entries;
+  const prefix = target.relative ? `${target.relative}/` : "";
+  return yield* detailed(target, (name) => access.canBrowse(prefix + name));
 });

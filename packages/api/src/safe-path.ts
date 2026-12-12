@@ -66,12 +66,17 @@ export const driveLayer = Layer.succeed(Drive.Drive, {
     ),
   statChildren: (directory, names) =>
     Drive.io("stat children", () => statChildren(directory, names)),
-  names: (absolute) =>
+  children: (absolute) =>
     Drive.io("readdir", () => readdir(absolute, { withFileTypes: true })).pipe(
       Effect.map((entries) =>
         entries
           .filter((entry) => entry.isFile() || entry.isDirectory())
-          .map((entry) => entry.name),
+          .map((entry) => ({
+            name: entry.name,
+            mtime: null,
+            size: null,
+            type: entry.isDirectory() ? ("dir" as const) : ("file" as const),
+          })),
       ),
     ),
 });
