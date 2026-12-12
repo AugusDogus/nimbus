@@ -2,7 +2,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Semaphore from "effect/Semaphore";
-import { ProcessFailure } from "../contracts/process";
+import { ProcessFailure, ProcessStartFailure } from "../contracts/process";
 
 type Port<Request> = {
   readonly send: (request: Request) => Promise<void>;
@@ -71,7 +71,7 @@ export function make<Request, Reply extends { type: string }>(host: {
       return child;
     },
     catch: (cause) =>
-      new ProcessFailure({
+      new ProcessStartFailure({
         message: "The worker process could not start.",
         cause,
       }),

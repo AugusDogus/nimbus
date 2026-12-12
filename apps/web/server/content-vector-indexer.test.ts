@@ -1,6 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import type { VectorDoc, VectorWrite } from "@nimbus/api/content-vectors";
-import type { Embedded, EmbeddedPassages } from "./content-embedder";
+import {
+  ContentEmbedder,
+  type Embedded,
+  type EmbeddedPassages,
+} from "./content-embedder";
 import {
   createVectorIndexer,
   type EmbedReport,
@@ -108,6 +112,43 @@ describe("createVectorIndexer", () => {
       expect(run.reports[0]).toMatchObject({ files: 5, chunks: 5 });
       expect(run.pruned()).toBeGreaterThan(0);
     } finally {
+      await run.created.stop();
+    }
+  });
+
+  it("keeps the whole batch pending when the embedding process cannot start", async () => {
+    const unavailable = ContentEmbedder.create({
+      model: { onnx: "unused", vocab: "unused", id: "test" },
+      threads: 1,
+      priority: "normal",
+      script: "invalid\0path",
+    });
+    let available = false;
+    const run = indexer(2, async (ids) =>
+      available
+        ? passages(ids)
+        : unavailable.documents(
+            ids.map((id) => ({ id, text: "test" })),
+            1000,
+          ),
+    );
+    run.created.start();
+    try {
+      await until(() => run.failures.length > 0);
+      expect(run.written).toEqual([]);
+      available = true;
+      run.created.nudge();
+      await until(() => run.reports.length === 1);
+      expect(run.requests).toEqual([
+        [1, 2],
+        [1, 2],
+      ]);
+      expect(run.written.map((entry) => entry.type)).toEqual([
+        "chunks",
+        "chunks",
+      ]);
+    } finally {
+      unavailable.close();
       await run.created.stop();
     }
   });
