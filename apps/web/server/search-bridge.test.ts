@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { getEventListeners } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -156,6 +157,105 @@ describe("search bridge", () => {
     service.search(request, { caller: "a" }).catch(() => undefined);
     expect(workers).toHaveLength(2);
     expect(workers[1]?.searches()).toHaveLength(1);
+  });
+
+  it("detaches abort listeners and releases each admission on response or shutdown", async () => {
+    const { service, workers, stop } = bridge({ perCaller: 1 });
+    const signal = new AbortController().signal;
+    const first = service.search(request, { caller: "a", signal });
+    const worker = workers[0];
+    worker?.answer({
+      type: "result",
+      id: worker.searches()[0]?.id ?? 0,
+      answer,
+    });
+    await first;
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    const second = service.search(request, { caller: "a", signal });
+    stop();
+    expect(await code(second)).toBe("SERVICE_UNAVAILABLE");
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    expect(worker?.port.onmessage).toBeNull();
+    expect(worker?.port.onerror).toBeNull();
+    expect(await code(service.usage())).toBe("SERVICE_UNAVAILABLE");
+  });
+
+  it("ignores stale worker callbacks after a crash", async () => {
+    const { service, workers, start, stop } = bridge({});
+    start();
+    const fail = workers[0]?.port.onerror;
+    fail?.(new ErrorEvent("error", { message: "boom" }));
+    start();
+    fail?.(new ErrorEvent("error", { message: "stale" }));
+    const usage = service.usage();
+    expect(workers).toHaveLength(2);
+    const current = workers[1];
+    const id = current?.sent.find((message) => message.type === "usage")?.id;
+    current?.answer({ type: "usage", id: id ?? 0, bytes: 123 });
+    expect(await usage).toBe(123);
+    stop();
+  });
+
+  it("releases the caller's slot if the worker cannot accept a request", async () => {
+    const { service, workers, start, stop } = bridge({ perCaller: 1 });
+    start();
+    const worker = workers[0];
+    if (!worker) throw new Error("Worker did not start");
+    const send = worker.port.postMessage;
+    let attempts = 0;
+    worker.port.postMessage = () => {
+      attempts++;
+      throw new Error("closed");
+    };
+    expect(await code(service.search(request, { caller: "a" }))).toBe(
+      "INTERNAL_SERVER_ERROR",
+    );
+    expect(attempts).toBe(1);
+    worker.port.postMessage = send;
+    const again = service.search(request, { caller: "a" });
+    worker.answer({
+      type: "result",
+      id: worker.searches()[0]?.id ?? 0,
+      answer,
+    });
+    expect(await again).toEqual(answer);
+    stop();
+  });
+
+  it("keeps cancellation typed when the worker closes before it can receive cancel", async () => {
+    const { service, workers, stop } = bridge({});
+    const controller = new AbortController();
+    const first = service.search(request, {
+      caller: "a",
+      signal: controller.signal,
+    });
+    const worker = workers[0];
+    if (!worker) throw new Error("Worker did not start");
+    worker.port.postMessage = () => {
+      throw new Error("closed");
+    };
+    controller.abort();
+    expect(await code(first)).toBe("CLIENT_CLOSED_REQUEST");
+    stop();
+  });
+
+  it("does not cancel a reply already delivered when its caller aborts", async () => {
+    const { service, workers, stop } = bridge({});
+    const controller = new AbortController();
+    const first = service.search(request, {
+      caller: "a",
+      signal: controller.signal,
+    });
+    const worker = workers[0];
+    worker?.answer({
+      type: "result",
+      id: worker.searches()[0]?.id ?? 0,
+      answer,
+    });
+    controller.abort();
+    expect(await first).toEqual(answer);
+    expect(worker?.cancels()).toEqual([]);
+    stop();
   });
 
   it("limits how often one caller may search", async () => {

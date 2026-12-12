@@ -23,6 +23,7 @@ function harness() {
   const timers: { run: () => void; ms: number }[] = [];
   const intervals: { run: () => void; ms: number }[] = [];
   const logged: string[] = [];
+  const disposed: number[] = [];
   let clock = 0;
   const bridge = createContentIndexBridge({
     spawn: () => {
@@ -48,11 +49,11 @@ function harness() {
     },
     setTimeout: (run, ms) => {
       timers.push({ run, ms });
-      return {};
+      return { [Symbol.dispose]: () => disposed.push(ms) };
     },
     setInterval: (run, ms) => {
       intervals.push({ run, ms });
-      return {};
+      return { [Symbol.dispose]: () => disposed.push(ms) };
     },
     now: () => clock,
   });
@@ -63,6 +64,7 @@ function harness() {
     timers,
     intervals,
     logged,
+    disposed,
     advance: (ms: number) => {
       clock += ms;
     },
@@ -119,6 +121,43 @@ describe("content index bridge", () => {
     expect(posted[1]?.at(-1)).toEqual({ type: "stop" });
     bridge.changed("/data/after.txt");
     expect(posted[1]?.at(-1)).toEqual({ type: "stop" });
+  });
+
+  it("cancels deferred startup, restarts and lag checks on drain", () => {
+    const early = harness();
+    early.bridge.start();
+    early.bridge.stop();
+    expect(early.disposed).toEqual([1000]);
+    early.timers[0]?.run();
+    expect(early.intervals).toHaveLength(0);
+    const { bridge, timers, ports, disposed, posted } = harness();
+    bridge.start();
+    timers[0]?.run();
+    const fail = ports[0]?.onerror;
+    fail?.(new ErrorEvent("error", { message: "boom" }));
+    bridge.stop();
+    bridge.stop();
+    expect(disposed.sort()).toEqual([100, 5000]);
+    fail?.(new ErrorEvent("error", { message: "late" }));
+    timers[1]?.run();
+    expect(timers).toHaveLength(2);
+    expect(posted).toHaveLength(1);
+    expect(ports[0]?.onmessage).toBeNull();
+  });
+
+  it("retains the worker until its stop acknowledgement and never restarts on drain", () => {
+    const { bridge, timers, ports } = harness();
+    bridge.start();
+    timers[0]?.run();
+    bridge.stop();
+    const port = ports[0];
+    expect(port?.onmessage).toBeFunction();
+    port?.onmessage?.(
+      new MessageEvent("message", { data: { type: "stopped" } }),
+    );
+    expect(port?.onmessage).toBeNull();
+    expect(port?.onerror).toBeNull();
+    expect(timers).toHaveLength(1);
   });
 
   it("logs what search by meaning did, and why it is off", () => {
