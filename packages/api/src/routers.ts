@@ -37,8 +37,8 @@ import { sharesRouter } from "./shares-router";
 import { fileRequestsRouter } from "./file-requests-router";
 import { versionsRouter } from "./versions-router";
 import { catalogRouter } from "./catalog-router";
-import { FilesystemCapacity } from "./filesystem-capacity";
-import { driveUsage } from "./search-service";
+import { StorageReport } from "./contracts/storage";
+import { storageReport } from "./storage";
 import { TransferReceipt } from "./transfer-receipt";
 import { VacantPath } from "./vacant-path";
 import { TransferCancel, TransferCancelledError } from "./transfer-cancel";
@@ -277,11 +277,9 @@ export const appRouter = router({
       }),
   }),
   files: router({
-    storage: protectedProcedure.query(async ({ ctx }) => {
+    storage: protectedProcedure.output(StorageReport).query(({ ctx }) => {
       ctx.access.requireAdmin();
-      const usedBytes = await driveUsage();
-      const capacity = await FilesystemCapacity.read(getDataRoot());
-      return { usedBytes, capacity };
+      return storageReport(getDataRoot());
     }),
     list: protectedProcedure
       .input(

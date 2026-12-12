@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -73,6 +74,30 @@ describe("storage usage from the drive index", () => {
     await mkdir(path.join(root, "moved-in/b.txt"));
     await applyChange(index, root, path.join(root, "moved-in/b.txt"));
     expect(index.bytesAt("")).toBe(0);
+  });
+
+  it("does not send invalid byte counts from the worker to the browser", async () => {
+    provideSearchService({
+      ...crawlingSearchService(root),
+      usage: async () => -1,
+    });
+    await expect(caller("user-1").files.storage()).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+    });
+  });
+
+  it("keeps the index worker's retryable failure at the API boundary", async () => {
+    const unavailable = new TRPCError({
+      code: "SERVICE_UNAVAILABLE",
+      message: "The drive is still being indexed.",
+    });
+    provideSearchService({
+      ...crawlingSearchService(root),
+      usage: async () => {
+        throw unavailable;
+      },
+    });
+    await expect(caller("user-1").files.storage()).rejects.toBe(unavailable);
   });
 
   it("is reported to server administrators only, beside filesystem capacity", async () => {

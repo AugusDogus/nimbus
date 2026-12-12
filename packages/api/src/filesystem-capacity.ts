@@ -1,17 +1,22 @@
-import type { BigIntStatsFs } from "node:fs";
-import { statfs } from "node:fs/promises";
+import * as Effect from "effect/Effect";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect FileSystem has no statfs or block counts.
+import type * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Only Node statfs exposes available blocks excluding filesystem reserves.
+import * as NodeFSP from "node:fs/promises";
+import {
+  CapacityUnavailable,
+  type FilesystemCapacity as Capacity,
+} from "./contracts/storage";
+import { optionalCapacity } from "./implementation/storage";
 
-export type FilesystemCapacity = {
-  totalBytes: number;
-  availableBytes: number;
-};
+export type FilesystemCapacity = Capacity;
 
 function fromStats(
-  stats: Pick<BigIntStatsFs, "bsize" | "blocks" | "bavail">,
+  stats: Pick<NodeFS.BigIntStatsFs, "bsize" | "blocks" | "bavail">,
 ): FilesystemCapacity | null {
   const zero = BigInt(0);
   const totalBytes = stats.bsize * stats.blocks;
-  // Available blocks exclude filesystem reserves. A full disk may report a negative count.
+  // external: Available blocks exclude filesystem reserves. A full disk may report a negative count.
   const availableBytes =
     stats.bavail > zero ? stats.bsize * stats.bavail : zero;
   if (
@@ -45,17 +50,21 @@ function spareBytes(
 const minimumFreeBytes = (totalBytes: number) =>
   Math.max(1024 ** 3, totalBytes * 0.05);
 
+export const readCapacity = Effect.fn("Storage.capacity")(function* (
+  directory: string,
+) {
+  const stats = yield* Effect.tryPromise({
+    try: () => NodeFSP.statfs(directory, { bigint: true }),
+    catch: (cause) => new CapacityUnavailable({ cause }),
+  });
+  return fromStats(stats);
+});
+
 export const FilesystemCapacity = {
   fromStats,
   spareBytes,
   minimumFreeBytes,
-  /** Host filesystem capacity, shared with other applications, not a Nimbus quota. */
-  async read(directory: string): Promise<FilesystemCapacity | null> {
-    try {
-      return fromStats(await statfs(directory, { bigint: true }));
-    } catch {
-      // Capacity is optional on platforms/filesystems where statfs is unavailable.
-      return null;
-    }
-  },
+  /** Host capacity is optional on filesystems where statfs is unavailable. */
+  read: (directory: string) =>
+    Effect.runPromise(readCapacity(directory).pipe(optionalCapacity)),
 } as const;

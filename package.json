@@ -1,5 +1,6 @@
 {
   "name": "nimbus",
+  "type": "module",
   "private": true,
   "license": "MIT",
   "packageManager": "bun@1.4.4",
@@ -12,8 +13,9 @@
     "dev": "turbo dev",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "lint": "oxlint --deny-warnings",
-    "test": "bun test",
+    "lint": "effect-tsgo oxlint --deny-warnings",
+    "test": "bun test && bun run test:effect",
+    "test:effect": "vitest run --config scripts/vitest.config.ts",
     "test:e2e": "bun playwright test",
     "setup": "bun scripts/setup.ts",
     "start": "bun run --cwd apps/web start",
@@ -25,15 +27,20 @@
     "bench:semantic": "bun apps/web/server/bench/semantic-bench.ts"
   },
   "devDependencies": {
+    "@effect/tsgo": "0.76.2",
+    "@effect/vitest": "4.2.1",
     "@modelcontextprotocol/client": "2.4.0",
+    "@oxlint/plugins": "1.94.0",
     "@playwright/test": "^1.58.2",
     "@types/bun": "^1.4.4",
+    "effect": "4.2.1",
     "oxfmt": "0.78.0",
-    "oxlint": "1.93.0",
-    "oxlint-tsgolint": "7.0.2007",
+    "oxlint": "1.94.0",
+    "oxlint-tsgolint": "7.0.2009",
     "shadcn": "^3.8.2",
     "turbo": "^2.8.1",
-    "typescript7": "npm:typescript@^7.0.2"
+    "typescript7": "npm:typescript@^7.0.2",
+    "vitest": "5.0.1"
   },
   "patchedDependencies": {
     "yazl@3.3.1": "patches/yazl@3.3.1.patch"

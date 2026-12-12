@@ -36,3 +36,6 @@ playwright-report/
 
 # Written by the image build and release bundles (see docs/updates.md).
 apps/web/build-info.json
+
+# Upstream architecture references, kept outside the source tree shipped by Nimbus.
+/.reference/

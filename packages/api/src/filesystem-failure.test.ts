@@ -40,3 +40,10 @@ test("a symbolic link names the way to reach what it points to", () => {
   expect(error?.message).toContain("Symbolic links");
   expect(error?.message).toContain("mount");
 });
+
+test("unrecognized codes and partial filesystem errors stay internal", () => {
+  expect(FilesystemFailure.toApiError(failure("constructor"))).toBeNull();
+  expect(FilesystemFailure.toApiError(failure("UNKNOWN"))).toBeNull();
+  expect(FilesystemFailure.toApiError({ code: "ENOENT" })).toBeNull();
+  expect(FilesystemFailure.toApiError(null)).toBeNull();
+});
