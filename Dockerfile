@@ -1,12 +1,10 @@
-# Video thumbnails need one frame decoded; a trimmed static LGPL FFmpeg does
-# that in ~13 MB instead of Debian's ~450 MB ffmpeg package. AVI, Windows Media,
-# Flash video and Bink are demuxed and decoded too: browsers cannot play them,
-# so one frame is their preview. AV1 decodes through
-# a static dav1d (BSD-2-Clause), which adds ~2 MB. Bump the versions and
-# checksums for FFmpeg and dav1d security releases.
+# Build a trimmed static FFmpeg for posters and compatible playback. Pin all three
+# source archives and ship them with the build script for GPL redistribution.
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS ffmpeg
 ARG FFMPEG_VERSION=9.0.2
 ARG FFMPEG_SHA256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
+ARG X264_VERSION=0.165.3223+git20250910.0480cb0
+ARG X264_SHA256=de68ca43d0c6e09baeb86a38ed5cde86b0a84a21d6babcc569804201dc9df133
 ARG DAV1D_VERSION=1.5.4
 ARG DAV1D_SHA256=686616b7c69eb88d44459391ab25cac13b6647a3b288835c5784e71c1514a5c5
 RUN apt-get update \
@@ -15,26 +13,12 @@ RUN apt-get update \
 WORKDIR /src
 RUN curl -fsSLo dav1d.tar.xz "https://downloads.videolan.org/pub/videolan/dav1d/${DAV1D_VERSION}/dav1d-${DAV1D_VERSION}.tar.xz" \
     && echo "${DAV1D_SHA256}  dav1d.tar.xz" | sha256sum -c - \
-    && mkdir dav1d && tar -xJf dav1d.tar.xz -C dav1d --strip-components=1 \
-    && meson setup dav1d/build dav1d --buildtype=release --default-library=static --prefix=/opt/dav1d --libdir=lib \
-        -Denable_tools=false -Denable_tests=false -Denable_examples=false -Dbitdepths=8,16 \
-    && ninja -C dav1d/build install
-RUN curl -fsSLo ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
-    && echo "${FFMPEG_SHA256}  ffmpeg.tar.xz" | sha256sum -c - \
-    && tar -xJf ffmpeg.tar.xz --strip-components=1 \
-    && PKG_CONFIG_PATH=/opt/dav1d/lib/pkgconfig ./configure --pkg-config-flags=--static \
-        --disable-autodetect --disable-everything --disable-network --disable-doc --disable-debug \
-        --disable-ffplay --disable-ffprobe --enable-ffmpeg --enable-swscale --enable-static --disable-shared \
-        --enable-protocol=file,pipe \
-        --enable-demuxer=mov,matroska,ogg,mp3,flac,wav,aac,avi,asf,flv,bink \
-        --enable-libdav1d \
-        --enable-decoder=h264,hevc,vp8,vp9,mpeg4,mjpeg,prores,theora,libdav1d,mpeg1video,mpeg2video,msmpeg4v1,msmpeg4v2,msmpeg4v3,wmv1,wmv2,wmv3,vc1,flv,h263,vp6,vp6a,vp6f,bink,cinepak,msvideo1 \
-        --enable-parser=h264,hevc,vp8,vp9,mpeg4video,av1,mpegaudio,flac,aac,mpegvideo,vc1,h263 \
-        --enable-filter=scale,format,transpose,hflip,vflip,pad,setsar \
-        --enable-muxer=rawvideo --enable-encoder=rawvideo \
-        --extra-ldflags=-static \
-    && make -j"$(nproc)" ffmpeg \
-    && strip ffmpeg
+    && curl -fsSLo x264.tar.xz "https://deb.debian.org/debian/pool/main/x/x264/x264_${X264_VERSION}.orig.tar.xz" \
+    && echo "${X264_SHA256}  x264.tar.xz" | sha256sum -c - \
+    && curl -fsSLo ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
+    && echo "${FFMPEG_SHA256}  ffmpeg.tar.xz" | sha256sum -c -
+COPY scripts/build-ffmpeg.sh .
+RUN sh build-ffmpeg.sh
 
 # Search by meaning: sqlite-vec built from pinned source (with an AVX2 and FMA build beside the
 # portable one on x86-64, loaded only on CPUs that have them) and the all-MiniLM-L6-v2 embedding
@@ -81,7 +65,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends poppler-utils libarchive-tools \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ffmpeg /src/ffmpeg /usr/local/bin/ffmpeg
-COPY --from=ffmpeg /src/LICENSE.md /src/COPYING.LGPLv2.1 /usr/local/share/licenses/ffmpeg/
+COPY --from=ffmpeg /src/LICENSE.md /src/COPYING.GPLv2 /src/COPYING.LGPLv2.1 /usr/local/share/licenses/ffmpeg/
+COPY --from=ffmpeg /src/x264/COPYING /usr/local/share/licenses/x264/
+COPY --from=ffmpeg /src/*.tar.xz /src/build-ffmpeg.sh /usr/local/share/src/ffmpeg/
 COPY --from=ffmpeg /src/dav1d/COPYING /usr/local/share/licenses/dav1d/
 COPY --from=semantic /opt/nimbus-semantic/sqlite-vec /usr/local/lib/nimbus-semantic/sqlite-vec
 COPY --from=semantic /opt/nimbus-semantic/model /usr/local/lib/nimbus-semantic/model
