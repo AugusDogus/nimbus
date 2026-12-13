@@ -765,3 +765,153 @@ title=Home
     await other.close();
   }
 });
+
+test("plays High 10 video in compatibility mode across boundaries and seeks", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  if (isMobile)
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "VideoEncoder", { value: undefined });
+    });
+  const folder = `high10-${randomUUID()}`;
+  await (await client(context)).files.createFolder.mutate({ name: folder });
+  const file = path.join(await dataRoot(), folder, "movie.mp4");
+  expect(
+    spawnSync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=320x240:rate=30",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=sample_rate=44100",
+      "-t",
+      "23",
+      "-pix_fmt",
+      "yuv420p10le",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "2",
+      "-preset",
+      "ultrafast",
+      "-c:a",
+      "aac",
+      file,
+    ]).status,
+  ).toBe(0);
+  const parts: string[] = [];
+  page.on("request", (req) => {
+    const url = new URL(req.url());
+    if (url.pathname === "/api/files/video")
+      parts.push(url.searchParams.get("part") ?? "");
+  });
+  await page.goto(`/browse/${folder}`);
+  await page.locator('[data-entry-name="movie.mp4"]:visible').click();
+  await expect(
+    page.getByRole("button", { name: "Play original" }),
+  ).toBeVisible();
+  const video = page.locator("video");
+  await expect
+    .poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState))
+    .toBeGreaterThanOrEqual(3);
+  expect(parts).toEqual(isMobile ? ["0"] : []);
+  await video.evaluate(async (v: HTMLVideoElement) => {
+    v.muted = true;
+    v.currentTime = 5.8;
+    await v.play();
+  });
+  const clock = () => video.evaluate((v: HTMLVideoElement) => v.currentTime);
+  await expect.poll(clock).toBeGreaterThan(6.7);
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.currentTime = 20;
+  });
+  await expect.poll(clock).toBeGreaterThan(20.3);
+  if (isMobile) expect(parts).toContain("3");
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.currentTime = 1;
+  });
+  await expect.poll(clock).toBeLessThan(5);
+  await expect.poll(clock).toBeGreaterThan(1.3);
+  expect(
+    await video.evaluate((v: HTMLVideoElement) => {
+      const ctx = document.createElement("canvas").getContext("2d");
+      if (!ctx) return false;
+      ctx.drawImage(v, 0, 0, 16, 16);
+      return ctx
+        .getImageData(0, 0, 16, 16)
+        .data.some((value, i) => i % 4 !== 3 && value > 100);
+    }),
+  ).toBe(true);
+  if (isMobile) expect(parts.length).toBeLessThan(10);
+  else expect(parts).toEqual([]);
+});
+
+test("a shared native video stays original until compatibility mode is selected", async ({
+  page,
+  context,
+}) => {
+  const rpc = await client(context);
+  const folder = `native-${randomUUID()}`;
+  await rpc.files.createFolder.mutate({ name: folder });
+  const filename = "native.mp4";
+  expect(
+    spawnSync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=160x120:rate=15:duration=15",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-threads",
+      "2",
+      path.join(await dataRoot(), folder, filename),
+    ]).status,
+  ).toBe(0);
+  const { token } = await rpc.shares.create.mutate({
+    path: `${folder}/${filename}`,
+    expiresAt: null,
+    maxDownloads: 1,
+    mode: "view",
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "VideoEncoder", { value: undefined });
+  });
+  await page.goto(`/s/${token}`);
+  const player = page.locator("video");
+  await expect
+    .poll(() => player.evaluate((v: HTMLVideoElement) => v.readyState))
+    .toBeGreaterThanOrEqual(1);
+  await player.evaluate((v: HTMLVideoElement) => {
+    v.currentTime = 9;
+  });
+  await expect
+    .poll(() => player.evaluate((v: HTMLVideoElement) => v.seeking))
+    .toBe(false);
+  const converted = page.waitForResponse((res) =>
+    res.url().includes(`/api/share/${token}/video?`),
+  );
+  await page.getByRole("button", { name: "Compatibility mode" }).click();
+  const segment = await converted;
+  expect(segment.status()).toBe(200);
+  expect(new URL(segment.url()).searchParams.get("part")).toBe("1");
+  await expect
+    .poll(() => player.evaluate((v: HTMLVideoElement) => v.readyState))
+    .toBeGreaterThanOrEqual(3);
+  expect(
+    await player.evaluate((v: HTMLVideoElement) => v.currentTime),
+  ).toBeCloseTo(9);
+  await page.getByRole("button", { name: "Play original" }).click();
+  await expect
+    .poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeCloseTo(9);
+});

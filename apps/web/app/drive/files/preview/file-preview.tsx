@@ -62,6 +62,7 @@ const pdfLoading = (
   <Skeleton aria-label="Loading preview" className="min-h-0 w-full flex-1" />
 );
 
+const VideoPreview = lazyComponent(() => import("./video-preview"), pdfLoading);
 const MarkdownView = lazyComponent(() => import("./markdown-view"), inFrame);
 const CodeView = lazyComponent(() => import("./code-view"), inFrame);
 const TableView = lazyComponent(() => import("./table-view"), inFrame);
@@ -146,21 +147,7 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
         />
       );
     case "video":
-      return (
-        // The stage sets its size, which so never follows the video's as it loads. The poster
-        // fits as the frames will, and shows until playback starts.
-        <video
-          controls
-          playsInline
-          preload="metadata"
-          src={url}
-          poster={poster}
-          onError={() => setFailed(true)}
-          className="min-h-0 w-full flex-1 rounded-md bg-black object-contain"
-        >
-          <track kind="captions" />
-        </video>
-      );
+      return <VideoPreview key={url} url={url} poster={poster} native />;
     case "audio":
       if (props.audio) return props.audio;
       return (
@@ -203,6 +190,10 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
     case "database":
       return <DatabaseView url={url} />;
     case "unplayable":
+      if (kind.media === "video" && !/\.swf$/i.test(name))
+        return (
+          <VideoPreview key={url} url={url} poster={poster} native={false} />
+        );
       return <BinaryView url={url} poster={poster} media={kind.media} />;
     case "other":
     default:
