@@ -6,13 +6,19 @@ import type { PreviewDialogProps } from "./preview/preview-dialog-body";
 
 export type { FilePreviewProps, PreviewDialogProps };
 
-// Nothing about previews loads until one opens: the dialog, then the renderer
-// for that file's kind, are separate chunks.
+// The dialog can load ahead of time. File-specific renderers load on open.
 const dialogCode = () => import("./preview/preview-dialog-body");
 
 export const PreviewDialog = lazyComponent<PreviewDialogProps>(dialogCode);
 
-let preloading: Promise<unknown> | null = null;
+let preloading: ReturnType<typeof loadPreview> | undefined;
+
+function loadPreview() {
+  return CodeLoad.load(dialogCode).catch(() => {
+    preloading = undefined;
+    return null;
+  });
+}
 
 /**
  * Starts loading the preview dialog's code before one opens, so the first opens as quickly as the
@@ -20,9 +26,12 @@ let preloading: Promise<unknown> | null = null;
  * part of a page's first load. A failure says nothing here: opening loads again, and says so then.
  */
 export function preloadPreview() {
-  preloading ??= CodeLoad.load(dialogCode).catch(() => {
-    preloading = null;
-  });
+  preloading ??= loadPreview();
+}
+
+export function prefetchPreview(path: string, row: HTMLElement) {
+  preloadPreview();
+  void preloading?.then((dialog) => dialog?.prefetchPreviewDetails(path, row));
 }
 
 export const FilePreview = lazyComponent<FilePreviewProps>(

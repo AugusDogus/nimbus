@@ -44,13 +44,28 @@ import { cn } from "@/lib/utils";
 import { hasThumbnail, thumbnailSrc } from "../entry-thumbnail";
 import { starControl, useStarredPaths } from "../starred";
 import type { FileEntry } from "../types";
-import { DetailsKeys, DetailsSections } from "./details-panel";
+import { DetailsQueries } from "./details-queries";
+import { DetailsSections } from "./details-panel";
 import { FileFacts } from "./file-facts";
 // In this chunk, not a lazy one of its own: the dialog's first frame then holds the preview's
 // stage and poster, not a placeholder of another shape.
 import FilePreview from "./file-preview";
-import { useRemembered } from "./preview-memory";
+import { readPreference, useRemembered } from "./preview-memory";
 import { TextContent } from "./text-content";
+
+/** Hovering a file only warms the panel if the preview will open with it visible. */
+export function prefetchPreviewDetails(path: string, row: HTMLElement) {
+  // A pointer or keyboard moving through a long list should not fetch every row.
+  window.setTimeout(() => {
+    if (
+      row.isConnected &&
+      row.matches(":hover, :focus-visible") &&
+      !Device.isNarrow() &&
+      readPreference("details", false)
+    )
+      DetailsQueries.prefetch(path);
+  }, 100);
+}
 
 const SharingDialog = lazyComponent<{
   entry: Pick<FileEntry, "name" | "path" | "type">;
@@ -172,10 +187,7 @@ export default function PreviewDialog({
     enabled: false,
   });
   // Small and quick: the file's dates, star, size and history count, for the meta line too.
-  const info = useQuery({
-    queryKey: DetailsKeys.info(entry.path),
-    queryFn: () => trpcClient.details.info.query({ path: entry.path }),
-  });
+  const info = useQuery(DetailsQueries.info(entry.path));
   const starred = useStarredPaths(true);
   const star = starControl([entry], starred, async (targets, add) => {
     try {
@@ -287,6 +299,10 @@ export default function PreviewDialog({
     window.setTimeout(() => onNavigate(target), SLIDE_MS);
   };
 
+  const prefetchDetails = () => {
+    if (!detailsVisible) DetailsQueries.prefetch(entry.path);
+  };
+
   /** A drag of the sheet's bar: up opens it, down folds it; a tap toggles. */
   const sheetDrag = useRef<{ id: number; y: number; moved: boolean } | null>(
     null,
@@ -300,7 +316,10 @@ export default function PreviewDialog({
     const element = sheet.current;
     if (!drag || drag.id !== event.pointerId || !element) return;
     const dy = event.clientY - drag.y;
-    if (Math.abs(dy) > 6) drag.moved = true;
+    if (!drag.moved && Math.abs(dy) > 6) {
+      drag.moved = true;
+      if (dy < 0) prefetchDetails();
+    }
     if (!drag.moved) return;
     const peek = element.offsetHeight - 76;
     const y = Math.max(0, Math.min(peek, (sheetOpen ? 0 : peek) + dy));
@@ -391,13 +410,13 @@ export default function PreviewDialog({
   );
   const refreshDetails = () => {
     void queryClient.invalidateQueries({
-      queryKey: DetailsKeys.sharing(entry.path),
+      queryKey: DetailsQueries.sharing(entry.path).queryKey,
     });
     void queryClient.invalidateQueries({
-      queryKey: DetailsKeys.activity(entry.path),
+      queryKey: DetailsQueries.activity(entry.path).queryKey,
     });
     void queryClient.invalidateQueries({
-      queryKey: DetailsKeys.info(entry.path),
+      queryKey: DetailsQueries.info(entry.path).queryKey,
     });
   };
 
@@ -535,6 +554,8 @@ export default function PreviewDialog({
                 aria-keyshortcuts="i"
                 // reach: the sheet's bar and its chevron open the details
                 className={cn("max-md:hidden", panelOpen && "bg-accent")}
+                onPointerEnter={prefetchDetails}
+                onFocus={prefetchDetails}
                 onClick={() => setPanelOpen(!panelOpen)}
               >
                 <Info />
@@ -614,6 +635,7 @@ export default function PreviewDialog({
               <button
                 type="button"
                 aria-expanded={sheetOpen}
+                onPointerDown={prefetchDetails}
                 onClick={() => setSheetFor(sheetOpen ? null : entry.path)}
                 className="grid min-h-11 min-w-0 flex-1 touch-none content-center gap-0.5 rounded-lg px-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--focus-ring,#6B97FF)]"
               >
@@ -633,6 +655,7 @@ export default function PreviewDialog({
                 aria-label={sheetOpen ? "Fewer details" : "More details"}
                 aria-expanded={sheetOpen}
                 className={iconButton}
+                onPointerDown={prefetchDetails}
                 onClick={() => setSheetFor(sheetOpen ? null : entry.path)}
               >
                 <ChevronUp

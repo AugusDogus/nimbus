@@ -13,7 +13,7 @@ export type PreviewPreference =
 
 const key = (name: PreviewPreference) => `nimbus.preview.${name}`;
 
-function read(name: PreviewPreference, fallback: boolean) {
+export function readPreference(name: PreviewPreference, fallback: boolean) {
   try {
     const value = localStorage.getItem(key(name));
     return value === null ? fallback : value === "1";
@@ -32,7 +32,7 @@ function write(name: PreviewPreference, value: boolean) {
 
 /** A remembered on or off choice, read once when the preview opens. */
 export function useRemembered(name: PreviewPreference, fallback: boolean) {
-  const [value, setValue] = useState(() => read(name, fallback));
+  const [value, setValue] = useState(() => readPreference(name, fallback));
   const set = (next: boolean) => {
     setValue(next);
     write(name, next);

@@ -44,6 +44,77 @@ async function openDetails(page: Page, name: string, mobile: boolean) {
 const section = (details: ReturnType<Page["locator"]>, title: string) =>
   details.getByRole("button", { name: title, exact: false }).first();
 
+test("sharing and activity appear while the media probe is still pending", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const folder = `probe-${randomUUID()}`;
+  await (await client(context)).files.createFolder.mutate({ name: folder });
+  await sharp({
+    create: { width: 640, height: 480, channels: 3, background: "#4477aa" },
+  })
+    .png()
+    .toFile(path.join(await dataRoot(), folder, "lake.png"));
+  await page.addInitScript(() =>
+    localStorage.setItem("nimbus.preview.details", "1"),
+  );
+  const release = Promise.withResolvers<void>();
+  const probe = /\/api\/trpc\/[^?]*details\.media/;
+  await page.route(probe, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  await page.goto(`/browse/${folder}`);
+  const probing = page.waitForRequest(probe);
+  try {
+    const { details } = await openDetails(page, "lake.png", isMobile);
+    const request = await probing;
+    expect(new URL(request.url()).pathname).not.toMatch(
+      /details\.(info|sharing|activity)/,
+    );
+    await expect(details.getByText("Not shared")).toBeVisible();
+    await expect(details.getByText("No activity recorded")).toBeVisible();
+  } finally {
+    release.resolve();
+  }
+  await expect(
+    page.getByText(/640 × 480/).filter({ visible: true }),
+  ).toBeVisible();
+});
+
+test("hover warms only the remembered sidebar and opening reuses it", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(isMobile, "The mobile sheet starts closed");
+  const folder = `warm-${randomUUID()}`;
+  await (await client(context)).files.createFolder.mutate({ name: folder });
+  await writeFile(path.join(await dataRoot(), folder, "notes.txt"), "notes");
+  await page.addInitScript(() =>
+    localStorage.setItem("nimbus.preview.details", "1"),
+  );
+  await page.goto(`/browse/${folder}`);
+  const requested: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    requested.push(...(pathname.match(/details\.\w+/g) ?? []));
+  });
+  const row = page.locator('[data-entry-name="notes.txt"]:visible');
+  const warmed = page.waitForResponse(/\/api\/trpc\/[^?]*details\.activity/);
+  await row.hover();
+  await warmed;
+  const sidebar = ["details.activity", "details.info", "details.sharing"];
+  expect(requested.toSorted()).toEqual(sidebar);
+  const { details } = await openDetails(page, "notes.txt", isMobile);
+  await expect(details.getByText("No activity recorded")).toBeVisible();
+  await expect(details.getByText("Not shared")).toBeVisible();
+  expect(requested.filter((name) => sidebar.includes(name)).sort()).toEqual(
+    sidebar,
+  );
+});
+
 test("shows a photo's details in sections that remember being collapsed, and its place only when asked", async ({
   page,
   context,

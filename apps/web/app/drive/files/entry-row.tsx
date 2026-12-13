@@ -14,6 +14,7 @@ import {
 const classes = (...values: (string | false)[]) =>
   values.filter(Boolean).join(" ");
 import { EntryActionsButton, openMenuAt } from "./entry-menu";
+import { prefetchPreview } from "./preview-dialog";
 import { EntryThumbnail } from "./entry-thumbnail";
 import { EntryIcon } from "./file-icons";
 import { FileEntry } from "./types";
@@ -298,7 +299,14 @@ export const EntryRow = memo(function EntryRow({
           <button
             {...common}
             type="button"
-            onFocus={() => handlers.focus(entry)}
+            onPointerEnter={(event) => {
+              if (event.pointerType !== "touch" && !event.buttons)
+                prefetchPreview(entry.path, event.currentTarget);
+            }}
+            onFocus={(event) => {
+              handlers.focus(entry);
+              prefetchPreview(entry.path, event.currentTarget);
+            }}
           >
             {content}
           </button>

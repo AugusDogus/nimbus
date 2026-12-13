@@ -13,6 +13,17 @@ import { createQueryClient } from "./query-client";
 
 export const queryClient = createQueryClient();
 
+const batch = () =>
+  httpBatchLink<WebRouter>({
+    url: "/api/trpc",
+    // An answer from a newer build means Nimbus was updated while this page was open.
+    fetch: async (url, init) => {
+      const response = await fetch(url, init);
+      CodeLoad.checkBuild(response.headers.get("Nimbus-Build"));
+      return response;
+    },
+  });
+
 const trpcClient = createTRPCClient<WebRouter>({
   links: [
     loggerLink({
@@ -25,15 +36,12 @@ const trpcClient = createTRPCClient<WebRouter>({
       true: httpSubscriptionLink({
         url: "/api/trpc",
       }),
-      false: httpBatchLink({
-        url: "/api/trpc",
-        // Each answer names the build the server runs; a newer one than this page's means
-        // Nimbus was updated while the page was open.
-        fetch: async (url, init) => {
-          const response = await fetch(url, init);
-          CodeLoad.checkBuild(response.headers.get("Nimbus-Build"));
-          return response;
-        },
+      // A batch waits for its slowest query. Keep file reads out of the sidebar's batch.
+      false: splitLink({
+        condition: (op) =>
+          op.path === "details.media" || op.path === "details.hash",
+        true: batch(),
+        false: batch(),
       }),
     }),
   ],

@@ -94,6 +94,11 @@ export const Device = {
     return userAgent !== undefined && /Mac|iPhone|iPad/.test(userAgent);
   },
 
+  /** Read the layout at event time, outside a render. */
+  isNarrow(): boolean {
+    return window.matchMedia(query.narrow).matches;
+  },
+
   /** The layout question: the window is too narrow for the wide layout. */
   useNarrow(): boolean {
     return useMedia(query.narrow);

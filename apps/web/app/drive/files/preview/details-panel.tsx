@@ -1,8 +1,4 @@
-import {
-  useInfiniteQuery,
-  useQuery,
-  type QueryKey,
-} from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
   ChevronDown,
   Copy,
@@ -27,6 +23,7 @@ import { cn } from "@/lib/utils";
 import { DriveRoot } from "@nimbus/api/drive-root";
 import { FolderLink } from "../folder-link";
 import type { FileEntry } from "../types";
+import { DetailsQueries } from "./details-queries";
 import {
   FileFacts,
   type ActivityEntry,
@@ -36,13 +33,6 @@ import {
 } from "./file-facts";
 import { useRemembered, type PreviewPreference } from "./preview-memory";
 import type { TextContent } from "./text-content";
-
-/** Query keys of what the panel reads, so a change made from the preview can refresh them. */
-export const DetailsKeys = {
-  info: (path: string) => ["details", "info", path] as const,
-  sharing: (path: string) => ["details", "sharing", path] as const,
-  activity: (path: string) => ["details", "activity", path] as const,
-} as const;
 
 type Row = { label: string; value: ReactNode };
 
@@ -645,9 +635,6 @@ const eventIcon = (event: ActivityEntry["event"]) => {
   }
 };
 
-/** The newest page of activity has no event to start before. */
-const newest: number | null = null;
-
 /** Events shown before All activity. */
 const FIRST_EVENTS = 4;
 
@@ -660,14 +647,7 @@ function ActivitySection({
 }) {
   const [all, setAll] = useState(false);
   const pages = useInfiniteQuery({
-    queryKey: DetailsKeys.activity(path) satisfies QueryKey,
-    queryFn: ({ pageParam }) =>
-      trpcClient.details.activity.query({
-        path,
-        ...(pageParam === null ? {} : { before: pageParam }),
-      }),
-    initialPageParam: newest,
-    getNextPageParam: (page) => page.next,
+    ...DetailsQueries.activity(path),
     enabled,
   });
   const events = pages.data?.pages.flatMap((page) => page.events) ?? [];
@@ -783,8 +763,7 @@ export function DetailsSections({
   onLeave,
 }: DetailsPanelProps) {
   const sharing = useQuery({
-    queryKey: DetailsKeys.sharing(entry.path),
-    queryFn: () => trpcClient.details.sharing.query({ path: entry.path }),
+    ...DetailsQueries.sharing(entry.path),
     enabled: visible,
   });
   return (
