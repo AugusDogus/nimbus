@@ -27,3 +27,12 @@ scripts/handover-harness.ts
 .reference
 scripts/oxlint-plugin*
 scripts/vitest.config.ts
+
+.alchemy
+alchemy.run.ts
+.githooks
+oxlint.config.ts
+**/*.tear.ts
+scripts/traits.ts
+scripts/install-hooks.sh
+scripts/pull-references.sh

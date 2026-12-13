@@ -13,7 +13,7 @@
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "watch:smoke": "bun --bun server/watch.smoke.ts",
-    "typecheck": "bun node_modules/typescript7/bin/tsc --noEmit"
+    "typecheck": "effect-tsgo tsrs@7.1.0-rc.2 --noEmit"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

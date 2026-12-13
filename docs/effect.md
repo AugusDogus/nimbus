@@ -26,13 +26,23 @@ The browser imports API types without pulling server code into startup chunks. O
 
 ## Verification
 
-Run `bun run format:check`, `bun run lint`, `bun run typecheck --force` and `bun run test`. Finish other jobs that write to the checkout before the Bun test guard starts. The test command includes Bun integration and crash recovery tests followed by `@effect/vitest` tests. Run the latter alone with `bun run test:effect`. CI uses Node 24 for Vitest. Install the semantic assets per the web README to exercise vector search.
+Run `bun run format:check`, `bun run lint`, `bun run typecheck --force` and `bun run test`. Finish other jobs that write to the checkout before the Bun test guard starts. The test command runs Bun integration and crash recovery tests, Effect service tests and Tear. CI uses Node 24. To exercise vector search with local Alchemy assets, run `bun run infra:assets` and then `NIMBUS_SEMANTIC_DIR="$PWD/.alchemy/nimbus-semantic" bun run test`.
+
+- `bun run test:effect` runs the `@effect/vitest` suite. File details and version reads must authorize the normalized path before inspecting any component on disk.
+- `bun run test:tear` runs 200 deterministic schedules against real path locks. The model checks that overlapping writes stay exclusive during rename, recovery and restore and that the queue drains. Reproduce a failure with `bun run tear test packages/api/src/path-locks.tear.ts --replay <token> --twice`.
+- `bun run hooks:install` enables pre-commit checks. The hook extracts the index to a temporary directory and runs formatting and lint checks using the checkout's dependencies. Run `bun install --frozen-lockfile` after dependency changes.
+- `bun run lint` validates the local review criteria with the Traits parser. Use `bun run traits:show` to apply them during review. No model provider is configured. Oxlint enforces the automated rules, including compatible Ultracite correctness and anti-slop checks. Executor retains precedence over upstream style and module conventions.
+- `bun run typecheck` runs the pinned `tsrs` build supplied by `@effect/tsgo` in all four projects. Oxlint uses the Effect wrapper's type-aware diagnostics.
 
 Run `bun run build`, `bun scripts/page-modules.ts` and `bun scripts/first-load-js.ts --budget scripts/first-load-js-budget.json` for browser changes. Inspect `apps/web/node_modules/.cache/nimbus-chunk-modules-build.json` for unexpected dependencies. Run production Playwright flows with `CI=true bun run test:e2e` and the relevant spec names.
 
 Use `bun run bench:files --only=list,safepath` to check listing performance. The native adapter batches up to 64 outstanding stats. Per-entry fibers were slower in the 50,000-entry benchmark. One local before/after run measured warm medians of 269 and 195 ms and maximum event-loop stalls of 51 and 67 ms. Check both latency and stalls when tuning this loop. These measurements depend on the host and workload.
 
 ## Upstream sources
+
+Run `bun run references` for local Effect 4.2.1 and Alchemy 2.0.0-beta.88 sources. The script verifies the pinned commits and leaves existing checkouts intact. Kit Langton’s [Effect skill](https://github.com/kitlangton/skills/tree/71195e36024ebd2e66c5beac946e81eafd5abc43/skills/effect) supplements this guide. Use inferred schema types and existing Nimbus exports where examples differ. The Nimbus criteria in `.agents/traits` draw on [effect-traits](https://github.com/devinjameson/effect-traits/tree/b85cebcae094f12fb21252d480bb024a2ad29349).
+
+The effect-traits plugin in `scripts/oxlint-plugins/effect-traits.mjs` bundles the upstream `keep-effect-import-names` and `use-named-combinators` rules and their shared helpers with Bun. Run the upstream rule tests when refreshing the plugin. Seven criteria come directly from the revision above. The others reflect Nimbus service boundaries, tests and host exceptions.
 
 The reference checkouts are optional and ignored by Git and Docker. Use the revisions below to compare source when refreshing a rule. Builds and checks use the vendored rules and locked packages.
 
@@ -44,4 +54,4 @@ The reference checkouts are optional and ignored by Git and Docker. Use the revi
 
 The original JS plugin is in `scripts/oxlint-plugin-executor*`. The raw fetch rule uses Nimbus package and server paths. The v2 and T3 plugins in `scripts/oxlint-plugins` use JavaScript with upstream types stripped, relative imports rewritten to `.mjs`, and the v2 plugin renamed to avoid collisions. License notices live alongside them.
 
-The repository-wide checks cover Effect misuse, cross-package imports and Nimbus's existing type safety rules. The stricter rules apply to contracts, implementation, infrastructure, Effect tests and explicitly migrated files in `.oxlintrc.jsonc`. Move code into those directories or extend that list when migrating a capability. The existing Fluid sidebar retains its vendor ref cast. Executor's hosted app, custom journey harness (including its settling helpers) and proof registry checks and T3-specific product and mobile rules depend on systems absent here.
+The repository-wide checks cover Effect misuse, cross-package imports and Nimbus's existing type safety rules. The stricter rules apply to contracts, implementation, infrastructure, Effect tests and explicitly migrated files in `oxlint.config.ts`. Move code into those directories or extend that list when migrating a capability. The existing Fluid sidebar retains its vendor ref cast. Executor's hosted app, custom journey harness (including its settling helpers) and proof registry checks and T3-specific product and mobile rules depend on systems absent here.

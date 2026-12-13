@@ -10,5 +10,10 @@
     "noEmit": true,
     "types": ["bun"]
   },
-  "include": ["scripts/**/*.ts", "playwright.config.ts"]
+  "include": [
+    "scripts/**/*.ts",
+    "playwright.config.ts",
+    "alchemy.run.ts",
+    "oxlint.config.ts"
+  ]
 }

@@ -42,6 +42,9 @@ const excluded = [
   "e2e",
   "docs",
   ".github",
+  ".githooks",
+  "alchemy.run.ts",
+  "oxlint.config.ts",
   "scripts",
   "Dockerfile",
   "compose.yaml",
@@ -99,7 +102,10 @@ try {
     await rm(path.join(tree, name), { recursive: true, force: true });
   // Editor and agent folders, which the image leaves out too.
   for (const found of await readdir(tree, { recursive: true }))
-    if (/(^|\/)\.(cursor|agents|opencode)$/.test(found))
+    if (
+      /(^|\/)\.(cursor|agents|opencode)$/.test(found) ||
+      found.endsWith(".tear.ts")
+    )
       await rm(path.join(tree, found), { recursive: true, force: true });
   await run(["cp", "-R", dist, path.join(tree, "apps/web/dist")], repoRoot);
   await run(["bun", "install", "--frozen-lockfile", "--production"], tree);

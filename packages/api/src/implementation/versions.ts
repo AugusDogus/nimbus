@@ -1,11 +1,35 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import type { DriveFailure } from "../contracts/drive";
+import { DriveRefusal, type DriveFailure } from "../contracts/drive";
 import { VersionConflict, type FileVersion } from "../contracts/versions";
 import type { ContentDrive, ReplacementResult } from "../file-versions";
 import type { VacantClaim } from "../vacant-path";
-import { io } from "./drive";
+import type { Access } from "../access";
+import { authorize } from "./access";
+import { Drive, existing, io } from "./drive";
+
+export const requireFile = Effect.fn("Versions.requireFile")(function* (
+  requested: string,
+) {
+  const target = yield* existing(requested);
+  if (!target.stats.isFile())
+    return yield* new DriveRefusal({
+      code: "BAD_REQUEST",
+      message: "Folders have no version history. Choose a file.",
+    });
+  return target;
+});
+
+export const readableFile = Effect.fn("Versions.readableFile")(function* (
+  access: Pick<Access, "can">,
+  requested: string,
+) {
+  const drive = yield* Drive;
+  const target = yield* drive.locate(requested);
+  yield* authorize(access, target.relative, "read");
+  return yield* requireFile(target.relative);
+});
 
 export type Replacement = {
   readonly drive: ContentDrive;

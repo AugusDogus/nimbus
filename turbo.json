@@ -6,6 +6,7 @@
     "BETTER_AUTH_TRUSTED_ORIGINS",
     "DATABASE_URL",
     "NIMBUS_DATA_ROOT",
+    "NIMBUS_SEMANTIC_DIR",
     "NIMBUS_CONFIG_ROOT",
     "NIMBUS_HOMES_PATH",
     "PORT",
@@ -46,7 +47,13 @@
       "outputs": []
     },
     "//#typecheck:root": {
-      "inputs": ["tsconfig.json", "scripts/**", "playwright.config.ts"],
+      "inputs": [
+        "tsconfig.json",
+        "scripts/**",
+        "playwright.config.ts",
+        "alchemy.run.ts",
+        "oxlint.config.ts"
+      ],
       "outputs": []
     }
   }

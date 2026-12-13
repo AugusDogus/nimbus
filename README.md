@@ -32,6 +32,7 @@ Use Bun 1.4.4, the version the repository pins. Upgrading Bun is a deliberate ch
 
 ```bash
 bun install --frozen-lockfile
+bun run hooks:install
 bun run setup
 bun dev
 ```
@@ -39,6 +40,10 @@ bun dev
 Open [http://localhost:3000/signup](http://localhost:3000/signup) and create the first account. It becomes the server administrator. Public registration closes after that account is created. Add other accounts from **Settings → Administration → Users & groups**. Each account gets its own home folder; share other folders with them as needed.
 
 `bun run setup` generates `apps/web/.env` with a random auth secret and creates a local data directory. It preserves an existing `.env`. Database migrations run before the server accepts requests.
+
+Use Node 24 for lint and Vitest. The hook checks the staged snapshot with the installed dependencies. It leaves partially staged files alone and preserves existing hooks. Run `bun run references` to download the optional Effect and Alchemy sources into `.reference/`.
+
+For local semantic search, `bun run dev:infra` runs setup, builds the pinned search assets and starts Nimbus on port 3000. It needs curl, a C compiler and SQLite headers. Use `bun run infra:plan` to preview changes or `bun run infra:assets` to build the assets alone. This Alchemy stack uses local state under `.alchemy/`. The server keeps its existing signed update process.
 
 ## Docker deployment
 
@@ -512,9 +517,9 @@ bun playwright install chromium
 bun run test:e2e
 ```
 
-`bun run format` rewrites files with [oxfmt](https://oxc.rs/docs/guide/usage/formatter), configured in `.oxfmtrc.jsonc`. `bun run lint` runs [oxlint](https://oxc.rs/docs/guide/usage/linter) over the whole repository with the rules in `.oxlintrc.jsonc`, including type-aware rules that reject `any` flowing into typed code, non-null assertions, unchecked type assertions, and floating promises; warnings fail it. `bun run typecheck` checks each workspace and the root scripts with the native TypeScript 7 compiler, installed as `typescript7`. To skip the formatting commit in `git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
+`bun run format` uses [oxfmt](https://oxc.rs/docs/guide/usage/formatter) and `.oxfmtrc.jsonc`. `bun run lint` validates local Traits files and runs type-aware [Oxlint](https://oxc.rs/docs/guide/usage/linter) with the Executor, T3 Code, Effect and compatible Ultracite rules in `oxlint.config.ts`. Warnings fail the check. `bun run typecheck` checks the workspaces and root scripts with the Effect build of the Rust TypeScript compiler (`tsrs`). To skip the formatting commit in `git blame`, run `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
 
-`bun run test` runs the Bun suite and the [Effect service tests](docs/effect.md). Use Node 24 for Vitest. Run the Bun suite separately from commands that create files in the checkout.
+`bun run test` runs the Bun suite, [Effect service tests](docs/effect.md) and Tear concurrency tests. Run the Bun suite separately from commands that create files in the checkout.
 
 Unit tests cover path confinement, permissions, file operations, migrations, retention, and caches. Playwright tests use isolated temporary storage and accounts on port 3100, or `NIMBUS_E2E_PORT` when set, with desktop and mobile Chromium projects. Every browser test fails on Content-Security-Policy violations. Local tests use development mode, with Vite on the test port plus 10000 (or `NIMBUS_E2E_VITE_PORT`); with `CI=true`, tests use the production build, so run `bun run build` first. CI runs these checks, then checks that public pages load no code of the signed-in app (`bun scripts/page-modules.ts`) and that no page's startup JavaScript exceeds its gzip budget in `scripts/first-load-js-budget.json` (`bun scripts/first-load-js.ts --budget scripts/first-load-js-budget.json`), and retains failed browser-test artifacts.
 

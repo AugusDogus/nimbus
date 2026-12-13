@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+git diff --cached --check
+git diff --cached --quiet && exit 0
+
+# Check exactly the staged sources, including partially staged files. Never stash or restage.
+snapshot=$(mktemp -d "${TMPDIR:-/tmp}/nimbus-index.XXXXXXXX")
+trap 'rm -rf "$snapshot"' EXIT
+git checkout-index --all --prefix="$snapshot/"
+ln -s "$PWD/node_modules" "$snapshot/node_modules"
+# Preserve Bun's relative workspace links so cross-package imports also use staged sources.
+for modules in apps/*/node_modules packages/*/node_modules; do
+  if [ -d "$modules" ] && [ -d "$snapshot/$(dirname "$modules")" ]; then
+    mkdir -p "$snapshot/$modules"
+    cp -RP "$modules"/* "$snapshot/$modules/"
+  fi
+done
+(cd "$snapshot" && bun run format:check && bun run lint)

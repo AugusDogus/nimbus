@@ -6,32 +6,15 @@ import { ActivityActor, FileActivityQueue } from "./file-activity";
 import { getDataRoot } from "./data-root";
 import { publishFileEvent } from "./file-events";
 import { mutateFiles } from "./file-mutations";
-import { lexicalPath, requireExisting, safePath } from "./file-operations";
+import { runDrive } from "./drive-runtime";
+import * as Versions from "./implementation/versions";
+import { safePath } from "./file-operations";
 import { FileVersions } from "./file-versions";
 import { protectedProcedure, router } from "./index";
 
-/**
- * The file at `requested`, once `access` may read it. Permission comes first, so someone
- * without access cannot tell an existing file from a missing one or a folder.
- */
-export async function readableFile(
-  access: Pick<Access, "require">,
-  requested: string,
-) {
-  const target = lexicalPath(requested);
-  access.require(target.relative, "read");
-  return requireFile(target.relative);
-}
-
-async function requireFile(requested: string) {
-  const target = await requireExisting(requested);
-  if (!target.stats.isFile())
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "Folders have no version history. Choose a file.",
-    });
-  return target;
-}
+/** Check read access before inspecting the path so file details and history cannot reveal existence. */
+export const readableFile = (access: Pick<Access, "can">, requested: string) =>
+  runDrive(Versions.readableFile(access, requested));
 
 export const versionsRouter = router({
   list: protectedProcedure
@@ -64,7 +47,7 @@ export const versionsRouter = router({
         async () => {
           const access = await getAccess(ctx.drive, ctx.access.user.id);
           access.require(target.relative, "write");
-          await requireFile(target.relative);
+          await runDrive(Versions.requireFile(target.relative));
           const result = await FileVersions.restore({
             drive: ctx.drive,
             dataRoot: getDataRoot(),
