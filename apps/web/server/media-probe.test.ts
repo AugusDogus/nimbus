@@ -23,6 +23,14 @@ At least one output file must be specified
 test("reads a phone clip's length, upright size, frame rate, codecs and rotation", () => {
   expect(MediaProbe.parse(phoneClip)).toEqual({
     duration: 62.5,
+    tags: {
+      title: null,
+      artist: null,
+      album: null,
+      audiobook: false,
+      cover: false,
+      chapters: [],
+    },
     bitrate: 15_871_000,
     video: {
       codec: "hevc",
@@ -155,3 +163,37 @@ for (const format of [
       expect(report?.duration).toBeCloseTo(3, 0);
     },
   );
+
+test("reads book and chapter tags separately and bounds invalid chapter times", () => {
+  const report =
+    MediaProbe.parse(`Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'file:/proc/1/fd/20':
+  Metadata:
+    title           : Winter Trail
+    artist          : Ada
+    genre           : Audiobook
+  Duration: 01:01:00.00, start: 0.000000, bitrate: 44 kb/s
+  Chapters:
+    Chapter #0:0: start 0.000000, end 30.500000
+      Metadata:
+        title           : The beginning
+    Chapter #0:1: start 30.500000, end 4000.000000
+    Chapter #0:2: start 2.000000, end 20.000000
+      Metadata:
+        title           : Out of order
+    Chapter #0:3: start 3660.000000, end 4000.000000
+  Stream #0:0[0x1](und): Audio: aac (LC), 8000 Hz, mono
+  Stream #0:2[0x0]: Video: mjpeg (Baseline), 240x240 (attached pic)
+    Metadata:
+      title           : Front`);
+  expect(report?.tags).toEqual({
+    title: "Winter Trail",
+    artist: "Ada",
+    album: null,
+    audiobook: true,
+    cover: true,
+    chapters: [
+      { title: "The beginning", start: 0, end: 30.5 },
+      { title: "Chapter 2", start: 30.5, end: 3660 },
+    ],
+  });
+});

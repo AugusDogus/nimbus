@@ -105,6 +105,12 @@ test.skipIf(!supported)(
     try {
       const song = drive.absolute("song.wav");
       await Bun.write(song, audio(8000));
+      // The release before chapters cached audio with the bare filesystem version.
+      store.db.run("INSERT INTO media (path,version,facts) VALUES (?,?,?)", [
+        "song.wav",
+        FileVersion.of(await stat(song)),
+        '{"kind":"audio","duration":4}',
+      ]);
       await symlink(song, drive.absolute("link.wav"));
       await Bun.write(path.join(directory, "private.wav"), audio(8000));
       await sharp({
@@ -129,6 +135,7 @@ test.skipIf(!supported)(
       await crawled.promise;
       expect(await prepared("song.wav")).toMatchObject({
         kind: "audio",
+        tags: { chapters: [] },
         duration: 4,
       });
       expect(await prepared("pic.jpg")).toMatchObject({

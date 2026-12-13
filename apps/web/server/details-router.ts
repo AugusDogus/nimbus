@@ -3,6 +3,8 @@ import { protectedProcedure, router } from "@nimbus/api";
 import { permissionFor } from "@nimbus/api/access";
 import { FileVersions } from "@nimbus/api/file-versions";
 import { readableFile } from "@nimbus/api/versions-router";
+import { ListeningStore } from "./listening-store";
+import { saveListeningInput } from "./contracts/listening";
 import { db } from "./db";
 import { MediaCache } from "./media-cache";
 import { FileDetails } from "./file-details";
@@ -35,6 +37,25 @@ export const detailsRouter = router({
       permission: permissionFor(ctx.access, target.relative),
     };
   }),
+  listening: protectedProcedure
+    .input(pathInput)
+    .query(async ({ ctx, input }) => {
+      const target = await readableFile(ctx.access, input.path);
+      return ListeningStore.load(
+        db,
+        ListeningStore.book(target, ctx.access.user.id),
+      );
+    }),
+  saveListening: protectedProcedure
+    .input(saveListeningInput)
+    .mutation(async ({ ctx, input }) => {
+      const target = await readableFile(ctx.access, input.path);
+      return ListeningStore.save(
+        db,
+        ListeningStore.book(target, ctx.access.user.id),
+        input,
+      );
+    }),
   media: protectedProcedure.input(pathInput).query(async ({ ctx, input }) => {
     const target = await readableFile(ctx.access, input.path);
     return FileDetails.media(

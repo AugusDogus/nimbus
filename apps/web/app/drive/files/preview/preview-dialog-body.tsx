@@ -90,10 +90,11 @@ const VersionsDialog = lazyComponent(() => import("../versions-dialog"));
 
 /** Keys from editable or media controls stay with those controls. */
 const ownsKeys = (target: EventTarget) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable ||
-    target.closest("input, textarea, select, video, audio, [role=slider]") !==
-      null);
+  target instanceof Element &&
+  ((target instanceof HTMLElement && target.isContentEditable) ||
+    target.closest(
+      "input, textarea, select, video, audio, [role=slider], [data-audio-player]",
+    ) !== null);
 
 /** Names longer than this may be shortened, so the title opens to show them whole. */
 const LONG_NAME = 22;
@@ -595,10 +596,8 @@ export default function PreviewDialog({
                         key={audioVersion(entry)}
                         url={previewUrl}
                         entry={entry}
-                        duration={
-                          media.data?.kind === "audio"
-                            ? media.data.duration
-                            : null
+                        media={
+                          media.data?.kind === "audio" ? media.data : undefined
                         }
                       />
                     ) : undefined

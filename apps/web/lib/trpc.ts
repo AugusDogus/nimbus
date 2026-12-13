@@ -2,6 +2,7 @@ import type { WebRouter } from "@/server/web-router";
 import {
   createTRPCClient,
   httpBatchLink,
+  httpLink,
   httpSubscriptionLink,
   loggerLink,
   splitLink,
@@ -41,7 +42,15 @@ const trpcClient = createTRPCClient<WebRouter>({
         condition: (op) =>
           op.path === "details.media" || op.path === "details.hash",
         true: batch(),
-        false: batch(),
+        // A tab can close right after visibilitychange. Dispatch its final save immediately.
+        false: splitLink({
+          condition: (op) => op.path === "details.saveListening",
+          true: httpLink({
+            url: "/api/trpc",
+            fetch: (url, init) => fetch(url, { ...init, keepalive: true }),
+          }),
+          false: batch(),
+        }),
       }),
     }),
   ],

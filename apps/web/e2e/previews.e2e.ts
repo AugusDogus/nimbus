@@ -605,3 +605,163 @@ test("the editor says the same limits as the server: open up to 1 MB, save up to
     "small",
   );
 });
+
+test("audiobooks show artwork and chapters and sync the listener's place across devices", async ({
+  page,
+  context,
+  browser,
+  account,
+}) => {
+  const folder = `chapters-${randomUUID()}`;
+  await (await client(context)).files.createFolder.mutate({ name: folder });
+  const directory = path.join(await dataRoot(), folder);
+  const cover = path.join(directory, "cover.jpg");
+  const tags = path.join(directory, "tags.txt");
+  await sharp({
+    create: { width: 240, height: 240, channels: 3, background: "#246" },
+  })
+    .jpeg()
+    .toFile(cover);
+  await writeFile(
+    tags,
+    `;FFMETADATA1
+title=Winter Trail
+artist=Ada
+[CHAPTER]
+TIMEBASE=1/1000
+START=0
+END=30000
+title=The beginning
+[CHAPTER]
+TIMEBASE=1/1000
+START=30000
+END=65000
+title=Home
+`,
+  );
+  const file = spawnSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=duration=65:sample_rate=8000",
+    "-i",
+    cover,
+    "-i",
+    tags,
+    "-map",
+    "0:a",
+    "-map",
+    "1:v",
+    "-map_metadata",
+    "2",
+    "-map_chapters",
+    "2",
+    "-c:a",
+    "libmp3lame",
+    "-c:v",
+    "copy",
+    "-disposition:v",
+    "attached_pic",
+    path.join(directory, "winter.mp3"),
+  ]);
+  expect(file.status, file.stderr.toString()).toBe(0);
+  const open = async (device: typeof page) => {
+    await device.goto(`/browse/${folder}`);
+    await device.locator('[data-entry-name="winter.mp3"]:visible').click();
+    const player = device.getByRole("group", { name: "Audio player" });
+    await expect(
+      player.getByRole("button", { name: "Add bookmark" }),
+    ).toBeVisible();
+    return player;
+  };
+  const player = await open(page);
+  await expect(
+    player.getByRole("heading", { name: "Winter Trail" }),
+  ).toBeVisible();
+  await expect(player.getByText("Ada")).toBeVisible();
+  await expect
+    .poll(() =>
+      player
+        .locator("img")
+        .evaluate(
+          (image) =>
+            image instanceof HTMLImageElement && image.naturalWidth > 0,
+        ),
+    )
+    .toBe(true);
+  await expect(player.getByText("Chapter 1 of 2")).toBeVisible();
+  await expect(
+    player.getByRole("button", { name: "Add bookmark" }),
+  ).toBeEnabled();
+  await player.getByRole("button", { name: "Chapters", exact: true }).click();
+  await player.getByRole("button", { name: /Home.*0:35/ }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.mediaSession?.metadata?.title))
+    .toBe("Home");
+  expect(
+    await player.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  ).toBe(true);
+  await expect(player.getByText("Chapter 2 of 2")).toBeVisible();
+  await expect(
+    player.getByRole("button", { name: /Home.*0:35/ }),
+  ).toHaveAttribute("aria-current", "true");
+  await player.getByRole("button", { name: "Add bookmark" }).click();
+  await player.getByLabel("Playback speed").selectOption("1.5");
+  const position = player.getByRole("slider", { name: "Playback position" });
+  await player.getByRole("button", { name: "Back 15 seconds" }).click();
+  await expect(position).toHaveAttribute("aria-valuetext", "0:15");
+  await player.getByRole("button", { name: "Forward 15 seconds" }).click();
+  await expect(position).toHaveAttribute("aria-valuetext", "0:30");
+  await player.getByRole("button", { name: "Previous chapter" }).click();
+  await player.getByLabel("Sleep timer").selectOption("chapter");
+  await player.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(player.getByRole("button", { name: "Pause" })).toBeVisible();
+  await player.getByRole("button", { name: "Next chapter" }).click();
+  await expect(player.getByLabel("Sleep timer")).toHaveValue("off");
+  await expect(
+    player.getByRole("button", { name: "Play", exact: true }),
+  ).toBeVisible();
+  await player.getByRole("button", { name: "Forward 15 seconds" }).click();
+  await expect(position).toHaveAttribute("aria-valuetext", "0:45");
+  await page.keyboard.press("Escape");
+  await expect(player).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => navigator.mediaSession?.metadata))
+    .toBeNull();
+  const other = await browser.newContext({
+    storageState: account.storageState,
+  });
+  try {
+    const device = await other.newPage();
+    const resumed = await open(device);
+    await expect(resumed.getByLabel("Playback speed")).toHaveValue("1.5");
+    await expect(
+      resumed.getByRole("slider", { name: "Playback position" }),
+    ).toHaveAttribute("aria-valuetext", "0:45");
+    const stale = await open(page);
+    await expect(stale.getByLabel("Playback speed")).toHaveValue("1.5");
+    await resumed.getByRole("button", { name: /Bookmarks/ }).click();
+    const saved = device.waitForResponse(
+      (response) =>
+        response.url().includes("details.saveListening") && response.ok(),
+    );
+    await resumed.getByRole("button", { name: /^0:30 Home/ }).click();
+    await expect(
+      resumed.getByRole("slider", { name: "Playback position" }),
+    ).toHaveAttribute("aria-valuetext", "0:30");
+    await saved;
+    await stale.getByRole("button", { name: "Back 15 seconds" }).click();
+    await expect(stale.getByRole("status")).toContainText("changed elsewhere");
+    await resumed
+      .getByRole("button", { name: "Remove bookmark at 0:30" })
+      .click();
+    await resumed.getByRole("button", { name: "Undo" }).click();
+    await expect(
+      resumed.getByRole("button", { name: "Remove bookmark at 0:30" }),
+    ).toBeVisible();
+  } finally {
+    await other.close();
+  }
+});

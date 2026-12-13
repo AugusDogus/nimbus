@@ -3,10 +3,27 @@ import * as Schema from "effect/Schema";
 const number = Schema.NullOr(Schema.Finite);
 const text = Schema.NullOr(Schema.String);
 
+export const AudioTags = Schema.Struct({
+  title: text,
+  artist: text,
+  album: text,
+  audiobook: Schema.Boolean,
+  cover: Schema.Boolean,
+  chapters: Schema.Array(
+    Schema.Struct({
+      title: Schema.String,
+      start: Schema.Finite,
+      end: Schema.Finite,
+    }),
+  ),
+});
+export type AudioTags = typeof AudioTags.Type;
+
 /** Only facts shown in the panel. Coordinates are read separately, on request. */
 export const MediaDetails = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("audio"),
+    tags: AudioTags,
     duration: number,
     bitrate: number,
     codec: text,

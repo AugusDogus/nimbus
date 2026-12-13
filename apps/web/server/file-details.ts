@@ -93,6 +93,7 @@ async function mediaDetails(
     return {
       details: {
         kind: "audio",
+        tags: report.tags,
         duration: report.duration,
         bitrate: report.audio?.bitrate ?? report.bitrate,
         codec: report.audio?.codec ?? null,

@@ -22,11 +22,16 @@ const cacheHeaders = (etag: string) => ({
   "Content-Security-Policy": "sandbox; default-src 'none'",
 });
 
-type Authorized = { access: Pick<Access, "require">; relative: string };
+type Authorized = {
+  audioCover?: boolean;
+  access: Pick<Access, "require">;
+  relative: string;
+};
 
 /** The signed-in caller's thumbnail of `?path=`. */
 export async function GET(request: Request) {
   return thumbnail(request, async (url) => ({
+    audioCover: url.searchParams.get("cover") === "1",
     access: await requestAccess(request),
     relative: (await safePath(url.searchParams.get("path") ?? "")).relative,
   }));
@@ -58,12 +63,17 @@ async function thumbnail(
   authorize: (url: URL) => Promise<Authorized>,
 ) {
   try {
-    const { access, relative } = await authorize(new URL(request.url));
+    const { access, relative, audioCover } = await authorize(
+      new URL(request.url),
+    );
     access.require(relative, "read");
     const entry = await requireExisting(relative);
     const name = path.basename(entry.absolute);
     const kind = FileKind.of(name);
-    if (!entry.stats.isFile() || !hasThumbnail(name))
+    if (
+      !entry.stats.isFile() ||
+      !(hasThumbnail(name) || (audioCover && kind.type === "audio"))
+    )
       return new Response(null, { status: 415 });
     const source = {
       absolute: entry.absolute,

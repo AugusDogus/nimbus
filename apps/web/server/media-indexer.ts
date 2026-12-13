@@ -35,7 +35,6 @@ function run(root: string, store: MediaCache) {
   );
   const dequeue = db.query("DELETE FROM pending WHERE path=?");
   const found = db.query("DELETE FROM missing WHERE path=?");
-  const cached = db.query("SELECT 1 FROM media WHERE path=? AND version=?");
   const subtree = "path=? OR (path>=? AND path<?)";
   const forget = db.query(`DELETE FROM media WHERE ${subtree}`);
   const cancel = db.query(`DELETE FROM pending WHERE ${subtree}`);
@@ -57,7 +56,7 @@ function run(root: string, store: MediaCache) {
     const file = await DriveFile.openFile(path.join(root, relative), root);
     try {
       const version = FileVersion.of(file.stats);
-      if (controller.signal.aborted || cached.get(relative, version)) return;
+      if (controller.signal.aborted || store.has(relative, version)) return;
       const signal = AbortSignal.any([
         controller.signal,
         AbortSignal.timeout(15_000),
@@ -126,7 +125,7 @@ function run(root: string, store: MediaCache) {
         return;
       try {
         found.run(relative);
-        if (cached.get(relative, FileVersion.of(stats))) return;
+        if (store.has(relative, FileVersion.of(stats))) return;
         enqueue.run(relative, live ? 0 : kind === "audio" ? 1 : 2);
         schedule();
       } catch (error) {

@@ -3,6 +3,7 @@ import path from "node:path";
 import { DriveFile } from "@nimbus/api/drive-file";
 import { getConfigRoot } from "./storage-paths";
 import {
+  audioCoverRenderer,
   officeRenderer,
   pdfRenderer,
   videoRenderer,
@@ -52,13 +53,15 @@ export function thumbnailer() {
     const bsdtar = Bun.which("bsdtar");
     const limited = Bun.which("prlimit") !== null;
     const renderers: Partial<
-      Record<"image" | "pdf" | "video" | "office", ThumbnailRenderer>
+      Record<"audio" | "image" | "pdf" | "video" | "office", ThumbnailRenderer>
     > = {};
     if (limited) renderers.image = fromVerifiedFile(imageRenderer);
     if (limited && pdftoppm)
       renderers.pdf = fromVerifiedFile(pdfRenderer(pdftoppm));
-    if (limited && ffmpeg)
+    if (limited && ffmpeg) {
       renderers.video = fromVerifiedFile(videoRenderer(ffmpeg));
+      renderers.audio = fromVerifiedFile(audioCoverRenderer(ffmpeg));
+    }
     if (limited && bsdtar)
       renderers.office = fromVerifiedFile(officeRenderer(bsdtar));
     const missing = [

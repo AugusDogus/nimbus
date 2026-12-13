@@ -54,3 +54,4 @@ export * from "./mcp-schema";
 export * from "./library-schema";
 export * from "./appearance-schema";
 export * from "./file-activity-schema";
+export * from "./listening-schema";

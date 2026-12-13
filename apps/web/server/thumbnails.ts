@@ -28,7 +28,7 @@ export type ThumbnailRenderer = (
   signal: AbortSignal,
 ) => Promise<Uint8Array>;
 
-type RendererKind = "image" | "pdf" | "video" | "office";
+type RendererKind = "audio" | "image" | "pdf" | "video" | "office";
 
 export { THUMBNAIL_SIZE };
 /**
@@ -279,6 +279,7 @@ export function createThumbnailer({
     ): Promise<ThumbnailResult> {
       const kind = source.kind.type;
       const render =
+        kind === "audio" ||
         kind === "image" ||
         kind === "pdf" ||
         kind === "video" ||

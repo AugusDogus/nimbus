@@ -308,3 +308,53 @@ export const videoRenderer =
     if (reply.type !== "picture") throw decodeError(reply);
     return reply.bytes;
   };
+
+/** Copy the embedded picture, then let the bounded image decoder resize it. No audio decoding. */
+export const audioCoverRenderer =
+  (ffmpeg: string): ThumbnailRenderer =>
+  async (absolute, signal) => {
+    const picture = await runBounded(
+      [
+        ffmpeg,
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-max_alloc",
+        String(64 * 1024 * 1024),
+        "-protocol_whitelist",
+        "file,pipe",
+        "-format_whitelist",
+        "mov,matroska,ogg,mp3,flac,wav,aac",
+        "-probesize",
+        "1048576",
+        "-analyzeduration",
+        "1000000",
+        "-max_probe_packets",
+        "128",
+        "-max_streams",
+        "16",
+        "-threads",
+        "1",
+        "-i",
+        `file:${absolute}`,
+        "-map",
+        "0:v:0",
+        "-frames:v",
+        "1",
+        "-c:v",
+        "copy",
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      ],
+      {
+        timeoutMs: 5000,
+        memoryBytes: 512 * 1024 * 1024,
+        cpuSeconds: 3,
+        maxOutputBytes: 8 * 1024 * 1024,
+      },
+      signal,
+    );
+    return finishThumbnail(picture, signal);
+  };

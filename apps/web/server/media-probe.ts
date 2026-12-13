@@ -1,3 +1,5 @@
+import { AudioTagsReader } from "./audio-tags";
+import type { AudioTags } from "./contracts/media";
 import { runBounded } from "./thumbnail-renderers";
 
 /**
@@ -7,6 +9,7 @@ import { runBounded } from "./thumbnail-renderers";
  * no frame is decoded. Lines are matched at FFmpeg's own indentation, so a tag value cannot pose as one.
  */
 export type MediaReport = {
+  tags: AudioTags;
   /** Seconds, or null when the container does not say. */
   duration: number | null;
   /** Bits per second, the whole file. */
@@ -54,7 +57,7 @@ function seconds(value: string) {
 function parse(output: string): MediaReport | null {
   const lines = output.split("\n");
   if (!lines.some((line) => /^Input #0, /.test(line))) return null;
-  const report: MediaReport = {
+  const report: Omit<MediaReport, "tags"> = {
     duration: null,
     bitrate: null,
     video: null,
@@ -124,7 +127,7 @@ function parse(output: string): MediaReport | null {
       }
     }
   }
-  return report;
+  return { ...report, tags: AudioTagsReader.parse(lines, report.duration) };
 }
 
 /**

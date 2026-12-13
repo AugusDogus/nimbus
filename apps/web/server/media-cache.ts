@@ -3,11 +3,16 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { closeSync, openSync } from "node:fs";
 import path from "node:path";
+import { FileKind } from "@/lib/file-kind";
 import { MediaDetails } from "./contracts/media";
 import { DatabaseFiles } from "./db/database-files";
 import type { FileVersion } from "./file-version";
 
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(MediaDetails));
+
+// Refresh only old audio rows after adding chapters, including on the next background crawl.
+const cacheVersion = (relative: string, version: FileVersion) =>
+  FileKind.of(relative).type === "audio" ? "audio2:" + version : version;
 
 /** Rebuildable, shared across handovers. Only a verified file version can satisfy a read. */
 function open(directory: string) {
@@ -25,18 +30,25 @@ function open(directory: string) {
     const lookup = db.query<{ facts: string }, [string, string]>(
       "SELECT facts FROM media WHERE path=? AND version=?",
     );
+    const cached = db.query("SELECT 1 FROM media WHERE path=? AND version=?");
     const save = db.query(
       "INSERT OR REPLACE INTO media (path, version, facts) VALUES (?, ?, ?)",
     );
     return {
       db,
+      has: (relative: string, version: FileVersion) =>
+        !!cached.get(relative, cacheVersion(relative, version)),
       get(relative: string, version: FileVersion) {
-        const row = lookup.get(relative, version);
+        const row = lookup.get(relative, cacheVersion(relative, version));
         return row ? Option.getOrUndefined(decode(row.facts)) : undefined;
       },
       put(relative: string, version: FileVersion, details: MediaDetails) {
         if (details.kind !== "none")
-          save.run(relative, version, JSON.stringify(details));
+          save.run(
+            relative,
+            cacheVersion(relative, version),
+            JSON.stringify(details),
+          );
       },
       close: () => db.close(),
     };
