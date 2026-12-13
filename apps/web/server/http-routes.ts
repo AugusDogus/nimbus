@@ -13,6 +13,7 @@ import * as filesDownload from "./routes/files-download";
 import * as filesInspect from "./routes/files-inspect";
 import * as filesPdf from "./routes/files-pdf";
 import * as filesThumbnail from "./routes/files-thumbnail";
+import * as filesVideo from "./routes/files-video";
 import * as filesVersion from "./routes/files-version";
 import * as health from "./routes/health";
 import * as iconThemes from "./routes/icon-themes";
@@ -82,6 +83,7 @@ const routes = ({ shell, mode }: PageContext): Route[] => [
   route("/api/files/pdf", none, filesPdf),
   route("/api/files/thumbnail", none, filesThumbnail),
   route("/api/files/version", none, filesVersion),
+  route("/api/files/video", none, filesVideo),
   route("/api/health", none, health),
   route(
     "/api/icon-themes/:theme/folder-icons",
@@ -105,6 +107,10 @@ const routes = ({ shell, mode }: PageContext): Route[] => [
   ),
   route("/api/share/:token/inspect", ([token]) => ({ token }), shareInspect),
   route("/api/share/:token/pdf", ([token]) => ({ token }), sharePdf),
+  route("/api/share/:token/video", ([token]) => ({ token }), {
+    GET: async (request, context) =>
+      filesVideo.shareVideo(request, (await context.params).token),
+  }),
   route(
     "/api/share/:token/thumbnail",
     ([token]) => ({ token }),

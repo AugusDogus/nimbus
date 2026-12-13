@@ -147,7 +147,7 @@ async function probe(ffmpeg: string, source: string, signal: AbortSignal) {
       "file,pipe",
       "-format_whitelist",
       // The poster renderer's containers, plus the standalone audio files it never draws.
-      "mov,matroska,ogg,mp3,flac,wav,aac",
+      "mov,matroska,ogg,mp3,flac,wav,aac,avi,asf,flv,bink",
       "-probesize",
       "1048576",
       "-analyzeduration",
