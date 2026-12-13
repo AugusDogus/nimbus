@@ -301,11 +301,11 @@ export const EntryRow = memo(function EntryRow({
             type="button"
             onPointerEnter={(event) => {
               if (event.pointerType !== "touch" && !event.buttons)
-                prefetchPreview(entry.path, event.currentTarget);
+                prefetchPreview(entry, event.currentTarget);
             }}
             onFocus={(event) => {
               handlers.focus(entry);
-              prefetchPreview(entry.path, event.currentTarget);
+              prefetchPreview(entry, event.currentTarget);
             }}
           >
             {content}

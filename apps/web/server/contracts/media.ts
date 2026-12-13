@@ -1,0 +1,57 @@
+import * as Schema from "effect/Schema";
+
+const number = Schema.NullOr(Schema.Finite);
+const text = Schema.NullOr(Schema.String);
+
+/** Only facts shown in the panel. Coordinates are read separately, on request. */
+export const MediaDetails = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("audio"),
+    duration: number,
+    bitrate: number,
+    codec: text,
+    channels: text,
+    sampleRate: number,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("video"),
+    duration: number,
+    width: number,
+    height: number,
+    frameRate: number,
+    videoCodec: text,
+    audioCodec: text,
+    bitrate: number,
+    rotation: number,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("image"),
+    width: Schema.Finite,
+    height: Schema.Finite,
+    taken: Schema.NullOr(Schema.Struct({ local: Schema.String, offset: text })),
+    camera: text,
+    lens: text,
+    exposure: Schema.Struct({
+      seconds: number,
+      fNumber: number,
+      iso: number,
+      focalLength: number,
+    }),
+    hasPlace: Schema.Boolean,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("pdf"),
+    pages: Schema.Finite,
+    pageSize: Schema.Struct({ width: Schema.Finite, height: Schema.Finite }),
+    title: text,
+  }),
+  Schema.Struct({ kind: Schema.Literal("none") }),
+]);
+export type MediaDetails = typeof MediaDetails.Type;
+
+export class MediaCacheFailure extends Schema.TaggedError<MediaCacheFailure>()(
+  "MediaCacheFailure",
+  {
+    cause: Schema.Defect(),
+  },
+) {}

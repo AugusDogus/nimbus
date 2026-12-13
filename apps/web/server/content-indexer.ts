@@ -22,6 +22,7 @@ import {
   TEXT_READ_BYTES,
 } from "./content-format";
 import type { ExtractReply } from "./content-extract-protocol";
+import type { MediaIndexer } from "./media-indexer";
 import type { ContentExtractors } from "./content-extractors";
 
 /**
@@ -46,6 +47,7 @@ export type IndexerOptions = {
   root: string;
   writer: ContentIndexWriter;
   extractors: Pick<ContentExtractors, "extract" | "pdf">;
+  media?: Pick<MediaIndexer, "begin" | "discover" | "finish" | "remove">;
   settleMs?: number;
   batchDocs?: number;
   batchChars?: number;
@@ -102,6 +104,7 @@ export function createContentIndexer({
   root,
   writer,
   extractors,
+  media,
   settleMs = 2_000,
   batchDocs = 256,
   batchChars = 4 * 1024 * 1024,
@@ -353,9 +356,12 @@ export function createContentIndexer({
       throw error;
     });
     if (stats === null || stats.isSymbolicLink()) return "gone";
-    if (stats.isFile()) await indexFile(relative, stats);
-    else if (stats.isDirectory())
+    if (stats.isFile()) {
+      media?.discover(relative, stats, true);
+      await indexFile(relative, stats);
+    } else if (stats.isDirectory())
       for await (const file of walk(relative)) {
+        media?.discover(file.path, file.stats, true);
         await indexFile(file.path, file.stats);
         if (stopped) break;
       }
@@ -378,6 +384,7 @@ export function createContentIndexer({
     if (gone.length > 0) {
       flush();
       writer.remove(gone);
+      if (media) for (const each of gone) media.remove(each);
     }
     return true;
   }
@@ -392,7 +399,9 @@ export function createContentIndexer({
     const started = Date.now();
     const seen = new Set<string>();
     const wanted: { path: string; order: number; size: number }[] = [];
+    media?.begin();
     for await (const file of walk("")) {
+      media?.discover(file.path, file.stats, false);
       const format = ContentFormat.of(path.basename(file.path));
       if (format === null) continue;
       seen.add(file.path);
@@ -410,6 +419,7 @@ export function createContentIndexer({
       });
     }
     if (stopped) return null;
+    media?.finish();
     // Rows the walk did not meet, unless the file appeared after its folder was listed.
     const missing: string[] = [];
     for (const indexed of writer.paths()) {

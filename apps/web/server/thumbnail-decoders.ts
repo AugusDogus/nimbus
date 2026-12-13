@@ -1,3 +1,4 @@
+import { decoderPriority } from "./process-priority";
 import path from "node:path";
 import * as Effect from "effect/Effect";
 import * as ProcessPool from "./implementation/process-pool";
@@ -66,6 +67,7 @@ function create({
   ) {
     const spawned = Bun.spawn(
       [
+        ...decoderPriority,
         "prlimit",
         `--data=${memoryBytes}`,
         // Never reached by jobs that each finish in time: every job is bounded by the deadline.

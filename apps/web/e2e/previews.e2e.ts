@@ -17,6 +17,71 @@ async function dataRoot() {
     .parse(manifest).dataRoot;
 }
 
+test("shows audio duration before the player receives bytes and reuses a hover preload", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const folder = `audio-${randomUUID()}`;
+  await (await client(context)).files.createFolder.mutate({ name: folder });
+  expect(
+    spawnSync("ffmpeg", [
+      "-v",
+      "error",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=duration=65:sample_rate=8000",
+      path.join(await dataRoot(), folder, "book.wav"),
+    ]).status,
+  ).toBe(0);
+  const release = Promise.withResolvers<void>();
+  const bytes = /\/api\/files\/download\?.*book\.wav/;
+  const media = /\/api\/trpc\/[^?]*details\.media/;
+  let reads = 0;
+  let queries = 0;
+  await page.route(bytes, async (route) => {
+    reads++;
+    await release.promise;
+    await route.continue();
+  });
+  page.on("request", (request) => {
+    if (media.test(request.url())) queries++;
+  });
+  await page.goto(`/browse/${folder}`);
+  const row = page.locator('[data-entry-name="book.wav"]:visible');
+  const player = page.getByRole("group", { name: "Audio player" });
+  try {
+    if (!isMobile) {
+      const warmed = page.waitForRequest(bytes);
+      await row.hover();
+      await warmed;
+      await expect(player).toHaveCount(0);
+    }
+    await row.click();
+    await expect(player.getByText("1:05", { exact: true })).toBeVisible();
+    await expect.poll(() => reads).toBe(1);
+    expect(queries).toBe(1);
+    await expect(
+      player.getByRole("button", { name: "Play", exact: true }),
+    ).toBeVisible();
+  } finally {
+    release.resolve();
+  }
+  await player.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(
+    player.getByRole("slider", { name: "Playback position" }),
+  ).not.toHaveAttribute("aria-valuetext", "0:00");
+  await player.getByRole("button", { name: "Pause" }).click();
+  await player.getByLabel("Playback speed").selectOption("1.5");
+  await player.getByRole("button", { name: "Mute", exact: true }).click();
+  await expect(player.getByRole("button", { name: "Unmute" })).toBeVisible();
+  await player.getByRole("slider", { name: "Playback position" }).press("Home");
+  await expect(player.getByText("0:00", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(player).toHaveCount(0);
+});
+
 test("steps through a folder's previews and renders text formats", async ({
   page,
   context,

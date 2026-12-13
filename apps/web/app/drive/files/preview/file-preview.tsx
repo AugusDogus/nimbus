@@ -22,6 +22,8 @@ export type FilePreviewProps = {
   url: string;
   /** Present when the viewer may write this file. */
   editPath?: string;
+  /** The signed-in drive can show a player with the indexed duration. */
+  audio?: ReactNode;
   /** Reports whether unsaved edits exist, so the dialog can guard closing. */
   onDirtyChange?: (dirty: boolean) => void;
   /**
@@ -160,6 +162,7 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
         </video>
       );
     case "audio":
+      if (props.audio) return props.audio;
       return (
         <div className="flex min-h-0 flex-1 items-center rounded-md bg-muted p-4">
           <audio

@@ -39,11 +39,12 @@ import {
 } from "@/components/alert-dialog";
 import { Device } from "@/lib/device";
 import { FileKind } from "@/lib/file-kind";
-import { trpcClient } from "@/lib/trpc";
+import { queryClient as previewCache, trpcClient } from "@/lib/trpc";
 import { cn } from "@/lib/utils";
 import { hasThumbnail, thumbnailSrc } from "../entry-thumbnail";
 import { starControl, useStarredPaths } from "../starred";
 import type { FileEntry } from "../types";
+import { AudioPreview, audioVersion, warmAudio } from "./audio-preview";
 import { DetailsQueries } from "./details-queries";
 import { DetailsSections } from "./details-panel";
 import { FileFacts } from "./file-facts";
@@ -53,17 +54,27 @@ import FilePreview from "./file-preview";
 import { readPreference, useRemembered } from "./preview-memory";
 import { TextContent } from "./text-content";
 
-/** Hovering a file only warms the panel if the preview will open with it visible. */
-export function prefetchPreviewDetails(path: string, row: HTMLElement) {
-  // A pointer or keyboard moving through a long list should not fetch every row.
+const downloadUrl = (path: string) =>
+  `/api/files/download?path=${encodeURIComponent(path)}`;
+const inlineUrl = (path: string) => `${downloadUrl(path)}&preview=1`;
+
+/** Skip rows passed while scrolling. Only audio gets a speculative media read. */
+export function prefetchPreviewDetails(entry: FileEntry, row: HTMLElement) {
+  const intended = () =>
+    row.isConnected &&
+    !row.closest("[inert]") &&
+    row.matches(":hover, :focus-visible");
   window.setTimeout(() => {
-    if (
-      row.isConnected &&
-      row.matches(":hover, :focus-visible") &&
-      !Device.isNarrow() &&
-      readPreference("details", false)
-    )
-      DetailsQueries.prefetch(path);
+    if (!intended()) return;
+    if (!Device.isNarrow() && readPreference("details", false))
+      DetailsQueries.prefetch(entry.path);
+    if (FileKind.of(entry.name).type !== "audio") return;
+    void previewCache.prefetchQuery(DetailsQueries.media(entry));
+    // Browser headers can be large. Wait for a longer hover before starting a byte range.
+    window.setTimeout(() => {
+      if (intended() && row.matches(":hover"))
+        warmAudio(entry, inlineUrl(entry.path));
+    }, 250);
   }, 100);
 }
 
@@ -143,8 +154,8 @@ export default function PreviewDialog({
   onNavigate,
   onClose,
 }: PreviewDialogProps) {
-  const url = `/api/files/download?path=${encodeURIComponent(entry.path)}`;
-  const previewUrl = `${url}&preview=1`;
+  const url = downloadUrl(entry.path);
+  const previewUrl = inlineUrl(entry.path);
   const index = entries.findIndex((item) => item.path === entry.path);
   const previous = index > 0 ? entries[index - 1] : undefined;
   const next =
@@ -170,15 +181,12 @@ export default function PreviewDialog({
   const detailsVisible = wide ? panelOpen : sheetOpen;
 
   const media = useQuery({
-    queryKey: ["details", "media", entry.path, entry.mtime, entry.size],
-    queryFn: () => trpcClient.details.media.query({ path: entry.path }),
+    ...DetailsQueries.media(entry),
     enabled:
       kind.type === "video" ||
       kind.type === "audio" ||
       kind.type === "image" ||
       kind.type === "pdf",
-    staleTime: Number.POSITIVE_INFINITY,
-    retry: false,
   });
   // What the text preview loaded, read from its query without loading it again.
   const text = useQuery({
@@ -581,6 +589,20 @@ export default function PreviewDialog({
                   key={entry.path}
                   name={entry.name}
                   url={previewUrl}
+                  audio={
+                    kind.type === "audio" ? (
+                      <AudioPreview
+                        key={audioVersion(entry)}
+                        url={previewUrl}
+                        entry={entry}
+                        duration={
+                          media.data?.kind === "audio"
+                            ? media.data.duration
+                            : null
+                        }
+                      />
+                    ) : undefined
+                  }
                   editPath={
                     entry.permission === "read" ? undefined : entry.path
                   }

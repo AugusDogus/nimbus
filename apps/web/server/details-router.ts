@@ -4,6 +4,7 @@ import { permissionFor } from "@nimbus/api/access";
 import { FileVersions } from "@nimbus/api/file-versions";
 import { readableFile } from "@nimbus/api/versions-router";
 import { db } from "./db";
+import { MediaCache } from "./media-cache";
 import { FileDetails } from "./file-details";
 import { FileHash } from "./file-hash";
 import { FilePanel } from "./file-panel";
@@ -36,7 +37,11 @@ export const detailsRouter = router({
   }),
   media: protectedProcedure.input(pathInput).query(async ({ ctx, input }) => {
     const target = await readableFile(ctx.access, input.path);
-    return (await FileDetails.of(target.relative, target.absolute)).details;
+    return FileDetails.media(
+      target.relative,
+      target.absolute,
+      MediaCache.current(),
+    );
   }),
   /**
    * Where a photo was taken. Never part of `media`: the client asks for it on a press, each

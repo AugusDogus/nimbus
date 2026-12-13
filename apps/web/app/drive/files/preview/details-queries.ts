@@ -1,6 +1,15 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import { queryClient, trpcClient } from "@/lib/trpc";
+import type { FileEntry } from "../types";
 import type { ActivityPage } from "./file-facts";
+
+const media = (entry: FileEntry) =>
+  queryOptions({
+    queryKey: ["details", "media", entry.path, entry.mtime, entry.size],
+    queryFn: () => trpcClient.details.media.query({ path: entry.path }),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
 
 const info = (path: string) =>
   queryOptions({
@@ -33,4 +42,10 @@ function prefetch(path: string) {
   void queryClient.prefetchInfiniteQuery(activity(path));
 }
 
-export const DetailsQueries = { info, sharing, activity, prefetch } as const;
+export const DetailsQueries = {
+  info,
+  sharing,
+  activity,
+  media,
+  prefetch,
+} as const;

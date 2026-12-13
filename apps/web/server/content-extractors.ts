@@ -1,3 +1,4 @@
+import { lowPriority } from "./process-priority";
 import { ProcessFailure } from "./contracts/process";
 import path from "node:path";
 import * as Effect from "effect/Effect";
@@ -34,16 +35,6 @@ export type ExtractorOptions = {
 };
 
 const defaultScript = path.join(import.meta.dir, "content-extract.child.ts");
-
-/** `nice -n 19` and `ionice -c3` where installed: lowest CPU priority, idle-only disk time. */
-export function lowPriority() {
-  const prefix: string[] = [];
-  const nice = Bun.which("nice");
-  const ionice = Bun.which("ionice");
-  if (nice) prefix.push(nice, "-n", "19");
-  if (ionice) prefix.push(ionice, "-c3");
-  return prefix;
-}
 
 function create({
   timeoutMs = 20_000,

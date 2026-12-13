@@ -10,7 +10,7 @@ import {
   DIMENSIONS,
   type EmbedRequest,
 } from "./content-embed-protocol";
-import { lowPriority } from "./content-extractors";
+import { lowPriority } from "./process-priority";
 
 /**
  * Embeds text in a bounded process outside the server (content-embed.child.ts), under prlimit

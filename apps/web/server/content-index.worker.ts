@@ -5,6 +5,9 @@ import * as Scope from "effect/Scope";
 // loop. Files are read in bounded processes it starts (content-extractors.ts); where the semantic
 // assets are installed, what it reads is embedded in another (content-embedder.ts) into the
 // vector store beside it, for search by meaning.
+import path from "node:path";
+import { MediaCacheFailure } from "./contracts/media";
+import { MediaIndexer } from "./media-indexer";
 import { availableParallelism } from "node:os";
 import {
   ContentIndex,
@@ -34,6 +37,7 @@ const describe = (error: unknown) =>
 let owner: Scope.Closeable | undefined;
 let indexer: ContentIndexer | null = null;
 let meaning: VectorIndexer | null = null;
+let media: MediaIndexer | undefined;
 
 /**
  * Threads for embedding: half the CPUs this process may use (Bun counts a container's CPU
@@ -123,7 +127,26 @@ const openIndex = Effect.fn("ContentIndex.open")(function* (
     Effect.sync(() => ContentExtractors.create()),
     (resource) => Effect.sync(resource.close),
   );
+  media = yield* Effect.acquireRelease(
+    Effect.try({
+      try: () =>
+        MediaIndexer.start(message.root, path.dirname(message.database)),
+      catch: (cause) => new MediaCacheFailure({ cause }),
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.as(
+          Effect.logWarning(
+            "Nimbus could not start the media cache. Previews will read file headers on demand.",
+            error,
+          ),
+          undefined,
+        ),
+      ),
+    ),
+    (service) => (service ? Effect.promise(service.stop) : Effect.void),
+  );
   const started = createContentIndexer({
+    media,
     root: message.root,
     writer: {
       ...writer,
@@ -176,6 +199,7 @@ self.onmessage = (event: MessageEvent<ContentIndexInbound>) => {
     case "pause":
       indexer?.pause(message.ms);
       meaning?.pause(message.ms);
+      media?.pause(message.ms);
       return;
     case "stop": {
       self.onmessage = null;

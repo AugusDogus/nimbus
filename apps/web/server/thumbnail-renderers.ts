@@ -1,3 +1,4 @@
+import { decoderPriority } from "./process-priority";
 import { FileSignature } from "@/lib/file-signature";
 import {
   decodeError,
@@ -41,6 +42,7 @@ export async function runBounded(
 ) {
   const child = Bun.spawn(
     [
+      ...decoderPriority,
       "prlimit",
       `--as=${limits.memoryBytes}`,
       `--cpu=${limits.cpuSeconds}`,

@@ -37,6 +37,7 @@ import { SameSiteRedirect } from "./same-site-redirect";
 import { backups, backupsToKeep } from "./backup";
 import { readMcpConfig } from "./mcp/config";
 import { getConfigRoot, requireDataRoot } from "./storage-paths";
+import { MediaCache } from "./media-cache";
 import { ensureFileWatcher, stopFileWatcher } from "./file-watcher";
 import { watchLibraryCatalogs } from "./libraries/library-runtime";
 import { Transfers } from "./libraries/transfers";
@@ -170,6 +171,7 @@ if (replacing) {
   }
 }
 // Live updates and search follow the data root from here on, now that it is known to exist.
+const disconnectMedia = MediaCache.connect(getConfigRoot());
 await ensureFileWatcher();
 // A supervised server takes over with search complete, and migrates only then, so a server it
 // replaces runs against a newer schema for as short a time as possible.
@@ -572,6 +574,7 @@ function finish(forced: boolean) {
     await pendingBackfill;
     await flushAudit();
     await flushActivity();
+    disconnectMedia();
     client.close();
     if (supervision.kind === "supervised")
       supervision.send({ kind: "drained", forced: false });

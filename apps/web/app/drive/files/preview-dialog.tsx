@@ -1,6 +1,7 @@
 import { lazyComponent } from "@/components/lazy-component";
 import { CodeLoad } from "@/lib/code-load";
 import { TextPreviewLoading } from "./preview/preview-shape";
+import type { FileEntry } from "./types";
 import type { FilePreviewProps } from "./preview/file-preview";
 import type { PreviewDialogProps } from "./preview/preview-dialog-body";
 
@@ -29,9 +30,9 @@ export function preloadPreview() {
   preloading ??= loadPreview();
 }
 
-export function prefetchPreview(path: string, row: HTMLElement) {
+export function prefetchPreview(entry: FileEntry, row: HTMLElement) {
   preloadPreview();
-  void preloading?.then((dialog) => dialog?.prefetchPreviewDetails(path, row));
+  void preloading?.then((dialog) => dialog?.prefetchPreviewDetails(entry, row));
 }
 
 export const FilePreview = lazyComponent<FilePreviewProps>(
