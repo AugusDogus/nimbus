@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 /**
  * The WebDAV `If` request header (RFC 4918, section 10.4): lists of lock-token and ETag
  * conditions, optionally tagged with the resource they apply to. The header holds when any
@@ -109,13 +110,18 @@ export type IfResourceState = {
 };
 
 /** Whether the header holds. `resolve` maps a list's resource (null for the request URL) to its state. */
-export async function evaluateIfHeader(
+export const evaluateIfHeader = Effect.fn("WebDav.evaluateIfHeader")(function* <
+  E,
+  R,
+>(
   lists: IfHeader,
-  resolve: (resource: string | null) => Promise<IfResourceState | null>,
-): Promise<boolean> {
+  resolve: (
+    resource: string | null,
+  ) => Effect.Effect<IfResourceState | null, E, R>,
+) {
   if (!lists.length) return true;
   for (const list of lists) {
-    const state = await resolve(list.resource);
+    const state = yield* resolve(list.resource);
     const holds = list.conditions.every((condition) => {
       const matches =
         state !== null &&
@@ -127,4 +133,4 @@ export async function evaluateIfHeader(
     if (holds) return true;
   }
   return false;
-}
+});

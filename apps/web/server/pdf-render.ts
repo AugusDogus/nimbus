@@ -4,7 +4,10 @@ import type { OpenedDriveFile } from "@nimbus/api/drive-file";
 import { PdfPages } from "@/lib/pdf-pages";
 import { FileVersion } from "./file-version";
 import { runBounded } from "./thumbnail-renderers";
-import { createLimiter } from "./thumbnails";
+import * as Effect from "effect/Effect";
+import { check, DriveFailure, io } from "@nimbus/api/drive-runtime";
+import { makeLimiter } from "./implementation/preview-jobs";
+import { previewPromise } from "./preview-runtime";
 
 /** A page size when pdfinfo leaves one out: US Letter, in points. */
 const letter = { width: 612, height: 792 };
@@ -76,20 +79,6 @@ export class PdfChanged extends Error {
  */
 export type OpenedPdf = Pick<OpenedDriveFile, "handle" | "stats">;
 
-/** Runs `work`, reporting its failures as `PdfRenderFailed` unless the request left. */
-async function rendering<T>(
-  what: string,
-  signal: AbortSignal,
-  work: () => Promise<T>,
-) {
-  try {
-    return await work();
-  } catch (error) {
-    if (signal.aborted || error instanceof PdfRenderUnavailable) throw error;
-    throw new PdfRenderFailed(`Rendering ${what} failed.`, { cause: error });
-  }
-}
-
 /** Linux names each open descriptor under /proc, where a child process can open it too. */
 const descriptorPaths = existsSync("/proc/self/fd");
 
@@ -122,114 +111,143 @@ const tools = () => {
  * waiting again. So a request that left by then gets its abort, never an answer, and a view
  * counted for it is given back.
  */
-async function fromOpened<T>(
+const fromOpened = Effect.fn("PdfRender.fromOpened")(function* <T>(
   file: OpenedPdf,
   signal: AbortSignal,
+  what: string,
   run: (source: string) => Promise<T>,
 ) {
-  const output = await run(`/proc/${process.pid}/fd/${file.handle.fd}`);
-  const now = await file.handle.stat();
+  const output = yield* Effect.tryPromise({
+    try: () => run(`/proc/${process.pid}/fd/${file.handle.fd}`),
+    catch: (cause) =>
+      new DriveFailure({
+        operation: "render PDF",
+        cause:
+          signal.aborted || cause instanceof PdfRenderUnavailable
+            ? cause
+            : new PdfRenderFailed(`Rendering ${what} failed.`, { cause }),
+      }),
+  });
+  const now = yield* io("verify PDF version", () => file.handle.stat());
   if (signal.aborted)
-    throw new DOMException("The request was cancelled.", "AbortError");
+    return yield* new DriveFailure({
+      operation: "render PDF",
+      cause: new DOMException("The request was cancelled.", "AbortError"),
+    });
   if (FileVersion.of(file.stats) !== FileVersion.of(now))
-    throw new PdfChanged(
-      "The PDF changed while its pages were drawn. Reload to see the current version.",
-    );
+    return yield* new DriveFailure({
+      operation: "verify PDF version",
+      cause: new PdfChanged(
+        "The PDF changed while its pages were drawn. Reload to see the current version.",
+      ),
+    });
   return output;
-}
+});
 
 // Each render is a short process; a few at once keep scrolling smooth without taking every core.
-const limit = createLimiter(
+const limit = makeLimiter(
   Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))),
   64,
   "Nimbus is rendering many PDF pages right now. Scroll back to this page to load it.",
 );
 
 /** What pdfinfo prints about pages `1` to `last` of an opened PDF. */
-async function pdfinfoOf(file: OpenedPdf, last: number, signal: AbortSignal) {
-  const { pdfinfo } = tools();
-  const output = await limit(
-    () =>
-      fromOpened(file, signal, (source) =>
-        rendering("the page list", signal, () =>
-          runBounded(
-            [pdfinfo, "-f", "1", "-l", String(last), source],
-            {
-              timeoutMs: 10_000,
-              memoryBytes: 512 * 1024 * 1024,
-              cpuSeconds: 5,
-              maxOutputBytes: 1024 * 1024,
-            },
-            signal,
-          ),
-        ),
+const pdfinfoOf = Effect.fn("PdfRender.pdfinfoOf")(function* (
+  file: OpenedPdf,
+  last: number,
+  signal: AbortSignal,
+) {
+  const { pdfinfo } = yield* check("locate pdfinfo", tools);
+  const output = yield* limit(
+    fromOpened(file, signal, "the page list", (source) =>
+      runBounded(
+        [pdfinfo, "-f", "1", "-l", String(last), source],
+        {
+          timeoutMs: 10_000,
+          memoryBytes: 512 * 1024 * 1024,
+          cpuSeconds: 5,
+          maxOutputBytes: 1024 * 1024,
+        },
+        signal,
       ),
+    ),
     signal,
   );
   return new TextDecoder().decode(output);
-}
+});
 
-async function info(file: OpenedPdf, signal: AbortSignal) {
-  const parsed = parseInfo(await pdfinfoOf(file, PdfPages.maxPages, signal));
-  if (!parsed) throw new PdfRenderFailed("pdfinfo printed no page count.");
-  return parsed;
-}
+const invalidInfo = () =>
+  new DriveFailure({
+    operation: "parse PDF metadata",
+    cause: new PdfRenderFailed("pdfinfo printed no page count."),
+  });
 
-async function summary(file: OpenedPdf, signal: AbortSignal) {
-  const parsed = parseSummary(await pdfinfoOf(file, 1, signal));
-  if (!parsed) throw new PdfRenderFailed("pdfinfo printed no page count.");
+const info = Effect.fn("PdfRender.info")(function* (
+  file: OpenedPdf,
+  signal: AbortSignal,
+) {
+  const parsed = parseInfo(yield* pdfinfoOf(file, PdfPages.maxPages, signal));
+  if (!parsed) return yield* invalidInfo();
   return parsed;
-}
+});
+
+const summary = Effect.fn("PdfRender.summary")(function* (
+  file: OpenedPdf,
+  signal: AbortSignal,
+) {
+  const parsed = parseSummary(yield* pdfinfoOf(file, 1, signal));
+  if (!parsed) return yield* invalidInfo();
+  return parsed;
+});
 
 /**
  * Poppler scales while drawing, so a large page never exists at full size, and encodes the
  * JPEG itself: no page's pixels pass through this process. Decoding them here with sharp
  * left about 300 MB of fragmented native heap after a few hundred pages.
  */
-function page(
+const page = Effect.fn("PdfRender.page")(function* (
   file: OpenedPdf,
   number: number,
   width: number,
   signal: AbortSignal,
 ) {
-  const { pdftoppm } = tools();
-  return limit(
-    () =>
-      fromOpened(file, signal, (source) =>
-        rendering(`page ${number}`, signal, () =>
-          runBounded(
-            [
-              pdftoppm,
-              "-f",
-              String(number),
-              "-l",
-              String(number),
-              "-singlefile",
-              "-scale-to-x",
-              String(width),
-              "-scale-to-y",
-              "-1",
-              // The width is the page's as shown; otherwise Poppler applies it before rotating.
-              "-scale-dimension-before-rotation",
-              "-jpeg",
-              // Progressive images show the whole page early on a slow connection.
-              "-jpegopt",
-              "quality=80,optimize=y,progressive=y",
-              source,
-            ],
-            {
-              timeoutMs: 15_000,
-              memoryBytes: 1024 * 1024 * 1024,
-              cpuSeconds: 10,
-              maxOutputBytes: 16 * 1024 * 1024,
-            },
-            signal,
-          ),
-        ),
+  const { pdftoppm } = yield* check("locate pdftoppm", tools);
+  return yield* limit(
+    fromOpened(file, signal, `page ${number}`, (source) =>
+      runBounded(
+        [
+          pdftoppm,
+          "-f",
+          String(number),
+          "-l",
+          String(number),
+          "-singlefile",
+          "-scale-to-x",
+          String(width),
+          "-scale-to-y",
+          "-1",
+          // The width is the page's as shown; otherwise Poppler applies it before rotating.
+          "-scale-dimension-before-rotation",
+          "-jpeg",
+          // Progressive images show the whole page early on a slow connection.
+          "-jpegopt",
+          "quality=80,optimize=y,progressive=y",
+          source,
+        ],
+        {
+          timeoutMs: 15_000,
+          memoryBytes: 1024 * 1024 * 1024,
+          cpuSeconds: 10,
+          maxOutputBytes: 16 * 1024 * 1024,
+        },
+        signal,
       ),
+    ),
     signal,
   );
-}
+});
+
+export const PdfRenderEffects = { info, summary, page } as const;
 
 /**
  * Pages of an opened PDF, through bounded Poppler processes. Inputs are untrusted user files.
@@ -241,9 +259,9 @@ export const PdfRender = {
   /** Whether this server can render pages at all, checked before a view is counted. */
   available: () => installed() !== null,
   /** The page count and the sizes of the first pages. */
-  info,
+  info: previewPromise(info),
   /** The title, page count and first page's size in points. */
-  summary,
+  summary: previewPromise(summary),
   /** Page `number` (from 1) as a JPEG image `width` pixels wide. */
-  page,
+  page: previewPromise(page),
 } as const;

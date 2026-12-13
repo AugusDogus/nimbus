@@ -1,104 +1,93 @@
-import { z } from "zod";
+import * as Effect from "effect/Effect";
 import { protectedProcedure, router } from "@nimbus/api";
-import { permissionFor } from "@nimbus/api/access";
-import { FileVersions } from "@nimbus/api/file-versions";
-import { readableFile } from "@nimbus/api/versions-router";
-import { ListeningStore } from "./listening-store";
+import { readableFile, runDrive } from "@nimbus/api/drive-runtime";
+import { listeningLayer } from "./listening-store";
+import * as Listening from "./implementation/listening";
+import * as Panel from "./implementation/file-panel";
 import { saveListeningInput } from "./contracts/listening";
+import { pathInput, activityInput } from "./contracts/details";
 import { db } from "./db";
 import { MediaCache } from "./media-cache";
-import { FileDetails } from "./file-details";
-import { FileHash } from "./file-hash";
-import { FilePanel } from "./file-panel";
+import { FileDetailsEffects } from "./file-details";
+import { FileHashEffects } from "./file-hash";
+import { activityOf, panelLayer } from "./file-panel";
 
-const pathInput = z.object({ path: z.string() });
-
-/**
- * What a file's preview shows beside it. Every procedure requires read access to the item, as
- * downloading it does, before it is looked up; sharing details need what the share dialog
- * needs. Nothing here is reachable without a session.
- */
 export const detailsRouter = router({
-  info: protectedProcedure.input(pathInput).query(async ({ ctx, input }) => {
-    const target = await readableFile(ctx.access, input.path);
-    const [bookmarks, versions] = await Promise.all([
-      ctx.drive.listBookmarks(ctx.access.user.id),
-      FileVersions.history(ctx.drive.versions, target.relative),
-    ]);
-    return {
-      modified: target.stats.mtimeMs,
-      // Some filesystems record no birth time; then none is shown rather than a guess.
-      created: target.stats.birthtimeMs > 0 ? target.stats.birthtimeMs : null,
-      size: target.stats.size,
-      starred: bookmarks.some(
-        (bookmark) => bookmark.path === target.relative && bookmark.starred,
+  info: protectedProcedure
+    .input(pathInput)
+    .query(({ ctx, input }) =>
+      runDrive(
+        Panel.info(ctx.access, input.path).pipe(
+          Effect.provide(panelLayer(ctx.drive)),
+        ),
       ),
-      versions: versions.length,
-      permission: permissionFor(ctx.access, target.relative),
-    };
-  }),
+    ),
   listening: protectedProcedure
     .input(pathInput)
-    .query(async ({ ctx, input }) => {
-      const target = await readableFile(ctx.access, input.path);
-      return ListeningStore.load(
-        db,
-        ListeningStore.book(target, ctx.access.user.id),
-      );
-    }),
+    .query(({ ctx, input }) =>
+      runDrive(
+        Listening.load(ctx.access, input.path).pipe(
+          Effect.provide(listeningLayer(db)),
+        ),
+      ),
+    ),
   saveListening: protectedProcedure
     .input(saveListeningInput)
-    .mutation(async ({ ctx, input }) => {
-      const target = await readableFile(ctx.access, input.path);
-      return ListeningStore.save(
-        db,
-        ListeningStore.book(target, ctx.access.user.id),
-        input,
-      );
-    }),
-  media: protectedProcedure.input(pathInput).query(async ({ ctx, input }) => {
-    const target = await readableFile(ctx.access, input.path);
-    return FileDetails.media(
-      target.relative,
-      target.absolute,
-      MediaCache.current(),
-    );
-  }),
-  /**
-   * Where a photo was taken. Never part of `media`: the client asks for it on a press, each
-   * time, and keeps no copy.
-   */
-  place: protectedProcedure.input(pathInput).query(async ({ ctx, input }) => {
-    const target = await readableFile(ctx.access, input.path);
-    return (await FileDetails.of(target.relative, target.absolute)).place;
-  }),
+    .mutation(({ ctx, input }) =>
+      runDrive(
+        Listening.save(ctx.access, input).pipe(
+          Effect.provide(listeningLayer(db)),
+        ),
+      ),
+    ),
+  media: protectedProcedure
+    .input(pathInput)
+    .query(({ ctx, input }) =>
+      runDrive(
+        readableFile(ctx.access, input.path).pipe(
+          Effect.flatMap(({ relative, absolute }) =>
+            FileDetailsEffects.media(relative, absolute, MediaCache.current()),
+          ),
+        ),
+      ),
+    ),
+  place: protectedProcedure.input(pathInput).query(({ ctx, input }) =>
+    runDrive(
+      readableFile(ctx.access, input.path).pipe(
+        Effect.flatMap(({ relative, absolute }) =>
+          FileDetailsEffects.of(relative, absolute),
+        ),
+        Effect.map((read) => read.place),
+      ),
+    ),
+  ),
   hash: protectedProcedure
     .input(pathInput)
-    .query(async ({ ctx, input, signal }) => {
-      const target = await readableFile(ctx.access, input.path);
-      return FileHash.of(
-        target.relative,
-        target.absolute,
-        signal ?? new AbortController().signal,
-      );
-    }),
-  sharing: protectedProcedure.input(pathInput).query(async ({ ctx, input }) => {
-    const target = await FilePanel.readableItem(ctx.access, input.path);
-    return FilePanel.sharingOf(ctx.drive, ctx.access, target.relative);
-  }),
-  activity: protectedProcedure
-    .input(
-      pathInput.extend({
-        // Ids at or below zero are earlier history read from the audit log.
-        before: z.number().int().optional(),
-        limit: z.number().int().min(1).max(50).default(20),
-      }),
-    )
-    .query(async ({ ctx, input }) => {
-      const target = await FilePanel.readableItem(ctx.access, input.path);
-      return FilePanel.activityOf(db, ctx.drive, ctx.access, target.relative, {
-        before: input.before,
-        limit: input.limit,
-      });
-    }),
+    .query(({ ctx, input, signal }) =>
+      runDrive(
+        readableFile(ctx.access, input.path).pipe(
+          Effect.flatMap(({ relative, absolute }) =>
+            FileHashEffects.of(relative, absolute, signal),
+          ),
+        ),
+      ),
+    ),
+  sharing: protectedProcedure.input(pathInput).query(({ ctx, input }) =>
+    runDrive(
+      Panel.readableItem(ctx.access, input.path).pipe(
+        Effect.flatMap(({ relative }) => Panel.sharingOf(ctx.access, relative)),
+        Effect.provide(panelLayer(ctx.drive)),
+      ),
+    ),
+  ),
+  activity: protectedProcedure.input(activityInput).query(({ ctx, input }) =>
+    runDrive(
+      Panel.readableItem(ctx.access, input.path).pipe(
+        Effect.flatMap(({ relative }) =>
+          activityOf(db, ctx.access, relative, input),
+        ),
+        Effect.provide(panelLayer(ctx.drive)),
+      ),
+    ),
+  ),
 });

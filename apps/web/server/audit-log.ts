@@ -1,3 +1,7 @@
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import { check } from "@nimbus/api/drive-runtime";
+import { purgeBefore } from "./implementation/audit-retention";
 import { and, desc, eq, gte, lt, lte, sql, type SQL } from "drizzle-orm";
 import {
   auditActions,
@@ -49,34 +53,48 @@ export const createAuditSink =
     );
   };
 
+export const yieldToRequests = Effect.callback<void>((resume) => {
+  const handle = setImmediate(() => resume(Effect.void));
+  return Effect.sync(() => clearImmediate(handle));
+});
+
 /**
  * Deletes events older than the retention period in small batches. Local SQLite calls
  * block the event loop, so each batch is short, the loop yields between batches, and
  * one run stops after a time budget; the hourly cleanup continues where it stopped.
  */
-export async function purgeAuditEvents(
+export const purgeAuditEventsEffect = Effect.fn("AuditLog.purge")(function* (
   db: Database,
   retentionDays: number,
-  now = Date.now(),
-  budgetMs = 2_000,
+  now?: number,
+  budgetMs: number = 2_000,
 ) {
-  const cutoff = now - retentionDays * 24 * 60 * 60 * 1000;
-  const started = performance.now();
-  let removed = 0;
-  while (performance.now() - started < budgetMs) {
-    const deleted = db
-      .delete(auditEvents)
-      .where(
-        sql`${auditEvents.id} IN (SELECT ${auditEvents.id} FROM ${auditEvents} WHERE ${auditEvents.at} < ${cutoff} ORDER BY ${auditEvents.id} LIMIT 200)`,
-      )
-      .returning({ id: auditEvents.id })
-      .all().length;
-    removed += deleted;
-    if (deleted < 200) break;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  return removed;
-}
+  return yield* purgeBefore(
+    (now ?? (yield* Clock.currentTimeMillis)) - retentionDays * 86_400_000,
+    budgetMs,
+    (cutoff, limit) =>
+      check(
+        "purge expired audit events",
+        () =>
+          db
+            .delete(auditEvents)
+            .where(
+              sql`${auditEvents.id} IN (SELECT ${auditEvents.id} FROM ${auditEvents} WHERE ${auditEvents.at} < ${cutoff} ORDER BY ${auditEvents.id} LIMIT ${limit})`,
+            )
+            .returning({ id: auditEvents.id })
+            .all().length,
+      ),
+    yieldToRequests,
+  );
+});
+
+export const purgeAuditEvents = (
+  ...args: Parameters<typeof purgeAuditEventsEffect>
+) =>
+  purgeAuditEventsEffect(...args).pipe(
+    Effect.mapError((error) => error.cause),
+    Effect.runPromise,
+  );
 
 export type AuditQuery = {
   action?: AuditAction;
@@ -119,7 +137,10 @@ export const AuditQuery = {
 } as const;
 
 /** Newest first, keyset-paginated by ID. Returns one extra row to signal another page. */
-export async function listAuditEvents(db: Database, query: AuditQuery) {
+export const listAuditEventsEffect = Effect.fn("AuditLog.list")(function* (
+  db: Database,
+  query: AuditQuery,
+) {
   const filters: SQL[] = [];
   if (query.action) filters.push(eq(auditEvents.action, query.action));
   if (query.actorId) filters.push(eq(auditEvents.actorId, query.actorId));
@@ -127,14 +148,22 @@ export async function listAuditEvents(db: Database, query: AuditQuery) {
   if (query.to !== undefined) filters.push(lte(auditEvents.at, query.to));
   if (query.before !== undefined)
     filters.push(lt(auditEvents.id, query.before));
-  const rows = await db
-    .select()
-    .from(auditEvents)
-    .where(filters.length ? and(...filters) : undefined)
-    .orderBy(desc(auditEvents.id))
-    .limit(query.limit + 1);
+  const rows = yield* check("list audit events", () =>
+    db
+      .select()
+      .from(auditEvents)
+      .where(filters.length ? and(...filters) : undefined)
+      .orderBy(desc(auditEvents.id))
+      .limit(query.limit + 1)
+      .all(),
+  );
   return {
     events: rows.slice(0, query.limit),
     next: rows.length > query.limit ? rows[query.limit - 1]?.id : undefined,
   };
-}
+});
+export const listAuditEvents = (db: Database, query: AuditQuery) =>
+  listAuditEventsEffect(db, query).pipe(
+    Effect.mapError((error) => error.cause),
+    Effect.runPromise,
+  );

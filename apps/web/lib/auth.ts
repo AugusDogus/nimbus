@@ -1,52 +1,65 @@
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { DriveFailure } from "@nimbus/api/drive-runtime";
 import { db } from "../server/db";
-import { mailConfig, sendMail } from "../server/mail";
-import { createNimbusAuth } from "./nimbus-auth";
+import { mailConfig, sendMailEffect } from "../server/mail";
+import { createNimbusAuthEffects } from "./nimbus-auth";
+import { InvalidAuthOrigin } from "../server/contracts/auth-hooks";
 import { oidcConfig } from "./oidc-config";
 import { SessionCache } from "./session-cache";
 
-const parseTrustedOrigins = (value: string | undefined) => {
-  if (!value) return [];
+const origins = Effect.fn("Auth.origins")(function* () {
+  const trusted = yield* Config.String("BETTER_AUTH_TRUSTED_ORIGINS").pipe(
+    Config.withDefault(""),
+  );
+  const trustedOrigins: string[] = [];
+  for (const item of trusted.split(",")) {
+    const origin = item.trim();
+    if (!origin) continue;
+    if (!URL.canParse(origin))
+      return yield* new InvalidAuthOrigin({
+        message: `Invalid BETTER_AUTH_TRUSTED_ORIGINS entry: "${origin}". Use full origins like https://example.com`,
+      });
+    trustedOrigins.push(new URL(origin).origin);
+  }
+  const configured = yield* Config.option(Config.String("BETTER_AUTH_URL"));
+  const port = yield* Config.String("PORT").pipe(Config.withDefault("3000"));
+  const url = new URL(
+    Option.getOrElse(configured, () => `http://localhost:${port}`),
+  );
+  return {
+    trustedOrigins,
+    origin: Option.isSome(configured)
+      ? { kind: "configured" as const, url }
+      : { kind: "local-default" as const, url },
+  };
+});
+const { trustedOrigins, origin } = Effect.runSync(origins());
 
-  return value
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter((origin) => origin.length > 0)
-    .map((origin) => {
-      try {
-        return new URL(origin).origin;
-      } catch {
-        throw new Error(
-          `Invalid BETTER_AUTH_TRUSTED_ORIGINS entry: "${origin}". Use full origins like https://example.com`,
-        );
-      }
-    });
-};
-
-const trustedOrigins = parseTrustedOrigins(
-  process.env.BETTER_AUTH_TRUSTED_ORIGINS,
-);
-const publicOrigin = new URL(
-  process.env.BETTER_AUTH_URL ??
-    `http://localhost:${process.env.PORT ?? "3000"}`,
-);
-
-/** Origins whose pages may send cookie-authenticated form posts: Nimbus's own and trusted ones. */
 export const allowedOrigins: ReadonlySet<string> = new Set([
-  publicOrigin.origin,
+  origin.url.origin,
   ...trustedOrigins,
 ]);
 
-export const auth = createNimbusAuth({
+export const auth = createNimbusAuthEffects({
   db,
   oidc: oidcConfig,
-  sendMail: mailConfig.kind === "smtp" ? sendMail : null,
-  origin: process.env.BETTER_AUTH_URL
-    ? { kind: "configured", url: new URL(process.env.BETTER_AUTH_URL) }
-    : {
-        kind: "local-default",
-        url: new URL(`http://localhost:${process.env.PORT ?? "3000"}`),
-      },
-  trustedOrigins: [...trustedOrigins],
+  sendMail:
+    mailConfig.kind === "smtp"
+      ? (message) =>
+          sendMailEffect(message).pipe(
+            Effect.mapError(
+              (cause) =>
+                new DriveFailure({
+                  operation: "send password reset email",
+                  cause,
+                }),
+            ),
+          )
+      : null,
+  origin,
+  trustedOrigins,
 });
 
 /**

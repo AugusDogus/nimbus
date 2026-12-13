@@ -1,27 +1,29 @@
-import { serveFile, serveZip } from "@/server/file-response";
-import { httpError, requestAccess } from "@/server/http-files";
-import { safePath } from "@nimbus/api/file-operations";
+import * as Effect from "effect/Effect";
+import { resolve } from "@nimbus/api/drive-runtime";
+import { serveFileEffect, serveZipEffect } from "@/server/file-response";
+import {
+  requestAccess,
+  requestAccessEffect,
+  serveHttp,
+} from "@/server/http-files";
 
-export async function GET(request: Request) {
-  try {
-    const url = new URL(request.url);
-    const target = await safePath(url.searchParams.get("path") ?? "");
-    const access = await requestAccess(request);
-    return url.searchParams.get("zip") === "1"
-      ? await serveZip(
-          target.relative,
-          // The session and permissions again, before each file the archive adds.
-          () => requestAccess(request),
-          request.method === "HEAD",
-        )
-      : await serveFile(
-          request,
-          target.relative,
-          access,
-          url.searchParams.get("preview") === "1",
-        );
-  } catch (error) {
-    return httpError(error);
-  }
-}
+const download = Effect.fn("Downloads.get")(function* (request: Request) {
+  const url = new URL(request.url);
+  const target = yield* resolve(url.searchParams.get("path") ?? "");
+  const access = yield* requestAccessEffect(request);
+  return url.searchParams.get("zip") === "1"
+    ? yield* serveZipEffect(
+        target.relative,
+        () => requestAccess(request),
+        request.method === "HEAD",
+      )
+    : yield* serveFileEffect(
+        request,
+        target.relative,
+        access,
+        url.searchParams.get("preview") === "1",
+      );
+});
+
+export const GET = (request: Request) => serveHttp(download(request));
 export const HEAD = GET;

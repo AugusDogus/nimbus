@@ -1,27 +1,24 @@
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import { IndexingFailure } from "./contracts/content-indexing";
+import * as Crawl from "./implementation/content-indexer";
 import * as Schema from "effect/Schema";
-import { ProcessStartFailure } from "./contracts/process";
+import { ProcessFailure, ProcessStartFailure } from "./contracts/process";
 import { readdir, lstat } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import path from "node:path";
 import {
-  CRAWLED_KEY,
   type ContentIndexWriter,
   type ContentState,
-  type ContentWrite,
 } from "@nimbus/api/content-index";
 import { DescriptorPath } from "@nimbus/api/descriptor-path";
-import { DriveFile } from "@nimbus/api/drive-file";
+import { DriveFile, type OpenedDriveFile } from "@nimbus/api/drive-file";
 import { isApiError, isFsError } from "@nimbus/api/safe-path";
 import { DocumentText, TEXT_LIMIT } from "@nimbus/documents/document-text";
 import { FileKind } from "@/lib/file-kind";
-import {
-  ContentFormat,
-  EXTRACTOR_VERSION,
-  READER_ORDER,
-  SIZE_CAPS,
-  TEXT_READ_BYTES,
-} from "./content-format";
-import type { ExtractReply } from "./content-extract-protocol";
+import { ContentFormat, TEXT_READ_BYTES } from "./content-format";
+import type { ExtractReply, ExtractRequest } from "./content-extract-protocol";
 import type { MediaIndexer } from "./media-indexer";
 import type { ContentExtractors } from "./content-extractors";
 
@@ -83,9 +80,6 @@ const unopenable = (error: unknown) =>
 
 const failedToStart = Schema.is(ProcessStartFailure);
 
-const sleep = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 /** The state a reply stores, and its text. */
 function stored(reply: ExtractReply): { state: ContentState; text: string } {
   switch (reply.type) {
@@ -100,229 +94,97 @@ function stored(reply: ExtractReply): { state: ContentState; text: string } {
   }
 }
 
-export function createContentIndexer({
-  root,
-  writer,
-  extractors,
-  media,
-  settleMs = 2_000,
-  batchDocs = 256,
-  batchChars = 4 * 1024 * 1024,
-  flushMs = 1_000,
-  bytesPerSecond = 20 * 1024 * 1024,
-  textLimit = TEXT_LIMIT,
-  report = () => {},
-  failed = () => {},
-}: IndexerOptions) {
-  /** Changed paths, each with when it may be read. */
-  const changes = new Map<string, number>();
-  /** Files the current crawl will read, best first. */
-  let crawlQueue: string[] = [];
-  let crawlWanted = false;
-  let crawling = false;
-  let stopped = false;
-  let pausedUntil = 0;
-  let wake: (() => void) | null = null;
-  let batch: ContentWrite[] = [];
-  let batchSize = 0;
-  let batchSince = 0;
-  /** Reading allowance: the time by which what was read so far may have been read. */
-  let readyAt = 0;
+const io = <A>(run: () => Promise<A>) =>
+  Effect.tryPromise({
+    try: run,
+    catch: (cause) => new IndexingFailure({ cause }),
+  });
 
+type Extractors = {
+  extract: (
+    request: ExtractRequest,
+  ) => Effect.Effect<ExtractReply, ProcessStartFailure | IndexingFailure>;
+  pdf: (
+    file: string,
+    limit: number,
+  ) => Effect.Effect<ExtractReply, ProcessFailure>;
+};
+
+function filesFor(root: string, extractors: Extractors, textLimit: number) {
   const absolute = (relative: string) => path.join(root, relative);
-
-  function nudge() {
-    const wakeUp = wake;
-    wake = null;
-    wakeUp?.();
-  }
-
-  /** Wait up to `ms`, or until new work arrives. */
-  function idle(ms: number) {
-    if (stopped) return Promise.resolve();
-    return new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        wake = null;
-        resolve();
-      }, ms);
-      wake = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-    });
-  }
-
-  function flush() {
-    if (batch.length === 0) return;
-    const writing = batch;
-    batch = [];
-    batchSize = 0;
-    writer.write(writing);
-  }
-
-  function add(entry: ContentWrite) {
-    if (batch.length === 0) batchSince = Date.now();
-    // A later read of the same path in one batch replaces the earlier.
-    batch = batch.filter((each) => each.path !== entry.path);
-    batch.push(entry);
-    batchSize += entry.text.length;
-    if (batch.length >= batchDocs || batchSize >= batchChars) flush();
-  }
-
-  /** Wait for the reading allowance, then spend `bytes` of it. */
-  async function throttle(bytes: number) {
-    const now = Date.now();
-    readyAt = Math.max(readyAt, now) + (bytes / bytesPerSecond) * 1000;
-    const wait = readyAt - now - 1000;
-    // A second's worth may be read ahead, so small files are never slowed down.
-    if (wait > 0) await sleep(wait);
-  }
-
   /** The text of a file read in this worker: its first bytes, decoded. */
   async function readText(
-    file: string,
+    opened: OpenedDriveFile,
     format: "plain" | "subtitles" | "sniff",
   ): Promise<ExtractReply | null> {
-    const opened = await DriveFile.openFile(file, root);
-    try {
-      const length = Math.min(opened.stats.size, TEXT_READ_BYTES);
-      const bytes = new Uint8Array(length);
-      const { bytesRead } = await opened.handle.read(bytes, 0, length, 0);
-      const head = bytes.subarray(0, bytesRead);
-      if (
-        format === "sniff" &&
-        FileKind.sniff({ type: "unknown" }, head).type !== "text"
-      )
-        return null;
-      const read = DocumentText.read(
-        head,
-        format === "sniff" ? "plain" : format,
-        textLimit,
-      );
-      // A text cut at the bytes read was cut, whatever the characters say.
-      return read.type === "text" && opened.stats.size > bytesRead
-        ? { ...read, partial: true }
-        : read;
-    } finally {
-      await opened.handle.close();
-    }
-  }
-
-  /** The text of a file read by a bounded process, through a descriptor checked to be it. */
-  async function readBounded(file: string, format: ContentFormat) {
-    const opened = await DriveFile.openFile(file, root);
-    try {
-      const through = DescriptorPath.available
-        ? `/proc/${process.pid}/fd/${opened.handle.fd}`
-        : file;
-      if (format.reader === "pdf")
-        return await extractors.pdf(through, textLimit);
-      if (format.reader === "document" || format.reader === "sheet")
-        return await extractors.extract({
-          path: through,
-          format,
-          limit: textLimit,
-        });
-      return null;
-    } finally {
-      await opened.handle.close();
-    }
-  }
-
-  /** Whether the file a row names is still there as the same file. */
-  async function stillThere(relative: string, dev: number, ino: number) {
-    const stats = await lstat(absolute(relative)).catch(() => null);
-    return stats !== null && stats.dev === dev && stats.ino === ino;
-  }
-
-  /**
-   * Bring the file at `relative` up to date: nothing when the index has its version, a row
-   * moved when it is a renamed file the index has, otherwise read. Returns whether it was read.
-   */
-  async function indexFile(relative: string, stats: Stats) {
-    const format = ContentFormat.of(path.basename(relative));
-    const existing = writer.get(relative);
-    if (format === null) {
-      if (existing) {
-        flush();
-        writer.remove([relative]);
-      }
-      return false;
-    }
-    const version = {
-      path: relative,
-      dev: stats.dev,
-      ino: stats.ino,
-      size: stats.size,
-      mtimeMs: stats.mtimeMs,
-      extractor: EXTRACTOR_VERSION,
-    };
+    const length = Math.min(opened.stats.size, TEXT_READ_BYTES);
+    const bytes = new Uint8Array(length);
+    const { bytesRead } = await opened.handle.read(bytes, 0, length, 0);
+    const head = bytes.subarray(0, bytesRead);
     if (
-      existing &&
-      existing.size === stats.size &&
-      existing.mtimeMs === stats.mtimeMs &&
-      existing.extractor === EXTRACTOR_VERSION
+      format === "sniff" &&
+      FileKind.sniff({ type: "unknown" }, head).type !== "text"
     )
-      return false;
-    if (!existing)
-      for (const before of writer.withIdentity(stats.dev, stats.ino))
-        if (
-          before.size === stats.size &&
-          before.mtimeMs === stats.mtimeMs &&
-          before.extractor === EXTRACTOR_VERSION &&
-          !(await stillThere(before.path, stats.dev, stats.ino))
-        ) {
-          flush();
-          writer.relocate(before.path, relative);
-          return false;
-        }
-    if (stats.size > SIZE_CAPS[format.reader]) {
-      add({ ...version, state: "too-large", text: "" });
-      return true;
-    }
-    const file = absolute(relative);
-    let reply: ExtractReply | null;
-    try {
-      reply =
-        format.reader === "text" || format.reader === "sniff"
-          ? await readText(
-              file,
-              format.reader === "sniff" ? "sniff" : format.format,
-            )
-          : await readBounded(file, format);
-    } catch (error) {
-      // Gone, replaced by a folder or a symlink since it was listed: its own event follows.
-      if (unopenable(error)) return false;
-      // A launcher failure says nothing about the file. Leave it pending for the next crawl.
-      if (failedToStart(error)) {
-        failed(error);
-        return false;
-      }
-      throw error;
-    }
-    await throttle(
-      format.reader === "text" || format.reader === "sniff"
-        ? Math.min(stats.size, TEXT_READ_BYTES)
-        : stats.size,
+      return null;
+    const read = DocumentText.read(
+      head,
+      format === "sniff" ? "plain" : format,
+      textLimit,
     );
-    if (reply === null) {
-      if (existing) {
-        flush();
-        writer.remove([relative]);
-      }
-      return false;
-    }
-    add({ ...version, ...stored(reply) });
-    return true;
+    // A text cut at the bytes read was cut, whatever the characters say.
+    return read.type === "text" && opened.stats.size > bytesRead
+      ? { ...read, partial: true }
+      : read;
   }
+
+  const read = Effect.fn("ContentFiles.read")(function* (
+    relative: string,
+    format: ContentFormat,
+  ) {
+    const file = absolute(relative);
+    const reply = yield* Effect.acquireUseRelease(
+      io(() => DriveFile.openFile(file, root)),
+      (
+        opened,
+      ): Effect.Effect<
+        ExtractReply | null,
+        IndexingFailure | ProcessStartFailure
+      > => {
+        if (format.reader === "text" || format.reader === "sniff")
+          return io(() =>
+            readText(
+              opened,
+              format.reader === "sniff" ? "sniff" : format.format,
+            ),
+          );
+        const through = DescriptorPath.available
+          ? `/proc/${process.pid}/fd/${opened.handle.fd}`
+          : file;
+        if (format.reader === "pdf")
+          return extractors
+            .pdf(through, textLimit)
+            .pipe(
+              Effect.mapError(
+                (error) => new IndexingFailure({ cause: error.cause ?? error }),
+              ),
+            );
+        return extractors.extract({ path: through, format, limit: textLimit });
+      },
+      (opened) => io(() => opened.handle.close()),
+    );
+    return reply === null ? ("binary" as const) : stored(reply);
+  });
 
   /** Every file under the folder `relative`, listed without following symlinks. */
-  async function* walk(relative: string): AsyncGenerator<{
+  async function* walk(
+    relative: string,
+    stopped: () => boolean,
+  ): AsyncGenerator<{
     path: string;
     stats: Stats;
   }> {
     const folders = [relative];
-    while (folders.length > 0 && !stopped) {
+    while (folders.length > 0 && !stopped()) {
       const folder = folders.pop() ?? "";
       let entries;
       try {
@@ -333,6 +195,7 @@ export function createContentIndexer({
         continue;
       }
       for (const entry of entries) {
+        if (stopped()) return;
         if (unservable(entry.name)) continue;
         const child = folder ? `${folder}/${entry.name}` : entry.name;
         if (entry.isDirectory()) folders.push(child);
@@ -344,204 +207,89 @@ export function createContentIndexer({
     }
   }
 
-  /** A changed path: read it, or everything under it, or forget it. */
-  async function applyChange(relative: string) {
-    const stats = await lstat(absolute(relative)).catch((error: unknown) => {
-      if (
-        isFsError(error, "ENOENT") ||
-        isFsError(error, "ENOTDIR") ||
-        isFsError(error, "ELOOP")
-      )
-        return null;
-      throw error;
-    });
-    if (stats === null || stats.isSymbolicLink()) return "gone";
-    if (stats.isFile()) {
-      media?.discover(relative, stats, true);
-      await indexFile(relative, stats);
-    } else if (stats.isDirectory())
-      for await (const file of walk(relative)) {
-        media?.discover(file.path, file.stats, true);
-        await indexFile(file.path, file.stats);
-        if (stopped) break;
-      }
-    return "there";
-  }
-
-  /** Changes whose wait is over: paths still there first, so a rename moves rows before the old path is forgotten. */
-  async function applyDueChanges() {
-    const now = Date.now();
-    const due = [...changes].filter(([, at]) => at <= now).map(([p]) => p);
-    if (due.length === 0) return false;
-    for (const each of due) changes.delete(each);
-    const gone: string[] = [];
-    for (const each of due) {
-      if (stopped) return true;
-      await waitWhilePaused();
-      if (stopped) return true;
-      if ((await applyChange(each)) === "gone") gone.push(each);
-    }
-    if (gone.length > 0) {
-      flush();
-      writer.remove(gone);
-      if (media) for (const each of gone) media.remove(each);
-    }
-    return true;
-  }
-
-  async function waitWhilePaused() {
-    while (!stopped && Date.now() < pausedUntil)
-      await idle(pausedUntil - Date.now());
-  }
-
-  /** Walk the drive: forget what is gone, and queue what the index lacks. */
-  async function startCrawl() {
-    const started = Date.now();
-    const seen = new Set<string>();
-    const wanted: { path: string; order: number; size: number }[] = [];
-    media?.begin();
-    for await (const file of walk("")) {
-      media?.discover(file.path, file.stats, false);
-      const format = ContentFormat.of(path.basename(file.path));
-      if (format === null) continue;
-      seen.add(file.path);
-      const existing = writer.get(file.path);
-      if (
-        existing?.size === file.stats.size &&
-        existing.mtimeMs === file.stats.mtimeMs &&
-        existing.extractor === EXTRACTOR_VERSION
-      )
-        continue;
-      wanted.push({
-        path: file.path,
-        order: READER_ORDER[format.reader],
-        size: file.stats.size,
-      });
-    }
-    if (stopped) return null;
-    media?.finish();
-    // Rows the walk did not meet, unless the file appeared after its folder was listed.
-    const missing: string[] = [];
-    for (const indexed of writer.paths()) {
-      if (seen.has(indexed)) continue;
-      const stats = await lstat(absolute(indexed)).catch(() => null);
-      if (!stats?.isFile() || ContentFormat.of(path.basename(indexed)) === null)
-        missing.push(indexed);
-    }
-    flush();
-    if (missing.length > 0) writer.remove(missing);
-    wanted.sort((a, b) => a.order - b.order || a.size - b.size);
-    crawlQueue = wanted.map((each) => each.path);
-    return { started, files: seen.size, removed: missing.length };
-  }
-
-  async function crawl() {
-    crawling = true;
-    try {
-      const plan = await startCrawl();
-      if (plan === null) return;
-      let read = 0;
-      while (crawlQueue.length > 0 && !stopped) {
-        // Live changes go first: they are what someone is waiting to find.
-        await applyDueChanges();
-        await waitWhilePaused();
-        if (stopped) break;
-        const next = crawlQueue.shift();
-        if (next === undefined) break;
-        const stats = await lstat(absolute(next)).catch(() => null);
-        if (stats?.isFile() && (await indexFile(next, stats))) read++;
-        if (batch.length > 0 && Date.now() - batchSince >= flushMs) flush();
-      }
-      if (stopped) return;
-      flush();
-      const first = writer.meta(CRAWLED_KEY) !== "1";
-      writer.setMeta(CRAWLED_KEY, "1");
-      // Merging segments costs a few seconds over a large index: after big crawls only.
-      if (read >= 1000) writer.optimize();
-      report({
-        files: plan.files,
-        read,
-        removed: plan.removed,
-        elapsedMs: Date.now() - plan.started,
-        crawled: first || read > 0 || plan.removed > 0,
-      });
-    } finally {
-      crawling = false;
-      crawlQueue = [];
-    }
-  }
-
-  async function run() {
-    while (!stopped) {
-      try {
-        await waitWhilePaused();
-        if (stopped) break;
-        if (crawlWanted && !crawling) {
-          crawlWanted = false;
-          await crawl();
-          continue;
-        }
-        if (await applyDueChanges()) continue;
-        if (batch.length > 0 && Date.now() - batchSince >= flushMs) flush();
-        let nextDue = Number.POSITIVE_INFINITY;
-        for (const at of changes.values()) nextDue = Math.min(nextDue, at);
-        const wait = batch.length > 0 ? flushMs : 60_000;
-        await idle(
-          Number.isFinite(nextDue)
-            ? Math.max(0, Math.min(nextDue - Date.now(), wait))
-            : wait,
-        );
-      } catch (error) {
-        failed(error);
-        batch = [];
-        batchSize = 0;
-        await idle(5_000);
-      }
-    }
-    flush();
-  }
-
-  let running: Promise<void> | null = null;
-
-  return {
-    /** Start indexing with a crawl. */
-    start() {
-      crawlWanted = true;
-      running ??= run();
-    },
-    /** A watcher event for the absolute path `file`. */
-    changed(file: string) {
+  return Layer.succeed(Crawl.Files, {
+    relative: (file) => {
       const relative = path.relative(root, file);
       if (
         relative === "" ||
         relative.startsWith("..") ||
         path.isAbsolute(relative)
       )
-        return;
+        return null;
       const parts = relative.split(path.sep);
-      if (parts.some(unservable)) return;
-      changes.set(parts.join("/"), Date.now() + settleMs);
-      nudge();
+      return parts.some(unservable) ? null : parts.join("/");
     },
-    /** Nimbus moved `from` to `to` (drive paths): its rows move with it, nothing is read again. */
-    relocated(from: string, to: string) {
-      flush();
-      writer.relocate(from, to);
+    format: (relative) => ContentFormat.of(path.basename(relative)),
+    stat: (relative) =>
+      io(() => lstat(absolute(relative))).pipe(
+        Effect.catchIf(
+          ({ cause }) =>
+            isFsError(cause, "ENOENT") ||
+            isFsError(cause, "ENOTDIR") ||
+            isFsError(cause, "ELOOP"),
+          () => Effect.succeed(null),
+        ),
+      ),
+    walk: (relative, stopped) =>
+      Stream.fromAsyncIterable(
+        walk(relative, stopped),
+        (cause) => new IndexingFailure({ cause }),
+      ),
+    read: (relative, format) =>
+      read(relative, format).pipe(
+        Effect.catchIf(
+          (error) => !failedToStart(error) && unopenable(error.cause),
+          () => Effect.succeed("unavailable" as const),
+        ),
+      ),
+  });
+}
+
+export const openContentIndexer = ({
+  root,
+  extractors,
+  textLimit = TEXT_LIMIT,
+  ...options
+}: Omit<IndexerOptions, "extractors"> & { extractors: Extractors }) =>
+  Crawl.make(options).pipe(
+    Effect.provide(filesFor(root, extractors, textLimit)),
+  );
+
+export function createContentIndexer({
+  extractors,
+  ...options
+}: IndexerOptions) {
+  const job = Effect.runSync(
+    openContentIndexer({
+      ...options,
+      extractors: {
+        extract: (request) =>
+          Effect.tryPromise({
+            try: () => extractors.extract(request),
+            catch: (cause) =>
+              failedToStart(cause) ? cause : new IndexingFailure({ cause }),
+          }),
+        pdf: (file, limit) =>
+          Effect.tryPromise({
+            try: () => extractors.pdf(file, limit),
+            catch: (cause) =>
+              new ProcessFailure({ message: "PDF extraction failed.", cause }),
+          }),
+      },
+    }),
+  );
+  let running: Promise<void> | undefined;
+  return {
+    start() {
+      running ??= Effect.runPromise(job.run);
     },
-    /** Crawl again, as the periodic disk check and a watcher that lost events ask. */
-    rescan() {
-      crawlWanted = true;
-      nudge();
-    },
-    /** Read nothing for `ms`: the server is busy. */
-    pause(ms: number) {
-      pausedUntil = Math.max(pausedUntil, Date.now() + ms);
-    },
-    /** Stop after the file being read, writing what was read. */
-    async stop() {
-      stopped = true;
-      nudge();
-      await running;
+    changed: job.changed,
+    relocated: job.relocated,
+    rescan: job.rescan,
+    pause: job.pause,
+    stop() {
+      job.stop();
+      return running ?? Promise.resolve();
     },
   };
 }

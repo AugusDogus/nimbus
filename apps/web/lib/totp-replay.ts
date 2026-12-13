@@ -5,7 +5,8 @@ import {
   createAuthMiddleware,
   getSessionFromCtx,
 } from "better-auth/api";
-import { z } from "zod";
+import { runAuth } from "./auth-runtime";
+import { makeReplayGuard } from "../server/implementation/auth-totp";
 import { GuessBudgets } from "../server/guess-budgets";
 
 /**
@@ -19,66 +20,39 @@ import { GuessBudgets } from "../server/guess-budgets";
  * budgets (GuessBudgets), in the database once the server starts, so every server process
  * refuses a code once used, also across a restart or an update.
  */
-const VALID_FOR_MS = 90 * 1000;
 const path = "/two-factor/verify-totp";
-
-const codeBody = z.object({ code: z.string() });
-const sessionUser = z.object({ user: z.object({ id: z.string() }) });
-
 export const totpReplayGuard = () => {
-  const spent = GuessBudgets.spentCodes();
-  /** The key each in-flight request reserved, released if its verification fails. */
-  const reserved = new WeakMap<Request, string>();
-
-  /** The account being verified: the signed-in session, or the sign-in challenge's. */
-  const accountOf = async (
-    ctx: Parameters<Parameters<typeof createAuthMiddleware>[0]>[0],
-  ) => {
-    const session = sessionUser.safeParse(await getSessionFromCtx(ctx));
-    if (session.success) return session.data.user.id;
-    const challenge = await ctx.getSignedCookie(
-      ctx.context.createAuthCookie("two_factor").name,
-      ctx.context.secret,
-    );
-    if (!challenge) return null;
-    const verification =
-      await ctx.context.internalAdapter.findVerificationValue(challenge);
-    return verification?.value ?? null;
-  };
-
+  const replay = makeReplayGuard(GuessBudgets.spentCodes(), (value) =>
+    createHash("sha256").update(value).digest("base64url"),
+  );
   return {
     id: "nimbus-totp-replay",
     hooks: {
       before: [
         {
           matcher: (context) => context.path === path,
-          handler: createAuthMiddleware(async (ctx) => {
-            const body = codeBody.safeParse(ctx.body);
-            if (!body.success || !ctx.request) return;
-            const account = await accountOf(ctx);
-            if (account === null) return;
-            const key = createHash("sha256")
-              .update(`${account}:${body.data.code.replace(/\s/g, "")}`)
-              .digest("base64url");
-            const now = Date.now();
-            // Checked and reserved in one step, so parallel requests see each other.
-            if (!spent.spend(key, now + VALID_FOR_MS, now))
-              throw new APIError("UNAUTHORIZED", {
-                code: "TOTP_ALREADY_USED",
-                message:
-                  "That code was already used. Wait for your authenticator app to show a new code, then enter it.",
-              });
-            reserved.set(ctx.request, key);
-          }),
+          handler: createAuthMiddleware((ctx) =>
+            runAuth(
+              replay.reserve(ctx.request, ctx.body, {
+                session: () => getSessionFromCtx(ctx),
+                challenge: () =>
+                  ctx.getSignedCookie(
+                    ctx.context.createAuthCookie("two_factor").name,
+                    ctx.context.secret,
+                  ),
+                verification: (challenge) =>
+                  ctx.context.internalAdapter.findVerificationValue(challenge),
+              }),
+            ),
+          ),
         },
       ],
       after: [
         {
           matcher: (context) => context.path === path,
           handler: createAuthMiddleware(async (ctx) => {
-            const key = ctx.request && reserved.get(ctx.request);
-            if (key && ctx.context.returned instanceof APIError)
-              spent.unspend(key);
+            if (ctx.context.returned instanceof APIError)
+              await runAuth(replay.failed(ctx.request));
           }),
         },
       ],

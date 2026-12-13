@@ -4,13 +4,21 @@ import { lstat, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 import { TRPCError } from "@trpc/server";
 import type { Access } from "@nimbus/api/access";
-import { requireExisting, safePath } from "@nimbus/api/file-operations";
+import * as Effect from "effect/Effect";
+import {
+  check,
+  io,
+  existing,
+  resolve,
+  DriveRefusal,
+  runDrive,
+} from "@nimbus/api/drive-runtime";
 import { isFsError } from "@nimbus/api/safe-path";
 import { FileKind } from "@/lib/file-kind";
 import { DriveFile } from "@nimbus/api/drive-file";
 import {
   archiveEntries,
-  folderRoot,
+  folderRootEffect,
   type ArchiveAccess,
 } from "./routes/archive-entries";
 import { ContentDisposition } from "./content-disposition";
@@ -49,15 +57,30 @@ export function streamBody(stream: Readable) {
  * symlink swapped in anywhere along its path since `safePath` checked it, and
  * states the open descriptor; a HEAD needs no descriptor.
  */
-async function openFile(head: boolean, requested: string) {
+const openFile = Effect.fn("Download.open")(function* (
+  head: boolean,
+  requested: string,
+) {
   if (head) {
-    const target = await requireExisting(requested);
+    const target = yield* existing(requested);
     return { handle: null, stats: target.stats, absolute: target.absolute };
   }
-  const target = await safePath(requested);
-  const { handle, stats } = await DriveFile.openForReading(target.absolute);
+  const target = yield* resolve(requested);
+  const { handle, stats } = yield* io("open download", () =>
+    DriveFile.openForReading(target.absolute),
+  );
   return { handle, stats, absolute: target.absolute };
-}
+});
+
+// Link and device grants carry their own refusal text. Keep it when crossing into Effect.
+const permit = (access: Pick<Access, "require">, requested: string) =>
+  check("authorize download", () => access.require(requested, "read")).pipe(
+    Effect.mapError((error) =>
+      error.cause instanceof TRPCError && error.cause.code === "FORBIDDEN"
+        ? new DriveRefusal({ code: "FORBIDDEN", message: error.cause.message })
+        : error,
+    ),
+  );
 
 /**
  * How long a zero-copy download keeps its descriptor open after the response
@@ -103,21 +126,26 @@ const descriptorPaths = existsSync("/proc/self/fd");
  * from the open descriptor in 1 MiB reads. Either way a replaced file is
  * served whole, as the version the headers describe.
  */
-export async function serveFile(
+export const serveFileEffect = Effect.fn("Download.serveFile")(function* (
   request: Request,
   requested: string,
   access: Pick<Access, "require">,
-  inline = false,
+  inline: boolean = false,
   body: (version: FileVersion) => ServedBody = () => "fast",
   validators: Validators = {},
 ) {
-  access.require(requested, "read");
-  const opened = await openFile(request.method === "HEAD", requested);
-  const response = await respond(request, opened, inline, body, validators);
+  yield* permit(access, requested);
+  const opened = yield* openFile(request.method === "HEAD", requested);
+  const response = yield* io("send file", () =>
+    respond(request, opened, inline, body, validators),
+  );
   if (!versions.has(response))
     versions.set(response, FileVersion.of(opened.stats));
   return response;
-}
+}, Effect.uninterruptible);
+
+export const serveFile = (...args: Parameters<typeof serveFileEffect>) =>
+  runDrive(serveFileEffect(...args));
 
 /**
  * How a body larger than `bufferedBytes` is sent. `fast` goes zero-copy where it can. `confirmed`
@@ -148,7 +176,7 @@ export type Validators = {
 
 async function respond(
   request: Request,
-  opened: Awaited<ReturnType<typeof openFile>>,
+  opened: Effect.Success<ReturnType<typeof openFile>>,
   inline: boolean,
   body: (version: FileVersion) => ServedBody,
   validators: Validators,
@@ -647,13 +675,14 @@ function fileResponse(
  * Download a folder as a ZIP of its readable contents, checking `access` again before each
  * member (see ArchiveAccess).
  */
-export async function serveZip(
+export const serveZipEffect = Effect.fn("Download.serveZip")(function* (
   requested: string,
   access: ArchiveAccess,
-  head = false,
+  head: boolean = false,
 ) {
-  (await access()).require(requested, "read");
-  const roots = await folderRoot(requested);
+  const current = yield* io("read archive access", access);
+  yield* permit(current, requested);
+  const roots = yield* folderRootEffect(requested);
   const headers = {
     "Content-Type": "application/zip",
     "Content-Disposition": ContentDisposition.header(
@@ -667,4 +696,7 @@ export async function serveZip(
     zipStream(archiveEntries(roots, access), null, `the folder ${requested}`),
     { headers },
   );
-}
+});
+
+export const serveZip = (...args: Parameters<typeof serveZipEffect>) =>
+  runDrive(serveZipEffect(...args));

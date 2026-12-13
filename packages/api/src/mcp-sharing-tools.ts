@@ -1,10 +1,12 @@
+import { resolve, io, DriveRefusal } from "./drive-runtime";
+import * as Effect from "effect/Effect";
 import { z } from "zod";
-import { safePath } from "./file-operations";
+
 import { acknowledgementSchema } from "./home-container-sharing";
 import { McpScope } from "./mcp-scope";
 import {
   additive,
-  defineTool,
+  defineEffectTool,
   destructive,
   idempotentChange,
   isoTime,
@@ -14,7 +16,6 @@ import {
   pathInput,
   permissionSchema,
   readOnly,
-  toolFailure,
 } from "./mcp-tool";
 
 const linkOutput = z.object({
@@ -48,7 +49,7 @@ const toLink = (origin: string, link: Link): z.input<typeof linkOutput> => ({
   downloadCount: link.downloadCount,
 });
 
-const listLinks = defineTool({
+const listLinks = defineEffectTool({
   name: "list_public_links",
   title: "List public links",
   description: "List the public links you created, newest first.",
@@ -56,10 +57,10 @@ const listLinks = defineTool({
   annotations: readOnly,
   input: z.object(pageInput(100, 500)),
   output: z.object({ links: z.array(linkOutput), ...pageOutput }),
-  async run({ caller, context }, input) {
-    const links = [...(await caller.shares.list())].sort(
-      (a, b) => b.createdAt - a.createdAt,
-    );
+  *run({ caller, context }, input) {
+    const links = [
+      ...(yield* io("shares.list", () => caller.shares.list())),
+    ].sort((a, b) => b.createdAt - a.createdAt);
     const page = paginate(links, input);
     return {
       links: page.items.map((link) => toLink(context.origin, link)),
@@ -68,7 +69,7 @@ const listLinks = defineTool({
   },
 });
 
-const createLink = defineTool({
+const createLink = defineEffectTool({
   name: "create_public_link",
   title: "Create public link",
   description:
@@ -92,27 +93,30 @@ const createLink = defineTool({
     acknowledgeAllHomeFolders: acknowledgementSchema,
   }),
   output: linkOutput,
-  async run({ caller, context }, input) {
-    const { token } = await caller.shares.create({
-      path: input.path,
-      expiresAt:
-        input.expiresAt === undefined ? null : Date.parse(input.expiresAt),
-      password: input.password,
-      acknowledgeAllHomeFolders: input.acknowledgeAllHomeFolders,
-    });
-    const link = (await caller.shares.list()).find(
+  *run({ caller, context }, input) {
+    const { token } = yield* io("shares.create", () =>
+      caller.shares.create({
+        path: input.path,
+        expiresAt:
+          input.expiresAt === undefined ? null : Date.parse(input.expiresAt),
+        password: input.password,
+        acknowledgeAllHomeFolders: input.acknowledgeAllHomeFolders,
+      }),
+    );
+    const link = (yield* io("shares.list", () => caller.shares.list())).find(
       (entry) => entry.token === token,
     );
     if (!link)
-      throw toolFailure(
-        "NOT_FOUND",
-        "The link was created but was removed before it could be returned, possibly by a concurrent move. List public links to check.",
-      );
+      return yield* new DriveRefusal({
+        code: "NOT_FOUND",
+        message:
+          "The link was created but was removed before it could be returned, possibly by a concurrent move. List public links to check.",
+      });
     return toLink(context.origin, link);
   },
 });
 
-const revokeLink = defineTool({
+const revokeLink = defineEffectTool({
   name: "revoke_public_link",
   title: "Revoke public link",
   description:
@@ -121,13 +125,20 @@ const revokeLink = defineTool({
   annotations: { ...destructive, idempotentHint: true },
   input: z.object({ linkId: z.uuid() }),
   output: z.object({ revoked: z.boolean() }),
-  async run({ caller }, input) {
-    if (!(await caller.shares.list()).some((link) => link.id === input.linkId))
-      throw toolFailure(
-        "NOT_FOUND",
-        "None of your public links has this id. Nothing was revoked. Use list_public_links to find it.",
-      );
-    await caller.shares.revoke({ id: input.linkId });
+  *run({ caller }, input) {
+    if (
+      !(yield* io("shares.list", () => caller.shares.list())).some(
+        (link) => link.id === input.linkId,
+      )
+    )
+      return yield* new DriveRefusal({
+        code: "NOT_FOUND",
+        message:
+          "None of your public links has this id. Nothing was revoked. Use list_public_links to find it.",
+      });
+    yield* io("shares.revoke", () =>
+      caller.shares.revoke({ id: input.linkId }),
+    );
     return { revoked: true };
   },
 });
@@ -141,7 +152,7 @@ const grantOutput = z.object({
   permission: permissionSchema,
 });
 
-const listPermissions = defineTool({
+const listPermissions = defineEffectTool({
   name: "list_permissions",
   title: "List permissions",
   description:
@@ -150,13 +161,20 @@ const listPermissions = defineTool({
   annotations: readOnly,
   input: z.object({ path: pathInput }),
   output: z.object({ path: z.string(), grants: z.array(grantOutput) }),
-  async run({ caller }, input) {
-    const target = await safePath(input.path);
-    const grants = await caller.access.permissions({ path: target.relative });
-    const [people, groups] = await Promise.all([
-      caller.access.people({ path: target.relative }),
-      caller.access.groups(),
-    ]);
+  *run({ caller }, input) {
+    const target = yield* resolve(input.path);
+    const grants = yield* io("access.permissions", () =>
+      caller.access.permissions({ path: target.relative }),
+    );
+    const [people, groups] = yield* Effect.all(
+      [
+        io("access.people", () =>
+          caller.access.people({ path: target.relative }),
+        ),
+        io("access.groups", () => caller.access.groups()),
+      ],
+      { concurrency: 2 },
+    );
     return {
       path: target.relative,
       grants: grants.map((grant) => {
@@ -188,7 +206,7 @@ const listPermissions = defineTool({
   },
 });
 
-const grantPermission = defineTool({
+const grantPermission = defineEffectTool({
   name: "grant_permission",
   title: "Grant permission",
   description:
@@ -205,36 +223,38 @@ const grantPermission = defineTool({
     acknowledgeAllHomeFolders: acknowledgementSchema,
   }),
   output: z.object({ path: z.string(), permission: permissionSchema }),
-  async run({ caller }, input) {
-    const target = await safePath(input.path);
+  *run({ caller }, input) {
+    const target = yield* resolve(input.path);
     let id: string | undefined;
     if (input.subject.type === "user") {
       const email = input.subject.email.toLowerCase();
-      id = (await caller.access.people({ path: target.relative })).find(
-        (person) => person.email.toLowerCase() === email,
-      )?.id;
+      id = (yield* io("access.people", () =>
+        caller.access.people({ path: target.relative }),
+      )).find((person) => person.email.toLowerCase() === email)?.id;
     } else {
       const name = input.subject.name;
-      id = (await caller.access.groups()).find(
+      id = (yield* io("access.groups", () => caller.access.groups())).find(
         (group) => group.name === name,
       )?.id;
     }
     if (id === undefined)
-      throw toolFailure(
-        "NOT_FOUND",
-        `No active Nimbus ${input.subject.type} matches that ${input.subject.type === "user" ? "email" : "name"}. Nothing was shared. Ask an administrator to create it first.`,
-      );
-    await caller.access.grant({
-      path: target.relative,
-      subject: { type: input.subject.type, id },
-      permission: input.permission,
-      acknowledgeAllHomeFolders: input.acknowledgeAllHomeFolders,
-    });
+      return yield* new DriveRefusal({
+        code: "NOT_FOUND",
+        message: `No active Nimbus ${input.subject.type} matches that ${input.subject.type === "user" ? "email" : "name"}. Nothing was shared. Ask an administrator to create it first.`,
+      });
+    yield* io("access.grant", () =>
+      caller.access.grant({
+        path: target.relative,
+        subject: { type: input.subject.type, id },
+        permission: input.permission,
+        acknowledgeAllHomeFolders: input.acknowledgeAllHomeFolders,
+      }),
+    );
     return { path: target.relative, permission: input.permission };
   },
 });
 
-const revokePermission = defineTool({
+const revokePermission = defineEffectTool({
   name: "revoke_permission",
   title: "Revoke permission",
   description:
@@ -243,8 +263,10 @@ const revokePermission = defineTool({
   annotations: { ...destructive, idempotentHint: true },
   input: z.object({ path: pathInput, grantId: z.string().min(1) }),
   output: z.object({ revoked: z.boolean() }),
-  async run({ caller }, input) {
-    await caller.access.revoke({ path: input.path, id: input.grantId });
+  *run({ caller }, input) {
+    yield* io("access.revoke", () =>
+      caller.access.revoke({ path: input.path, id: input.grantId }),
+    );
     return { revoked: true };
   },
 });

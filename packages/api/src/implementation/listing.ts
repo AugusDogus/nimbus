@@ -5,7 +5,7 @@ import type { DriveStore } from "../drive-store";
 import { FileListing, type ListedEntry } from "../file-listing";
 import { FolderAccess } from "../folder-access";
 import { Homes } from "../homes";
-import { Drive, children, detailed, existing, io } from "./drive";
+import { Drive, children, detailed, existing } from "./drive";
 
 export const listing = Effect.fn("Drive.listing")(function* (
   store: DriveStore,
@@ -21,9 +21,7 @@ export const listing = Effect.fn("Drive.listing")(function* (
       message:
         "You do not have access to this folder. Ask its owner to share it with you.",
     });
-  const isFixed = yield* io("read protected home folders", () =>
-    Homes.protection(store),
-  );
+  const isFixed = yield* Homes.protectionEffect(store);
   const { permissionOf } = FolderAccess.of(access, relative);
   const visible = (name: string) => permissionOf(name) !== null;
   // external: A folder may have changed while the store was loading home protections.

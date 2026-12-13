@@ -1,29 +1,27 @@
-import { TRPCError } from "@trpc/server";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import type { Access } from "./access";
 import { ContentFusion, MEANING_FLOOR, type FusedHit } from "./content-fusion";
-import type { ContentFilter, ContentIndexReader } from "./content-index";
-import { ContentQuery, type ContentSnippet } from "./content-query";
+import type { ContentIndexReader } from "./content-index";
+import type { ContentQuery, ContentSnippet } from "./content-query";
 import type { ContentVectorsReader } from "./content-vectors";
-import { entryAt, type FileEntry } from "./file-browser";
-import { isApiError } from "./safe-path";
+import {
+  SearchFailure,
+  type ContentAnswer,
+  type ContentRequest,
+  type ContentResult,
+  type Caller,
+} from "./contracts/search";
+import { io, runDrive } from "./drive-runtime";
+import * as Search from "./implementation/search";
+import { adaptSearchError } from "./search-service";
 
-/** A search inside files, as the index answers it. */
-export type ContentRequest = {
-  query: ContentQuery;
-  /** The words as typed, for their meaning. */
-  text: string;
-  filter: ContentFilter;
-  limit: number;
-  offset: number;
-};
-
-export type ContentAnswer = {
-  hits: FusedHit[];
-  /** Matches inside the filter, on this page and every other. */
-  total: number;
-  /** False until the first crawl has read every file. */
-  complete: boolean;
-};
+export type {
+  ContentAnswer,
+  ContentRequest,
+  ContentEntry,
+  ContentResult,
+} from "./contracts/search";
 
 /**
  * The content index's searches (content-index.ts): the web server runs them in its search
@@ -31,10 +29,7 @@ export type ContentAnswer = {
  */
 export type ContentSearchService = {
   /** `caller` (a user id) is who asks, for taking callers in turn. */
-  search: (
-    request: ContentRequest,
-    options: { caller: string; signal?: AbortSignal },
-  ) => Promise<ContentAnswer>;
+  search: (request: ContentRequest, options: Caller) => Promise<ContentAnswer>;
   /** Each hit's snippet for `query`, or null for one no longer at its path. */
   snippets: (
     query: ContentQuery,
@@ -42,113 +37,43 @@ export type ContentSearchService = {
   ) => Promise<(ContentSnippet | null)[]>;
 };
 
-let provided: ContentSearchService | null = null;
+const missing = new SearchFailure({
+  code: "INTERNAL_SERVER_ERROR",
+  message:
+    "Searching inside files is not running in this server process. Restart Nimbus with `bun run start`; your files are unaffected.",
+});
+let provided: Search.Contents["Service"] = {
+  search: () => missing,
+  snippets: () => missing,
+};
 
-/** Provided by the web server's search worker bridge, or by tests. */
-export const provideContentSearch = (service: ContentSearchService) => {
+export const contentsLayer = Layer.sync(Search.Contents, () => provided);
+
+export const provideContentIndex = (service: Search.Contents["Service"]) => {
   provided = service;
 };
 
-/** A file found by its words, with the line of its text that matched. */
-export type ContentEntry = FileEntry & { snippet: ContentSnippet };
+export const provideContentSearch = (service: ContentSearchService) =>
+  provideContentIndex({
+    search: (request, options) =>
+      io("search file contents", () => service.search(request, options)),
+    snippets: (query, hits) =>
+      io("load matching passages", () => service.snippets(query, hits)),
+  });
 
-export type ContentResult = {
-  entries: ContentEntry[];
-  total: number;
-  /** More matches follow this page. */
-  more: boolean;
-  complete: boolean;
-};
-
-const nothing: ContentResult = {
-  entries: [],
-  total: 0,
-  more: false,
-  complete: true,
-};
-
-/** Why a hit could not be stated from disk: gone, refused by Nimbus, or a filesystem error. */
-const unstatable = (error: unknown) =>
-  isApiError(error, "NOT_FOUND") ||
-  isApiError(error, "BAD_REQUEST") ||
-  isApiError(error, "FORBIDDEN") ||
-  (error instanceof Error && "syscall" in error);
-
-/**
- * Files inside `root` whose text has the words of `typed`, or means what it says, for one
- * caller. The indexes limit matches to the caller's grants before they rank, count or page them;
- * every hit is then checked again and stated from disk, and only the hits that pass get a
- * snippet, so a stale index can never show a word of a file the caller cannot read.
- */
-export async function searchContent(
+export const searchContent = (
   access: Access,
   root: string,
   typed: string,
   page: { limit: number; offset: number },
   signal?: AbortSignal,
-): Promise<ContentResult> {
-  const query = ContentQuery.parse(typed);
-  if (query === null) return nothing;
-  const service = provided;
-  if (!service)
-    throw new TRPCError({
-      code: "INTERNAL_SERVER_ERROR",
-      message:
-        "Searching inside files is not running in this server process. Restart Nimbus with `bun run start`; your files are unaffected.",
-    });
-  const answer = await service.search(
-    {
-      query,
-      text: typed,
-      filter: {
-        root,
-        scope: access.isAdmin
-          ? { type: "all" }
-          : { type: "grants", paths: access.grants.map((grant) => grant.path) },
-      },
-      limit: page.limit,
-      offset: page.offset,
-    },
-    { caller: access.user.id, signal },
+): Promise<ContentResult> =>
+  runDrive(
+    Search.content(access, root, typed, page, signal).pipe(
+      Effect.provide(contentsLayer),
+      adaptSearchError,
+    ),
   );
-  const checked = await Promise.all(
-    answer.hits.map(async (hit) => {
-      if (!access.can(hit.path, "read")) return null;
-      try {
-        const entry = await entryAt(hit.path);
-        return entry.type === "file" ? { hit, entry } : null;
-      } catch (error) {
-        // Removed or changed since it was indexed (the indexer will catch up): one hit only.
-        if (unstatable(error)) return null;
-        throw error;
-      }
-    }),
-  );
-  const kept = checked.filter((each) => each !== null);
-  const snippets = await service.snippets(
-    query,
-    kept.map((each) => each.hit),
-  );
-  const entries: ContentEntry[] = [];
-  kept.forEach(({ entry }, index) => {
-    const snippet = snippets[index];
-    if (snippet)
-      entries.push({
-        name: entry.name,
-        path: entry.path,
-        type: entry.type,
-        mtime: entry.mtime,
-        size: entry.size,
-        snippet,
-      });
-  });
-  return {
-    entries,
-    total: answer.total,
-    more: page.offset + answer.hits.length < answer.total,
-    complete: answer.complete,
-  };
-}
 
 /** Passages compared with a search's vector: enough for some fifty files in most drives. */
 const PASSAGES = 100;

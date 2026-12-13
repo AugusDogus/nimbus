@@ -1,20 +1,20 @@
 import path from "node:path";
-import type { Access } from "@nimbus/api/access";
-import type { DriveStore, Share } from "@nimbus/api/drive-store";
-import { DriveFile } from "@nimbus/api/drive-file";
-import { safePath } from "@nimbus/api/file-operations";
+import * as Effect from "effect/Effect";
+import type { DriveFailure } from "@nimbus/api/drive-runtime";
+import { view, type Authorization } from "./implementation/preview-views";
+import { previewRoute } from "./preview-route";
+export type { Authorized } from "./implementation/preview-views";
 import { FileKind } from "@/lib/file-kind";
 import { PdfPages } from "@/lib/pdf-pages";
 import { DeadShareMessage } from "@/server/dead-share-message";
-import { FileVersion } from "@/server/file-version";
 import { httpError } from "@/server/http-error";
 import {
   PdfChanged,
   PdfRender,
+  PdfRenderEffects,
   PdfRenderFailed,
   PdfRenderUnavailable,
 } from "@/server/pdf-render";
-import { SharePolicy } from "@/server/share-policy";
 
 /**
  * A PDF's pages for browsers without a PDF viewer: `?path=` alone answers with its page count
@@ -36,13 +36,6 @@ function target(url: URL): Target | null {
     : null;
 }
 
-/** Who asks: a signed-in reader, or a visitor of a public link, whose views count as its downloads. */
-export type Authorized = {
-  access: Pick<Access, "require">;
-  relative: string;
-  share: Share | null;
-};
-
 const json = (status: number, error: string) =>
   Response.json(
     { error },
@@ -59,67 +52,38 @@ const imageHeaders = (etag: string) => ({
 });
 
 /**
- * What answering a request came to before its file is released: a finished answer, or a
- * counted view, to be settled after, with the pages' response or the error that ended it.
- */
-type Answer =
-  | { kind: "answered"; response: Response }
-  | {
-      kind: "counted";
-      share: Share;
-      version: FileVersion;
-      view:
-        | { kind: "drawn"; response: Response }
-        | { kind: "failed"; error: unknown };
-    };
-
-const answered = (response: Response): Answer => ({
-  kind: "answered",
-  response,
-});
-
-/**
- * Close the PDF's descriptor. A failure there loses nothing of the visitor's, so it is logged
- * and not thrown: a counted view must still be settled.
- */
-async function release(file: { handle: { close(): Promise<void> } }) {
-  try {
-    await file.handle.close();
-  } catch (error) {
-    console.warn(
-      "Nimbus could not close a PDF it rendered pages of. The file is unchanged; the descriptor is released when the process ends.",
-      error,
-    );
-  }
-}
-
-const exhausted = DeadShareMessage.exhausted;
-
-/**
  * The answer to a render: `render`'s response, or why it could not be drawn, such as a damaged
  * file, a full render queue, or a version changed while it was read. Only a request that left
  * gets no answer.
  */
-async function rendered(request: Request, render: () => Promise<Response>) {
-  try {
-    return await render();
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError")
-      throw error;
-    if (error instanceof PdfRenderUnavailable) return json(501, error.message);
-    if (error instanceof PdfChanged) return json(409, error.message);
-    if (error instanceof PdfRenderFailed) {
-      console.warn(
-        `Nimbus could not render a PDF for ${new URL(request.url).search}. The file is unchanged; the visitor can still open or download it.`,
-        error,
-      );
-      return json(
-        422,
-        "Nimbus could not render this PDF's pages. It may be damaged, password protected or too complex. Open it in a new tab or download it instead.",
-      );
-    }
-    return httpError(error);
+function rendered(
+  request: Request,
+  render: Effect.Effect<Response, DriveFailure>,
+) {
+  return render.pipe(
+    Effect.catch((failure) => {
+      const error = failure.cause;
+      if (error instanceof DOMException && error.name === "AbortError")
+        return failure;
+      return Effect.sync(() => renderFailure(request, error));
+    }),
+  );
+}
+
+function renderFailure(request: Request, error: unknown) {
+  if (error instanceof PdfRenderUnavailable) return json(501, error.message);
+  if (error instanceof PdfChanged) return json(409, error.message);
+  if (error instanceof PdfRenderFailed) {
+    console.warn(
+      `Nimbus could not render a PDF for ${new URL(request.url).search}. The file is unchanged; the visitor can still open or download it.`,
+      error,
+    );
+    return json(
+      422,
+      "Nimbus could not render this PDF's pages. It may be damaged, password protected or too complex. Open it in a new tab or download it instead.",
+    );
   }
+  return httpError(error);
 }
 
 /**
@@ -130,35 +94,30 @@ async function rendered(request: Request, render: () => Promise<Response>) {
  * come from that one descriptor. A counted view is charged only when it answers with the pages:
  * every other outcome, including a request that leaves, gives the download back.
  */
-async function serve(
+const pages = Effect.fn("PdfPagesRoute.pages")(function* (
   request: Request,
-  authorize: (url: URL) => Promise<Authorized | Response>,
-  store: Pick<DriveStore, "claimDownload" | "refundDownload">,
+  authorize: Authorization,
 ) {
-  try {
-    const url = new URL(request.url);
-    const wanted = target(url);
-    if (!wanted)
-      return json(
-        400,
-        `Ask for a page from 1 to ${PdfPages.maxPages} at a width of ${PdfPages.widths.join(", ")} pixels.`,
-      );
-    const authorized = await authorize(url);
-    if (authorized instanceof Response) return authorized;
-    const { access, relative, share } = authorized;
-    access.require(relative, "read");
-    if (FileKind.of(path.basename(relative)).type !== "pdf")
-      return json(415, "Only PDF files have rendered pages.");
-    const file = await DriveFile.openFile((await safePath(relative)).absolute);
-    const answer = async (): Promise<Answer> => {
-      const version = FileVersion.of(file.stats);
-      const viewed =
-        share !== null &&
-        SharePolicy.continuesTransfer(request, share, relative, version);
+  const url = new URL(request.url);
+  const wanted = target(url);
+  if (!wanted)
+    return json(
+      400,
+      `Ask for a page from 1 to ${PdfPages.maxPages} at a width of ${PdfPages.widths.join(", ")} pixels.`,
+    );
+  const authorized = yield* authorize(url);
+  if (authorized instanceof Response) return authorized;
+  return yield* view(
+    request,
+    authorized,
+    () =>
+      FileKind.of(path.basename(authorized.relative)).type === "pdf"
+        ? null
+        : json(415, "Only PDF files have rendered pages."),
+    ({ file, version, charge }) => {
       if (wanted.type === "page") {
-        // Pages continue a counted view of this version; they are never a free copy of the file.
-        if (share !== null && !viewed)
-          return answered(json(403, "Reload the page to view this PDF."));
+        if (charge !== "none")
+          return json(403, "Reload the page to view this PDF.");
         const pageTag = `"${version}-${wanted.page}-${wanted.width}"`;
         const headers = {
           ...imageHeaders(pageTag),
@@ -168,114 +127,46 @@ async function serve(
           request.method === "HEAD" ||
           request.headers.get("if-none-match") === pageTag
         )
-          return answered(
-            new Response(null, {
-              status: request.method === "HEAD" ? 200 : 304,
-              headers,
-            }),
-          );
-        return answered(
-          await rendered(request, async () => {
-            const body = await PdfRender.page(
-              file,
-              wanted.page,
-              wanted.width,
-              request.signal,
-            );
-            return new Response(new Uint8Array(body), { headers });
-          }),
+          return new Response(null, {
+            status: request.method === "HEAD" ? 200 : 304,
+            headers,
+          });
+        return rendered(
+          request,
+          PdfRenderEffects.page(
+            file,
+            wanted.page,
+            wanted.width,
+            request.signal,
+          ).pipe(
+            Effect.map(
+              (body) => new Response(new Uint8Array(body), { headers }),
+            ),
+          ),
         );
       }
-      const counts = share !== null && !viewed;
-      if (
-        counts &&
-        SharePolicy.availability(share, Date.now()).kind === "exhausted"
-      )
-        return answered(json(404, exhausted));
+      if (charge === "exhausted") return json(404, DeadShareMessage.exhausted);
       if (!PdfRender.available())
-        return answered(
-          json(
-            501,
-            "This server cannot render PDF pages. Open the PDF in a new tab or download it instead.",
-          ),
+        return json(
+          501,
+          "This server cannot render PDF pages. Open the PDF in a new tab or download it instead.",
         );
       const headers = { "Cache-Control": "no-store", ETag: `"${version}"` };
       if (request.method === "HEAD")
-        return answered(
-          new Response(null, {
-            headers: { ...headers, "Content-Type": "application/json" },
-          }),
-        );
-      const view = () =>
-        rendered(request, async () =>
-          Response.json(
-            {
-              ...(await PdfRender.info(file, request.signal)),
-              version,
-            } satisfies PdfPages,
-            { headers },
-          ),
-        );
-      if (!counts) return answered(await view());
-      // Counted before rendering, so a refused view never reaches Poppler. Atomic, like a
-      // download: of two views for the last one, only one claims it.
-      if (!(await store.claimDownload(share.id)))
-        return answered(json(404, exhausted));
-      try {
-        return {
-          kind: "counted",
-          share,
-          version,
-          view: { kind: "drawn", response: await view() },
-        };
-      } catch (error) {
-        return {
-          kind: "counted",
-          share,
-          version,
-          view: { kind: "failed", error },
-        };
-      }
-    };
-    let settled: Answer;
-    try {
-      settled = await answer();
-    } finally {
-      await release(file);
-    }
-    if (settled.kind === "answered") return settled.response;
-    // A counted view, settled after every wait, the file's release included. Whether it was
-    // delivered is decided here and nothing is awaited after it: a request that left before
-    // this line gets its abort and its download back, one still there gets the pages.
-    const outcome = settled.view;
-    if (
-      outcome.kind === "drawn" &&
-      outcome.response.ok &&
-      !request.signal.aborted
-    ) {
-      SharePolicy.allowPagesView(
+        return new Response(null, {
+          headers: { ...headers, "Content-Type": "application/json" },
+        });
+      return rendered(
         request,
-        outcome.response,
-        settled.share,
-        relative,
-        settled.version,
+        PdfRenderEffects.info(file, request.signal).pipe(
+          Effect.map((info) =>
+            Response.json({ ...info, version } satisfies PdfPages, { headers }),
+          ),
+        ),
       );
-      return outcome.response;
-    }
-    await store.refundDownload(settled.share.id);
-    if (outcome.kind === "failed") throw outcome.error;
-    if (request.signal.aborted)
-      throw new DOMException("The request was cancelled.", "AbortError");
-    return outcome.response;
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError")
-      return new Response(null, { status: 499 });
-    return httpError(error);
-  }
-}
+    },
+    json,
+  );
+});
 
-/**
- * The PDF pages routes, apart from how a request is authorized and which store counts a public
- * link's downloads, so they run in tests without the server's database.
- */
-export const PdfPagesRoute = { serve, json } as const;
+export const PdfPagesRoute = { ...previewRoute(pages), json } as const;

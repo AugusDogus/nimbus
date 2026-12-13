@@ -6,6 +6,20 @@
  * so a slow client cannot hold connections open by sending `Accept: text/event-stream`.
  */
 export const EventStreams = {
+  create() {
+    const controller = new AbortController();
+    return {
+      incoming(request: Request) {
+        return EventStreams.requested(request)
+          ? new Request(request, {
+              signal: AbortSignal.any([request.signal, controller.signal]),
+            })
+          : request;
+      },
+      abort: () => controller.abort(),
+    };
+  },
+
   /** Whether `request` may become an event stream. */
   requested(request: Request): boolean {
     if (!request.headers.get("accept")?.includes("text/event-stream"))

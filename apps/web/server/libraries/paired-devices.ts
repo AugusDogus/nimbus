@@ -1,3 +1,6 @@
+import * as Effect from "effect/Effect";
+import { check as checkStore, io } from "@nimbus/api/drive-runtime";
+import { runLibrary } from "./library-run";
 import { randomBytes } from "node:crypto";
 import { and, desc, eq, gt, inArray, isNull, type SQL } from "drizzle-orm";
 import { auditUser, recordAudit, type AuditActor } from "@nimbus/api/audit";
@@ -191,6 +194,38 @@ function check(
     },
   };
 }
+
+/**
+ * Revoke every device of `userId`, as password changes and resets, second-factor resets,
+ * signing out everywhere and disabling the account do, and cancel approvals no device has
+ * collected yet. Returns how many devices were paired.
+ */
+const revokeForUserEffect = Effect.fn("PairedDevices.revokeForUser")(function* (
+  ctx: Pick<LibraryContext, "db" | "now">,
+  userId: string,
+  reason: DeviceRevocationReason,
+) {
+  const ids = yield* checkStore("cancel outstanding device approvals", () => {
+    ctx.db
+      .update(devicePairings)
+      .set({ state: "denied", ownerId: null, libraryId: null })
+      .where(
+        and(
+          eq(devicePairings.ownerId, userId),
+          eq(devicePairings.state, "approved"),
+        ),
+      )
+      .run();
+    return liveGrantIds(ctx, eq(mcpGrants.userId, userId));
+  });
+  if (!ids.length) return 0;
+  const actor = yield* io("read paired device owner", () =>
+    accountActor(ctx.db, userId),
+  );
+  return yield* checkStore("revoke paired device grants", () =>
+    revokeGrants(ctx, ids, reason, actor),
+  );
+}, Effect.uninterruptible);
 
 export const PairedDevices = {
   tokenPrefix,
@@ -388,28 +423,7 @@ export const PairedDevices = {
     );
   },
 
-  /**
-   * Revoke every device of `userId`, as password changes and resets, second-factor resets,
-   * signing out everywhere and disabling the account do, and cancel approvals no device has
-   * collected yet. Returns how many devices were paired.
-   */
-  async revokeForUser(
-    ctx: Pick<LibraryContext, "db" | "now">,
-    userId: string,
-    reason: DeviceRevocationReason,
-  ) {
-    ctx.db
-      .update(devicePairings)
-      .set({ state: "denied", ownerId: null, libraryId: null })
-      .where(
-        and(
-          eq(devicePairings.ownerId, userId),
-          eq(devicePairings.state, "approved"),
-        ),
-      )
-      .run();
-    const ids = liveGrantIds(ctx, eq(mcpGrants.userId, userId));
-    if (!ids.length) return 0;
-    return revokeGrants(ctx, ids, reason, await accountActor(ctx.db, userId));
-  },
+  revokeForUserEffect,
+  revokeForUser: (...args: Parameters<typeof revokeForUserEffect>) =>
+    runLibrary(revokeForUserEffect(...args)),
 } as const;

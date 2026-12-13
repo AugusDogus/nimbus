@@ -1,3 +1,5 @@
+import * as Context from "effect/Context";
+import type { DriveFailure } from "./contracts/drive";
 import * as Effect from "effect/Effect";
 import * as Mutations from "./implementation/mutations";
 import { check, io } from "./implementation/drive";
@@ -162,6 +164,9 @@ export class FileLockedError extends TRPCError {
   }
 }
 
+export const isFileLocked = (error: unknown) =>
+  error instanceof FileLockedError;
+
 export type MutationCredentials = {
   userId: string;
   lockTokens?: readonly string[];
@@ -219,15 +224,30 @@ const sharingScope = (path: string): HeldScope => ({
   path: lockKey(path),
 });
 
+const mutationCheck = Context.Reference<Effect.Effect<void, DriveFailure>>(
+  "@nimbus/api/mutationCheck",
+  {
+    defaultValue: () =>
+      Effect.suspend(() => {
+        const verify = preconditions.getStore();
+        return verify ? io("check mutation precondition", verify) : Effect.void;
+      }),
+  },
+);
+
+export function withMutationPreconditionEffect<A, E, R>(
+  verify: Effect.Effect<void, DriveFailure>,
+  operation: Effect.Effect<A, E, R>,
+) {
+  return Effect.provideService(operation, mutationCheck, verify);
+}
+
 const coordinator: Mutations.Mutations["Service"] = {
   acquire: (scopes) =>
     io("acquire mutation scopes", () => state().scopes.acquire(scopes)),
   unlocked: (paths, credentials) =>
     check("check WebDAV locks", () => requireUnlocked(paths, credentials)),
-  precondition: Effect.suspend(() => {
-    const verify = preconditions.getStore();
-    return verify ? io("check mutation precondition", verify) : Effect.void;
-  }),
+  precondition: Effect.flatten(mutationCheck),
 };
 
 /**
@@ -235,12 +255,23 @@ const coordinator: Mutations.Mutations["Service"] = {
  * that settles changes rather than making them, such as recovering a crashed server's
  * unfinished ones.
  */
+export function withScopes<A, E, R>(
+  scopes: readonly [HeldScope, ...HeldScope[]],
+  operation: Effect.Effect<A, E, R>,
+) {
+  return Mutations.hold(scopes, operation).pipe(
+    Effect.provideService(Mutations.Mutations, coordinator),
+  );
+}
+
+export const withSharingPolicy = <A, E, R>(operation: Effect.Effect<A, E, R>) =>
+  withScopes([sharingScope("")], operation);
+
 function holdScopes<T>(
   scopes: readonly [HeldScope, ...HeldScope[]],
   operation: () => Promise<T>,
 ): Promise<T> {
-  return Mutations.hold(scopes, io("run scoped mutation", operation)).pipe(
-    Effect.provideService(Mutations.Mutations, coordinator),
+  return withScopes(scopes, io("run scoped mutation", operation)).pipe(
     Effect.mapError((error) => error.cause),
     Effect.runPromise,
   );

@@ -1,3 +1,6 @@
+import * as Effect from "effect/Effect";
+import { McpOAuth, mcpCall } from "@/server/implementation/mcp";
+import { runOAuth } from "@/server/mcp/oauth/run";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { McpScope } from "@nimbus/api/mcp-scope";
 import { z } from "zod";
@@ -11,7 +14,7 @@ import {
 import { signDownloadLink } from "@/server/mcp/download-link";
 import { UploadLink } from "@/server/mcp/upload-link";
 import { json } from "@/server/mcp/oauth/http";
-import { authenticateBearer } from "@/server/mcp/oauth/tokens";
+import { authenticateBearer } from "@/server/implementation/mcp-tokens";
 import {
   allowedOrigins,
   guardTransport,
@@ -93,46 +96,47 @@ const refuse = (decision: Extract<GuardDecision, { allowed: false }>) =>
   );
 
 /** Streamable HTTP MCP endpoint. Each request carries an access token from Nimbus's OAuth server. */
-const handle = (request: Request) =>
-  withMcp("request", async (oauth) => {
-    const transport = guardTransport(
-      request,
-      allowedOrigins(oauth.origin, process.env.BETTER_AUTH_TRUSTED_ORIGINS),
-    );
-    if (!transport.allowed) return refuse(transport);
-    const auth = await authenticateBearer(oauth, request);
-    if (auth.kind !== "authenticated") {
-      const limited = throttleAnonymous(request);
-      if (!limited.allowed) return refuse(limited);
-      const challenge = [
-        ...(auth.kind === "rejected"
-          ? [
-              `error="invalid_token"`,
-              `error_description=${quote(auth.message)}`,
-            ]
-          : []),
-        `resource_metadata=${quote(protectedResourceMetadataUrl(oauth.origin))}`,
-      ];
-      return json(
-        auth.kind === "rejected"
-          ? { error: "invalid_token", error_description: auth.message }
-          : {
-              error: "unauthorized",
-              error_description:
-                "Connect this client to Nimbus: it will open Nimbus in your browser to approve access.",
-            },
-        {
-          status: 401,
-          headers: { "WWW-Authenticate": `Bearer ${challenge.join(", ")}` },
-        },
-      );
-    }
-    const limited = throttleConnection(auth.grantId);
+const dispatch = Effect.fn("McpTransport.dispatch")(function* (
+  request: Request,
+  trusted: string | undefined,
+) {
+  const oauth = yield* McpOAuth;
+  const transport = guardTransport(
+    request,
+    allowedOrigins(oauth.origin, trusted),
+  );
+  if (!transport.allowed) return refuse(transport);
+  const auth = yield* authenticateBearer(oauth, request);
+  if (auth.kind !== "authenticated") {
+    const limited = throttleAnonymous(request, oauth.now());
     if (!limited.allowed) return refuse(limited);
-    const token =
-      /^Bearer +(\S+)/i.exec(request.headers.get("authorization") ?? "")?.[1] ??
-      "";
-    return handler.fetch(request, {
+    const challenge = [
+      ...(auth.kind === "rejected"
+        ? [`error="invalid_token"`, `error_description=${quote(auth.message)}`]
+        : []),
+      `resource_metadata=${quote(protectedResourceMetadataUrl(oauth.origin))}`,
+    ];
+    return json(
+      auth.kind === "rejected"
+        ? { error: "invalid_token", error_description: auth.message }
+        : {
+            error: "unauthorized",
+            error_description:
+              "Connect this client to Nimbus: it will open Nimbus in your browser to approve access.",
+          },
+      {
+        status: 401,
+        headers: { "WWW-Authenticate": `Bearer ${challenge.join(", ")}` },
+      },
+    );
+  }
+  const limited = throttleConnection(auth.grantId, oauth.now());
+  if (!limited.allowed) return refuse(limited);
+  const token =
+    /^Bearer +(\S+)/i.exec(request.headers.get("authorization") ?? "")?.[1] ??
+    "";
+  return yield* mcpCall("dispatch MCP request", () =>
+    handler.fetch(request, {
       authInfo: {
         token,
         clientId: auth.clientId,
@@ -141,7 +145,13 @@ const handle = (request: Request) =>
         resourceMetadataUrl: protectedResourceMetadataUrl(oauth.origin),
         extra: { userId: auth.userId, grantId: auth.grantId },
       },
-    });
-  });
+    }),
+  );
+});
+
+const handle = (request: Request) =>
+  withMcp("request", (oauth) =>
+    runOAuth(oauth, dispatch(request, process.env.BETTER_AUTH_TRUSTED_ORIGINS)),
+  );
 
 export { handle as DELETE, handle as GET, handle as POST };

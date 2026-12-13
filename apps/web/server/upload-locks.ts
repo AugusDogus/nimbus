@@ -1,5 +1,8 @@
 import { ERRORS, type Lock, type Locker } from "@tus/server";
-import { FileMutations } from "@nimbus/api/file-mutations";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import { DriveFailure, io } from "@nimbus/api/drive-runtime";
+import { FileMutations, withScopes } from "@nimbus/api/file-mutations";
 import type { HeldScope } from "@nimbus/api/path-locks";
 
 /**
@@ -29,19 +32,22 @@ async function acquire(id: string, signal: AbortSignal, timeoutMs: number) {
   const granted = FileMutations.acquireScopes([scope(id)]);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbort: () => void = () => undefined;
-  const given = await Promise.race([
-    granted,
-    new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), timeoutMs);
-      onAbort = () => resolve(null);
-      signal.addEventListener("abort", onAbort, { once: true });
-    }),
-  ]);
-  clearTimeout(timer);
-  signal.removeEventListener("abort", onAbort);
-  // Granted later after all: give it straight back.
-  if (given === null) void granted.then((late) => late());
-  return given;
+  try {
+    const given = await Promise.race([
+      granted,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+        onAbort = () => resolve(null);
+        signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+    // Granted later after all: give it straight back.
+    if (given === null) void granted.then((late) => late());
+    return given;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
+  }
 }
 
 function locker(timeoutMs = 30_000): (request: Request) => Locker {
@@ -69,6 +75,9 @@ function locker(timeoutMs = 30_000): (request: Request) => Locker {
 }
 
 /** Run `operation` holding upload `id`'s lock, as publishing a finished upload does. */
+const holdEffect = <A, E, R>(id: string, operation: Effect.Effect<A, E, R>) =>
+  withScopes([scope(id)], operation);
+
 const hold = <T>(id: string, operation: () => Promise<T>) =>
   FileMutations.holdScopes([scope(id)], operation);
 
@@ -81,21 +90,7 @@ const hold = <T>(id: string, operation: () => Promise<T>) =>
  * with nothing in between but promise steps. A lock the handler did not take over by the next
  * turn of the event loop, as when the hook failed after this, is released then.
  */
-async function holdThroughHandler<T>(
-  request: Request,
-  id: string,
-  operation: () => Promise<T>,
-  timeoutMs = 30_000,
-): Promise<T> {
-  const release = await acquire(id, request.signal, timeoutMs);
-  if (release === null) throw ERRORS.ERR_LOCK_TIMEOUT;
-  let result: T;
-  try {
-    result = await operation();
-  } catch (error) {
-    release();
-    throw error;
-  }
+function handOver(request: Request, id: string, release: () => void) {
   const held = handedOver.get(request) ?? new Map<string, () => void>();
   held.set(id, release);
   handedOver.set(request, held);
@@ -104,7 +99,54 @@ async function holdThroughHandler<T>(
     held.delete(id);
     release();
   }, 0);
-  return result;
 }
 
-export const UploadLocks = { locker, hold, holdThroughHandler } as const;
+const holdThroughHandlerEffect = Effect.fn("UploadLocks.holdThroughHandler")(
+  function* <A, E, R>(
+    request: Request,
+    id: string,
+    operation: Effect.Effect<A, E, R>,
+    timeoutMs = 30_000,
+  ) {
+    return yield* Effect.acquireUseRelease(
+      io("acquire tus HEAD lock", () => acquire(id, request.signal, timeoutMs)),
+      (release): Effect.Effect<A, DriveFailure | E, R> =>
+        release === null
+          ? new DriveFailure({
+              operation: "acquire tus HEAD lock",
+              cause: ERRORS.ERR_LOCK_TIMEOUT,
+            })
+          : Effect.uninterruptible(operation),
+      (release, exit) =>
+        Effect.sync(() => {
+          if (!release) return;
+          if (Exit.isFailure(exit)) release();
+          else handOver(request, id, release);
+        }),
+    );
+  },
+);
+
+const holdThroughHandler = <T>(
+  request: Request,
+  id: string,
+  operation: () => Promise<T>,
+  timeoutMs = 30_000,
+) =>
+  holdThroughHandlerEffect(
+    request,
+    id,
+    io("recover tus upload", operation),
+    timeoutMs,
+  ).pipe(
+    Effect.mapError((failure) => failure.cause),
+    Effect.runPromise,
+  );
+
+export const UploadLocks = {
+  locker,
+  hold,
+  holdEffect,
+  holdThroughHandler,
+  holdThroughHandlerEffect,
+} as const;

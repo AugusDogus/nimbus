@@ -1,6 +1,7 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Versions from "./implementation/versions";
-import { io } from "./implementation/drive";
+import { check, io } from "./implementation/drive";
 import type { FileVersion } from "./contracts/versions";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -170,13 +171,18 @@ async function removePayloads(
 }
 
 /** Remove the history at or under `location`, records and payloads. */
-async function discard(
+const discardEffect = Effect.fn("FileVersions.discard")(function* (
   store: FileVersionStore,
   dataRoot: string,
   location: string,
 ) {
-  await removePayloads(dataRoot, await store.removeAt(location));
-}
+  const records = yield* io("remove discarded version records", () =>
+    store.removeAt(location),
+  );
+  yield* io("delete discarded version content", () =>
+    removePayloads(dataRoot, records),
+  );
+}, Effect.uninterruptible);
 
 /** What committing content needs from the drive store: version records, and claims of vacant paths. */
 export type ContentDrive = Pick<
@@ -218,9 +224,7 @@ export function replaceContent(input: Versions.Replacement) {
       id: Effect.sync(() => randomUUID()),
       maxCount: versionRetention.maxCount,
       stat: io("stat version target", () => fileStats(target)),
-      claim: io("claim vacant path", () =>
-        VacantPath.claim(drive, { absolute: target, relative }),
-      ),
+      claim: VacantPath.claimEffect(drive, { absolute: target, relative }),
       publish: io("publish replacement", () =>
         DriveFile.renameChecked(incoming, target, dataRoot),
       ),
@@ -241,107 +245,119 @@ export function replaceContent(input: Versions.Replacement) {
 }
 
 /** History of the file at a drive path, newest first. */
-function history(store: FileVersionStore, relative: string) {
-  return store.list(relative);
-}
+const historyEffect = (store: FileVersionStore, relative: string) =>
+  io("list file versions", () => store.list(relative));
 
-/** A version of the file at a drive path, or null if it belongs to another file. */
-async function find(store: FileVersionStore, relative: string, id: string) {
-  const version = await store.get(id);
+const findEffect = Effect.fn("FileVersions.find")(function* (
+  store: FileVersionStore,
+  relative: string,
+  id: string,
+) {
+  const version = yield* io("find previous version", () => store.get(id));
   return version?.path === relative
     ? { version, payload: (dataRoot: string) => payloadPath(dataRoot, id) }
     : null;
-}
+});
 
-/**
- * Restore a version by replacing the live file with an independent copy of it
- * (a reflink where supported), which itself keeps the current content as a
- * version. The restored version stays in history.
- */
-async function restore({
-  drive,
-  dataRoot,
-  path: relative,
-  id,
-  archivedBy,
-}: {
-  drive: ContentDrive;
-  dataRoot: string;
-  path: string;
-  id: string;
-  archivedBy: string | null;
-}) {
-  const found = await find(drive.versions, relative, id);
+const restoreEffect = Effect.fn("FileVersions.restore")(function* (
+  input: Omit<Versions.Replacement, "incoming" | "now"> & { id: string },
+) {
+  const { drive, dataRoot, path: relative, id, archivedBy } = input;
+  const found = yield* findEffect(drive.versions, relative, id);
   if (!found) return { kind: "not-found" } as const;
-  // Staged where the file lives, which may be a folder mounted inside the drive.
-  const staging = await Staging.directoryFor(
-    dataRoot,
-    path.join(dataRoot, relative),
+  const staging = yield* io("find restore staging directory", () =>
+    Staging.directoryFor(dataRoot, path.join(dataRoot, relative)),
   );
-  const incoming = path.join(staging, `${randomUUID()}.restore`);
-  try {
-    // Never link: the live file must not share an inode with its own history.
-    await copyFile(
-      found.payload(dataRoot),
-      incoming,
-      constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
-    );
-    return await commitReplacement({
-      drive,
-      dataRoot,
-      path: relative,
-      incoming,
-      archivedBy,
-    });
-  } finally {
-    await rm(incoming, { force: true });
-  }
-}
+  return yield* Effect.acquireUseRelease(
+    check("allocate restore path", () =>
+      path.join(staging, `${randomUUID()}.restore`),
+    ),
+    (incoming) =>
+      // The live file must have its own inode even when cloning is unsupported.
+      io("stage saved version", () =>
+        copyFile(
+          found.payload(dataRoot),
+          incoming,
+          constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
+        ),
+      ).pipe(
+        Effect.andThen(
+          replaceContent({
+            drive,
+            dataRoot,
+            path: relative,
+            incoming,
+            archivedBy,
+          }),
+        ),
+        Effect.uninterruptible,
+      ),
+    (incoming) =>
+      io("remove restore staging file", () => rm(incoming, { force: true })),
+  );
+});
 
-/**
- * Remove versions past the age limit, and payloads left without a record by an
- * interrupted save or a discarded record once they are a day old.
- */
-async function cleanup(
+const cleanupEffect = Effect.fn("FileVersions.cleanup")(function* (
   store: FileVersionStore,
   dataRoot: string,
-  now = Date.now(),
+  at?: number,
 ) {
-  const expired = await store.archivedBefore(now - versionRetention.maxAgeMs);
-  if (expired.length)
-    await removePayloads(
-      dataRoot,
-      await store.remove(expired.map((version) => version.id)),
+  const now = at ?? (yield* Clock.currentTimeMillis);
+  const expired = yield* io("find expired versions", () =>
+    store.archivedBefore(now - versionRetention.maxAgeMs),
+  );
+  if (expired.length) {
+    const removed = yield* io("remove expired records", () =>
+      store.remove(expired.map((version) => version.id)),
     );
-  let shards;
-  try {
-    shards = await readdir(versionsDirectory(dataRoot));
-  } catch (error) {
-    if (isFsError(error, "ENOENT")) return;
-    throw error;
+    yield* io("remove expired payloads", () =>
+      removePayloads(dataRoot, removed),
+    );
   }
+  const shards = yield* io("list version shards", () =>
+    readdir(versionsDirectory(dataRoot)),
+  ).pipe(
+    Effect.catchIf(
+      ({ cause }) => isFsError(cause, "ENOENT"),
+      () => Effect.succeed([]),
+    ),
+  );
   for (const shard of shards) {
     const directory = path.join(versionsDirectory(dataRoot), shard);
-    const ids = (await readdir(directory)).filter((id) =>
-      /^[a-f0-9-]{36}$/.test(id),
+    const entries = yield* io("list version payloads", () =>
+      readdir(directory),
     );
-    const known = await store.existing(ids);
+    const ids = entries.filter((id) => /^[a-f0-9-]{36}$/.test(id));
+    const known = yield* io("check version records", () => store.existing(ids));
     for (const id of ids) {
       if (known.has(id)) continue;
       const file = path.join(directory, id);
       // ctime moves when the payload is linked or written, unlike mtime.
-      if ((await lstat(file)).ctimeMs < now - 24 * 60 * 60 * 1000)
-        await rm(file, { force: true });
+      const stats = yield* io("inspect orphaned payload", () => lstat(file));
+      if (stats.ctimeMs < now - 24 * 60 * 60 * 1000)
+        yield* io("remove orphaned payload", () => rm(file, { force: true }));
     }
   }
-}
+});
+
+const adapter =
+  <T extends unknown[], A, E extends Parameters<typeof driveError>[0]>(
+    operation: (...args: T) => Effect.Effect<A, E>,
+  ) =>
+  (...args: T) =>
+    operation(...args).pipe(Effect.mapError(driveError), Effect.runPromise);
 
 export const FileVersions = {
   trashLocation,
   commitReplacement,
-  history,
-  find,
-  restore,
-  discard,
-  cleanup,
+  historyEffect,
+  history: adapter(historyEffect),
+  findEffect,
+  find: adapter(findEffect),
+  restoreEffect,
+  restore: adapter(restoreEffect),
+  discardEffect,
+  discard: adapter(discardEffect),
+  cleanupEffect,
+  cleanup: adapter(cleanupEffect),
 } as const;

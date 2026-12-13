@@ -2,7 +2,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import path from "node:path";
-import { TRPCError } from "@trpc/server";
+import * as Effect from "effect/Effect";
+import * as Context from "effect/Context";
+import { previewPromise } from "./preview-runtime";
+import * as ManagedRuntime from "effect/ManagedRuntime";
+import { driveError, io } from "@nimbus/api/drive-runtime";
+import { ThumbnailRenderFailure } from "./contracts/thumbnail";
+import { makeLimiter } from "./implementation/preview-jobs";
+import { layer, Thumbnails } from "./implementation/thumbnails";
 import { isFsError } from "@nimbus/api/safe-path";
 import type { FileKind } from "@/lib/file-kind";
 import { THUMBNAIL_SIZE } from "@/lib/thumbnail-kind";
@@ -18,9 +25,7 @@ export type ThumbnailSource = {
   kind: FileKind;
 };
 
-export type ThumbnailResult =
-  | { type: "ready"; body: Uint8Array }
-  | { type: "unavailable" };
+export type { ThumbnailResult } from "./contracts/thumbnail";
 
 /** Produces a WebP thumbnail. Abort means every requester left: stop work. */
 export type ThumbnailRenderer = (
@@ -38,9 +43,6 @@ export { THUMBNAIL_SIZE };
 const formatVersion = (kind: FileKind) => (kind.type === "video" ? 2 : 1);
 // Matches the decoded-pixel bound used before this module; about 160 MB of RGBA.
 export const MAX_INPUT_PIXELS = 40_000_000;
-/** How long a file whose render timed out shows its generic icon before one more try. */
-const timeoutRetryMs = 10 * 60 * 1000;
-
 /** Content-addressed: changes whenever the file's path, mtime or size do. */
 export function thumbnailTag(
   source: Pick<ThumbnailSource, "relative" | "mtimeMs" | "size" | "kind">,
@@ -117,61 +119,30 @@ export function decodeError(reply: DecodeReply) {
 export const imageRenderer: ThumbnailRenderer = (absolute, signal) =>
   finishThumbnail(absolute, signal);
 
-type Job = {
-  waiters: number;
-  controller: AbortController;
-  promise: Promise<ThumbnailResult>;
-};
-
-function abortError() {
-  return new DOMException("The thumbnail request was cancelled.", "AbortError");
-}
-
-/**
- * Runs at most `limit` tasks at once and keeps at most `maxQueued` waiting, refusing more with
- * `busy`. Queued tasks whose signal aborts leave the queue without running.
- */
+/** Promise boundary for callers that still submit native tasks. */
 export function createLimiter(limit: number, maxQueued: number, busy: string) {
-  let running = 0;
-  const queue: { start: () => void; signal: AbortSignal }[] = [];
-  // The slot is taken here, before the waiter resumes, so one finished task
-  // cannot release more waiters than there are free slots.
-  const next = () => {
-    while (running < limit && queue.length) {
-      const item = queue.shift();
-      if (item && !item.signal.aborted) {
-        running++;
-        item.start();
-      }
-    }
-  };
-  return async <T>(task: () => Promise<T>, signal: AbortSignal) => {
-    if (signal.aborted) throw abortError();
-    if (running >= limit) {
-      if (queue.length >= maxQueued)
-        throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: busy });
-      await new Promise<void>((resolve, reject) => {
-        const item = { start: resolve, signal };
-        queue.push(item);
-        signal.addEventListener(
-          "abort",
-          () => {
-            const index = queue.indexOf(item);
-            if (index >= 0) queue.splice(index, 1);
-            reject(abortError());
-          },
-          { once: true },
-        );
-      });
-    } else running++;
-    try {
-      return await task();
-    } finally {
-      running--;
-      next();
-    }
-  };
+  const admit = makeLimiter(limit, maxQueued, busy);
+  return <T>(task: () => Promise<T>, signal: AbortSignal) =>
+    admit(io("run limited task", task), signal).pipe(
+      Effect.mapError(driveError),
+      Effect.runPromise,
+    );
 }
+
+const renderer = (render: ThumbnailRenderer) => (absolute: string) =>
+  Effect.tryPromise({
+    try: (signal) => render(absolute, signal),
+    catch: (cause) =>
+      new ThumbnailRenderFailure({
+        kind:
+          cause instanceof ThumbnailTimeout
+            ? "timeout"
+            : cause instanceof ThumbnailMissing
+              ? "missing"
+              : "failed",
+        cause,
+      }),
+  });
 
 export function createThumbnailer({
   cacheDirectory,
@@ -184,143 +155,100 @@ export function createThumbnailer({
   concurrency?: number;
   maxQueued?: number;
 }) {
-  const limit = createLimiter(
-    concurrency,
-    maxQueued,
-    "Thumbnails are still being generated for other files. They will load when you scroll back or refresh.",
-  );
-  const jobs = new Map<string, Job>();
+  const optional = <A>(operation: string, read: () => Promise<A>) =>
+    io(operation, read).pipe(
+      Effect.catchTags({
+        DriveFailure: (error) =>
+          isFsError(error.cause, "ENOENT") ? Effect.succeed(null) : error,
+      }),
+    );
+  const timeoutFile = (tag: string) =>
+    path.join(cacheDirectory, `${tag}.timeout`);
 
-  async function readCached(tag: string): Promise<ThumbnailResult | null> {
-    try {
-      return {
-        type: "ready",
-        body: new Uint8Array(
-          await readFile(path.join(cacheDirectory, `${tag}.webp`)),
-        ),
-      };
-    } catch (error) {
-      if (!isFsError(error, "ENOENT")) throw error;
-    }
-    try {
-      await readFile(path.join(cacheDirectory, `${tag}.failed`));
-      return { type: "unavailable" };
-    } catch (error) {
-      if (!isFsError(error, "ENOENT")) throw error;
-    }
-    // A recent timeout: wait before trying again, so a busy server is not loaded further.
-    const timedOut = await timedOutAt(tag);
-    if (timedOut !== null && Date.now() - timedOut < timeoutRetryMs)
-      return { type: "unavailable" };
-    return null;
-  }
-
-  async function timedOutAt(tag: string) {
-    try {
-      return (await stat(path.join(cacheDirectory, `${tag}.timeout`))).mtimeMs;
-    } catch (error) {
-      if (isFsError(error, "ENOENT")) return null;
-      throw error;
-    }
-  }
-
-  async function store(filename: string, body: Uint8Array) {
-    await mkdir(cacheDirectory, { recursive: true });
+  const store = Effect.fn("ThumbnailCache.store")(function* (
+    filename: string,
+    body: Uint8Array,
+  ) {
+    yield* io("create thumbnail cache", () =>
+      mkdir(cacheDirectory, { recursive: true }),
+    );
     const temporary = path.join(cacheDirectory, `${randomUUID()}.tmp`);
-    try {
-      await writeFile(temporary, body);
-      await rename(temporary, path.join(cacheDirectory, filename));
-    } finally {
-      await rm(temporary, { force: true });
-    }
-  }
+    yield* Effect.acquireUseRelease(
+      Effect.succeed(temporary),
+      (file) =>
+        io("write temporary thumbnail", () => writeFile(file, body)).pipe(
+          Effect.andThen(
+            io("publish thumbnail", () =>
+              rename(file, path.join(cacheDirectory, filename)),
+            ),
+          ),
+        ),
+      (file) =>
+        io("remove temporary thumbnail", () => rm(file, { force: true })),
+    );
+  }, Effect.uninterruptible);
 
-  async function generate(
+  const runtime = ManagedRuntime.make(
+    layer(
+      {
+        read: (filename) =>
+          optional(
+            "read cached thumbnail",
+            async () =>
+              new Uint8Array(
+                await readFile(path.join(cacheDirectory, filename)),
+              ),
+          ),
+        timedOutAt: (tag) =>
+          optional(
+            "read thumbnail timeout",
+            async () => (await stat(timeoutFile(tag))).mtimeMs,
+          ),
+        store,
+        clearTimeout: (tag) =>
+          io("clear thumbnail timeout", () =>
+            rm(timeoutFile(tag), { force: true }),
+          ),
+      },
+      concurrency,
+      maxQueued,
+    ),
+  );
+  const renders = new Map<ThumbnailRenderer, ReturnType<typeof renderer>>();
+  for (const render of Object.values(renderers))
+    if (render) renders.set(render, renderer(render));
+
+  const getEffect = Effect.fn("Thumbnailer.get")(function* (
     source: ThumbnailSource,
-    tag: string,
-    render: ThumbnailRenderer,
     signal: AbortSignal,
-  ): Promise<ThumbnailResult> {
-    return limit(async () => {
-      let body: Uint8Array;
-      try {
-        body = await render(source.absolute, signal);
-      } catch (error) {
-        if (signal.aborted) throw abortError();
-        if (
-          error instanceof ThumbnailTimeout &&
-          (await timedOutAt(tag)) === null
-        ) {
-          console.warn(
-            `Nimbus ran out of time creating a thumbnail for "${source.relative}". It will try again in ${timeoutRetryMs / 60_000} minutes; a generic icon is shown meanwhile.`,
-          );
-          await store(`${tag}.timeout`, new Uint8Array());
-          return { type: "unavailable" };
-        }
-        // Corrupt or hostile input, or a second timeout: remember it until the file changes.
-        if (!(error instanceof ThumbnailMissing))
-          console.warn(
-            `Nimbus could not create a thumbnail for "${source.relative}". The file is unchanged; a generic icon is shown instead.`,
-            error,
-          );
-        await store(`${tag}.failed`, new Uint8Array());
-        return { type: "unavailable" };
-      }
-      await store(`${tag}.webp`, body);
-      await rm(path.join(cacheDirectory, `${tag}.timeout`), { force: true });
-      return { type: "ready", body };
-    }, signal);
-  }
-
+  ) {
+    const kind = source.kind.type;
+    const render =
+      kind === "audio" ||
+      kind === "image" ||
+      kind === "pdf" ||
+      kind === "video" ||
+      kind === "office"
+        ? renderers[kind]
+        : source.kind.type === "unplayable" && source.kind.media === "video"
+          ? renderers.video
+          : undefined;
+    const draw = render && renders.get(render);
+    if (!draw) return { type: "unavailable" } as const;
+    const service = Context.get(yield* runtime.contextEffect, Thumbnails);
+    return yield* service.get(
+      {
+        tag: thumbnailTag(source),
+        relative: source.relative,
+        absolute: source.absolute,
+        render: draw,
+      },
+      signal,
+    );
+  });
   return {
-    async get(
-      source: ThumbnailSource,
-      signal: AbortSignal,
-    ): Promise<ThumbnailResult> {
-      const kind = source.kind.type;
-      const render =
-        kind === "audio" ||
-        kind === "image" ||
-        kind === "pdf" ||
-        kind === "video" ||
-        kind === "office"
-          ? renderers[kind]
-          : source.kind.type === "unplayable" && source.kind.media === "video"
-            ? renderers.video
-            : undefined;
-      if (!render) return { type: "unavailable" };
-      const tag = thumbnailTag(source);
-      const cached = await readCached(tag);
-      if (cached) return cached;
-      let job = jobs.get(tag);
-      if (!job) {
-        const controller = new AbortController();
-        const promise = generate(source, tag, render, controller.signal);
-        const created: Job = { waiters: 0, controller, promise };
-        void promise.then(
-          () => jobs.delete(tag),
-          () => jobs.delete(tag),
-        );
-        jobs.set(tag, created);
-        job = created;
-      }
-      const current = job;
-      current.waiters++;
-      const leave = () => {
-        current.waiters--;
-        if (current.waiters === 0) current.controller.abort();
-      };
-      return new Promise<ThumbnailResult>((resolve, reject) => {
-        const onAbort = () => {
-          leave();
-          reject(abortError());
-        };
-        if (signal.aborted) return onAbort();
-        signal.addEventListener("abort", onAbort, { once: true });
-        current.promise
-          .then(resolve, reject)
-          .finally(() => signal.removeEventListener("abort", onAbort));
-      });
-    },
+    getEffect,
+    get: previewPromise(getEffect),
+    close: () => runtime.dispose(),
   };
 }

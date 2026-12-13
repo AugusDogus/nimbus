@@ -3,7 +3,7 @@ import { recordAudit } from "@nimbus/api/audit";
 import { LinkPasswordAttempts } from "./link-password-attempts";
 import { UnlockCookie } from "./unlock-cookie";
 
-export { sharedTarget } from "./shared-target";
+export { sharedTarget, sharedTargetEffect } from "./shared-target";
 
 export { getPublicShare } from "./link-access";
 

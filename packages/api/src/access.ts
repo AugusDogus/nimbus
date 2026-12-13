@@ -1,8 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Accounts from "./implementation/access";
-import { driveError } from "./drive-runtime";
-import { TRPCError } from "@trpc/server";
-import type { DriveStore, DriveUser, Grant, Permission } from "./drive-store";
+import { driveError, io, type DriveFailure } from "./drive-runtime";
+import type { DriveUser, Grant, Permission } from "./drive-store";
 
 const rank = { read: 1, write: 2, admin: 3 } as const;
 
@@ -48,23 +47,29 @@ export const canAccess = (
 ) => rankAt(indexGrants(grants), requested) >= rank[required];
 
 /** One grant cache per store. A new epoch invalidates grants, group changes and bans together. */
-const accounts = new WeakMap<DriveStore, ReturnType<typeof Accounts.make>>();
+type AccessStore = Parameters<typeof Accounts.make>[0];
+const accounts = new WeakMap<AccessStore, ReturnType<typeof Accounts.make>>();
 
 export function lookupAccess(
-  store: DriveStore,
+  store: AccessStore,
   userId: string,
-  epochRead?: Promise<number>,
+  epochRead?: Promise<number> | Effect.Effect<number, DriveFailure>,
 ) {
   let account = accounts.get(store);
   if (!account) {
     account = Accounts.make(store, accessFor);
     accounts.set(store, account);
   }
-  return account.lookup(userId, epochRead);
+  return account.lookup(
+    userId,
+    epochRead && !Effect.isEffect(epochRead)
+      ? io("read access epoch", () => epochRead)
+      : epochRead,
+  );
 }
 
 export const getAccess = (
-  store: DriveStore,
+  store: AccessStore,
   userId: string,
   epochRead?: Promise<number>,
 ) =>
@@ -93,11 +98,7 @@ export function accessFor(user: DriveUser, grants: Grant[]) {
         throw driveError(Accounts.denied(permission));
     },
     requireAdmin() {
-      if (!isAdmin)
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message: "Only server administrators can manage users and groups.",
-        });
+      if (!isAdmin) throw driveError(Accounts.adminDenied());
     },
   };
 }

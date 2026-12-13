@@ -1,29 +1,21 @@
-import type { Server } from "@tus/server";
-import { httpDriveStore, httpError, requestAccess } from "@/server/http-files";
+import {
+  httpDriveStore,
+  requestAccessEffect,
+  serveHttp,
+} from "@/server/http-files";
 import { tusFailure } from "@/server/tus-failure";
-import { uploadStaging } from "@/server/upload-publish";
-import { createUploadServer } from "./upload-server";
+import { uploadHandler } from "@/server/upload-publish";
+import { signedInServer } from "./upload-server";
 
-let server: Server | undefined;
-
-async function getServer() {
-  if (server) return server;
-  server = createUploadServer({
-    store: await uploadStaging(),
+const handle = uploadHandler((store) =>
+  signedInServer({
+    store,
     drive: httpDriveStore,
-    access: requestAccess,
+    access: requestAccessEffect,
     fail: tusFailure,
-  });
-  return server;
-}
-
-async function handler(request: Request) {
-  try {
-    return await (await getServer()).handleWeb(request);
-  } catch (error) {
-    return httpError(error);
-  }
-}
+  }),
+);
+const handler = (request: Request) => serveHttp(handle(request));
 export const POST = handler;
 export const PATCH = handler;
 export const DELETE = handler;

@@ -1,3 +1,4 @@
+import { createEventQueue } from "./event-queue";
 import { z } from "zod";
 import {
   permissionSchema,
@@ -77,34 +78,12 @@ export type RecordedActivity = {
 /** Writes a batch. Installed by the server; until then events wait in memory. */
 export type ActivitySink = (events: RecordedActivity[]) => Promise<void>;
 
-type ActivityState = {
-  sink: ActivitySink | null;
-  queue: RecordedActivity[];
-  timer: ReturnType<typeof setTimeout> | null;
-  flushing: Promise<void> | null;
-};
-
-const state: ActivityState = {
-  sink: null,
-  queue: [],
-  timer: null,
-  flushing: null,
-};
-
-const flushDelayMs = 250;
-const retryDelayMs = 5_000;
-/** Events per write: one SQLite transaction each, short enough not to stall other requests. */
-const maxBatch = 500;
 const maxQueued = 100_000;
-
-function schedule(delay = flushDelayMs) {
-  if (state.timer || !state.sink) return;
-  state.timer = setTimeout(() => {
-    state.timer = null;
-    void flushActivity();
-  }, delay);
-  state.timer.unref?.();
-}
+const queue = createEventQueue<RecordedActivity>(
+  "file activity",
+  maxQueued,
+  500,
+);
 
 /**
  * Queue an event for the item now at `path`. Never waits for storage and never throws, so an
@@ -113,66 +92,18 @@ function schedule(delay = flushDelayMs) {
  */
 function record(path: string, actor: ActivityActor, activity: FileActivity) {
   if (!path) return;
-  if (state.queue.length >= maxQueued) {
+  if (!queue.append({ path, actor, activity, at: Date.now() }))
     console.error(
       `Nimbus file activity queue is full (${maxQueued} events). Dropping "${activity.action}" for one item; its history will miss this change. Check that the database is writable; queued events are kept.`,
     );
-    return;
-  }
-  state.queue.push({ path, actor, activity, at: Date.now() });
-  schedule();
 }
 
-/**
- * Take every queued event, for a transaction to write before it moves records by path. A
- * transaction that fails gives them back with `giveBack`.
- */
-function take(): RecordedActivity[] {
-  return state.queue.splice(0, state.queue.length);
-}
-
-function giveBack(events: readonly RecordedActivity[]) {
-  if (!events.length) return;
-  state.queue.unshift(...events);
-  schedule();
-}
-
-/** Write every queued event now: before a history is read, at shutdown, and in tests. */
-export async function flushActivity(): Promise<void> {
-  if (state.flushing) await state.flushing;
-  const sink = state.sink;
-  if (!sink || state.queue.length === 0) return;
-  const batch = state.queue.splice(0, maxBatch);
-  let failed = false;
-  state.flushing = sink(batch)
-    .catch((error: unknown) => {
-      failed = true;
-      state.queue.unshift(...batch);
-      console.error(
-        `Nimbus could not write ${batch.length} file activity events. They stay queued and will be retried in ${retryDelayMs / 1000} seconds.`,
-        error,
-      );
-    })
-    .finally(() => {
-      state.flushing = null;
-    });
-  await state.flushing;
-  if (failed) schedule(retryDelayMs);
-  else if (state.queue.length > 0) await flushActivity();
-}
-
-/** Install the persistent writer. Events recorded before installation are kept. */
-export function setActivitySink(sink: ActivitySink | null) {
-  state.sink = sink;
-  if (sink && state.queue.length > 0) schedule();
-}
-
-/** Clear queued events and the installed sink. Tests only. */
-export function resetActivityForTest() {
-  if (state.timer) clearTimeout(state.timer);
-  state.timer = null;
-  state.queue.length = 0;
-  state.sink = null;
-}
-
-export const FileActivityQueue = { record, take, giveBack } as const;
+export const flushActivityEffect = queue.flushEffect;
+export const flushActivity = queue.flush;
+export const setActivitySink = queue.install;
+export const resetActivityForTest = queue.reset;
+export const FileActivityQueue = {
+  record,
+  take: queue.take,
+  giveBack: queue.giveBack,
+} as const;

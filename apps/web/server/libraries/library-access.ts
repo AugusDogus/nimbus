@@ -1,6 +1,18 @@
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import {
+  check,
+  io,
+  resolve,
+  DriveFailure,
+  driveError,
+} from "@nimbus/api/drive-runtime";
+import { DeviceRefusal } from "../contracts/library";
+import * as Read from "../implementation/library-access";
+import { deviceResult, runLibrary } from "./library-run";
 import { and, eq, isNull } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { getAccess, type Access } from "@nimbus/api/access";
+import { lookupAccess, type Access } from "@nimbus/api/access";
 import type { DriveStore } from "@nimbus/api/drive-store";
 import { Homes } from "@nimbus/api/homes";
 import { DriveFile, type OpenedDriveFile } from "@nimbus/api/drive-file";
@@ -10,7 +22,7 @@ import {
   isWithinPath,
   lexicalSafePath,
   isPathError,
-  resolveSafePath,
+  driveLayer,
 } from "@nimbus/api/safe-path";
 import { libraries, libraryItems } from "../db/library-schema";
 import { HardLinks } from "./hard-links";
@@ -62,12 +74,6 @@ export type ScopeResult<T> =
 
 const itemIdPattern = /^itm_[A-Za-z0-9_-]{10,64}$/;
 
-const revoked: LibraryApiError = {
-  code: "token_revoked",
-  message:
-    "This device's library or account is no longer available. Pair the device again.",
-};
-
 const notFound: LibraryApiError = {
   code: "item_not_found",
   message:
@@ -115,12 +121,10 @@ function canonical(path: string) {
 }
 
 /** Open the regular file at `path`, a checked drive path, or null when it is not one. */
-async function openRegular(path: string) {
+async function openRegular(absolute: string) {
   let opened: OpenedDriveFile;
   try {
-    opened = await DriveFile.openForReading(
-      (await resolveSafePath(path)).absolute,
-    );
+    opened = await DriveFile.openForReading(absolute);
   } catch (error) {
     // A file the server may not open answers as one that is not there, so a device cannot
     // tell the two apart.
@@ -151,15 +155,15 @@ async function openRegular(path: string) {
  * none lies in another account's home. Checked on every use, as configuration can change after
  * a library is made, such as the folder for homes.
  */
-async function serving(
+const serving = Effect.fn("LibraryAccess.serving")(function* (
   store: DriveStore,
   owner: Access,
   configured: readonly string[],
 ) {
-  const containers = await Homes.containers(store);
-  const others = (await store.listHomes()).filter(
-    (home) => home.userId !== owner.user.id,
-  );
+  const containers = yield* Homes.containersEffect(store);
+  const others = (yield* io("list home folders", () =>
+    store.listHomes(),
+  )).filter((home) => home.userId !== owner.user.id);
   return configured.filter(
     (folder) =>
       owner.can(folder, "admin") &&
@@ -169,9 +173,130 @@ async function serving(
           Homes.covers(folder, home.path) || Homes.covers(home.path, folder),
       ),
   );
+});
+
+type ReadContext = Pick<LibraryContext, "db" | "drive">;
+
+const readerLayer = (ctx: ReadContext) =>
+  Layer.succeed(Read.LibraryReader, {
+    library: (id, ownerId) =>
+      check("read library", () =>
+        ctx.db
+          .select({
+            id: libraries.id,
+            ownerId: libraries.ownerId,
+            title: libraries.title,
+            updatedAt: libraries.updatedAt,
+            catalogChangedAt: libraries.catalogChangedAt,
+          })
+          .from(libraries)
+          .where(
+            and(
+              eq(libraries.id, id),
+              ownerId === undefined
+                ? undefined
+                : eq(libraries.ownerId, ownerId),
+            ),
+          )
+          .get(),
+      ),
+    owner: (id) =>
+      lookupAccess(ctx.drive, id).pipe(
+        Effect.catchTags({
+          DriveRefusal: (failure) =>
+            failure.code === "UNAUTHORIZED"
+              ? Effect.succeed(null)
+              : new DriveFailure({
+                  operation: "look up library owner",
+                  cause: driveError(failure),
+                }),
+        }),
+      ),
+    folders: (id) =>
+      check("read library folders", () => Libraries.folders(ctx, id)),
+    serving: (owner, configured) => serving(ctx.drive, owner, configured),
+    confined,
+  });
+
+const target = (ctx: ReadContext, id: string) =>
+  Read.targetOf(id).pipe(Effect.provide(readerLayer(ctx)));
+const scopeOf = (ctx: ReadContext, device: PairedDevice) =>
+  Read.forDevice(device).pipe(Effect.provide(readerLayer(ctx)));
+
+/**
+ * Whether `path`, a stored drive path, is a library item readable through `scope`: inside a
+ * serving folder, readable by the owner and not hidden below its folder.
+ */
+function reaches(scope: LibraryScope, path: string) {
+  const relative = canonical(path);
+  if (relative === null) return false;
+  const folder = scope.folders.find((candidate) =>
+    isWithinPath(candidate, relative),
+  );
+  if (folder === undefined || folder === relative) return false;
+  return (
+    !relative
+      .slice(folder.length + 1)
+      .split("/")
+      .some((segment) => segment.startsWith(".")) &&
+    scope.access.can(relative, "read")
+  );
 }
 
+/** The item `itemId` of the scope's library, when the scope reaches it. */
+function resolveItem(
+  ctx: Pick<LibraryContext, "db">,
+  scope: LibraryScope,
+  itemId: string,
+): ScopeResult<LibraryItem> {
+  if (!itemIdPattern.test(itemId)) return { ok: false, error: notFound };
+  const [item] = ctx.db
+    .select()
+    .from(libraryItems)
+    .where(
+      and(
+        eq(libraryItems.id, itemId),
+        eq(libraryItems.libraryId, scope.library.id),
+        // A tombstone of a file that went missing answers as any unknown id does.
+        isNull(libraryItems.missingSince),
+      ),
+    )
+    .all();
+  if (!item || !reaches(scope, item.path))
+    return { ok: false, error: notFound };
+  return { ok: true, value: item };
+}
+
+const openItem = Effect.fn("LibraryAccess.open")(function* (
+  ctx: Pick<LibraryContext, "db">,
+  scope: LibraryScope,
+  itemId: string,
+) {
+  const item = yield* check("resolve library item", () =>
+    resolveItem(ctx, scope, itemId),
+  );
+  if (!item.ok) return yield* new DeviceRefusal({ error: item.error });
+  const file = yield* resolve(item.value.path).pipe(
+    Effect.provide(driveLayer),
+    Effect.flatMap(({ absolute }) =>
+      io("open library file", () => openRegular(absolute)),
+    ),
+    Effect.catchTags({
+      PathError: () => Effect.succeed(null),
+      DriveFailure: (failure) =>
+        isFsError(failure.cause, "EACCES") || isFsError(failure.cause, "EPERM")
+          ? Effect.succeed(null)
+          : failure,
+    }),
+  );
+  if (!file) return yield* new DeviceRefusal({ error: notFound });
+  return { item: item.value, opened: file };
+});
+
 export const LibraryAccess = {
+  target,
+  scopeOf,
+  openItem,
   confined,
 
   /**
@@ -197,128 +322,25 @@ export const LibraryAccess = {
   }),
 
   /** The catalog of library `libraryId` as its devices would see it now, for background passes. */
-  async targetOf(
-    ctx: Pick<LibraryContext, "db" | "drive">,
-    libraryId: string,
-  ): Promise<CatalogTarget> {
-    const [library] = ctx.db
-      .select({ ownerId: libraries.ownerId })
-      .from(libraries)
-      .where(eq(libraries.id, libraryId))
-      .all();
-    const configured = Libraries.folders(ctx, libraryId);
-    if (!library) return { folders: [] };
-    try {
-      const owner = await getAccess(ctx.drive, library.ownerId);
-      return { folders: await serving(ctx.drive, owner, configured) };
-    } catch (error) {
-      if (isApiError(error, "UNAUTHORIZED")) return { folders: [] };
-      throw error;
-    }
-  },
+  targetOf: (ctx: ReadContext, id: string): Promise<CatalogTarget> =>
+    runLibrary(target(ctx, id)),
 
-  /** The scope of `device`'s library as of now, or why the device may not use it. */
-  async forDevice(
-    ctx: Pick<LibraryContext, "db" | "drive">,
+  forDevice: (
+    ctx: ReadContext,
     device: PairedDevice,
-  ): Promise<ScopeResult<LibraryScope>> {
-    const [library] = ctx.db
-      .select({
-        id: libraries.id,
-        title: libraries.title,
-        updatedAt: libraries.updatedAt,
-        catalogChangedAt: libraries.catalogChangedAt,
-      })
-      .from(libraries)
-      .where(
-        and(
-          eq(libraries.id, device.libraryId),
-          eq(libraries.ownerId, device.ownerId),
-        ),
-      )
-      .all();
-    if (!library) return { ok: false, error: revoked };
-    let owner: Access;
-    try {
-      owner = await getAccess(ctx.drive, device.ownerId);
-    } catch (error) {
-      // A disabled or removed account.
-      if (isApiError(error, "UNAUTHORIZED"))
-        return { ok: false, error: revoked };
-      throw error;
-    }
-    const configured = Libraries.folders(ctx, library.id);
-    const folders = await serving(ctx.drive, owner, configured);
-    return {
-      ok: true,
-      value: {
-        device,
-        library,
-        folders,
-        access: confined(owner, folders),
-      },
-    };
-  },
+  ): Promise<ScopeResult<LibraryScope>> => deviceResult(scopeOf(ctx, device)),
 
-  /**
-   * Whether `path`, a stored drive path, is a library item readable through `scope`: inside a
-   * serving folder, readable by the owner and not hidden below its folder.
-   */
-  reaches(scope: LibraryScope, path: string) {
-    const relative = canonical(path);
-    if (relative === null) return false;
-    const folder = scope.folders.find((candidate) =>
-      isWithinPath(candidate, relative),
-    );
-    if (folder === undefined || folder === relative) return false;
-    return (
-      !relative
-        .slice(folder.length + 1)
-        .split("/")
-        .some((segment) => segment.startsWith(".")) &&
-      scope.access.can(relative, "read")
-    );
-  },
-
-  /** The item `itemId` of the scope's library, when the scope reaches it. */
-  resolve(
-    ctx: Pick<LibraryContext, "db">,
-    scope: LibraryScope,
-    itemId: string,
-  ): ScopeResult<LibraryItem> {
-    if (!itemIdPattern.test(itemId)) return { ok: false, error: notFound };
-    const [item] = ctx.db
-      .select()
-      .from(libraryItems)
-      .where(
-        and(
-          eq(libraryItems.id, itemId),
-          eq(libraryItems.libraryId, scope.library.id),
-          // A tombstone of a file that went missing answers as any unknown id does.
-          isNull(libraryItems.missingSince),
-        ),
-      )
-      .all();
-    if (!item || !LibraryAccess.reaches(scope, item.path))
-      return { ok: false, error: notFound };
-    return { ok: true, value: item };
-  },
-
+  reaches,
+  resolve: resolveItem,
   /**
    * Open item `itemId` for reading through `scope`: resolved as above, then opened without
    * following symbolic links anywhere on its path and checked to be a regular file. The caller
    * closes the handle.
    */
-  async open(
+  open: (
     ctx: Pick<LibraryContext, "db">,
     scope: LibraryScope,
     itemId: string,
-  ): Promise<ScopeResult<{ item: LibraryItem; opened: OpenedDriveFile }>> {
-    const resolved = LibraryAccess.resolve(ctx, scope, itemId);
-    if (!resolved.ok) return resolved;
-    const opened = await openRegular(resolved.value.path);
-    return opened
-      ? { ok: true, value: { item: resolved.value, opened } }
-      : { ok: false, error: notFound };
-  },
+  ): Promise<ScopeResult<{ item: LibraryItem; opened: OpenedDriveFile }>> =>
+    deviceResult(openItem(ctx, scope, itemId)),
 } as const;

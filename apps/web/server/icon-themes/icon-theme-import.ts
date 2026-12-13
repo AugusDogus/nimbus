@@ -1,3 +1,13 @@
+import * as Duration from "effect/Duration";
+import * as Exit from "effect/Exit";
+import * as Effect from "effect/Effect";
+import { check, io } from "@nimbus/api/drive-runtime";
+import {
+  refused,
+  requireValue,
+  makeImportGate,
+} from "../implementation/appearance";
+import { runLibrary } from "./runtime";
 import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
@@ -8,7 +18,7 @@ import { getConfigRoot } from "../storage-paths";
 import { archiveLimits, IconThemeArchive } from "./icon-theme-archive";
 import { IconThemeCompiler } from "./icon-theme-compiler";
 import { IconThemeFiles } from "./icon-theme-files";
-import { importedDirectory, type LibraryResult } from "./icon-theme-library";
+import { importedDirectory } from "./icon-theme-library";
 import { OpenVsxClient } from "./open-vsx-client";
 
 /**
@@ -19,23 +29,29 @@ import { OpenVsxClient } from "./open-vsx-client";
  * its reason; when none can, nothing is stored.
  */
 export const maxImportedSets = 20;
-const running = new Set<string>();
-let swept = false;
+const withImport = makeImportGate();
 
 /** Removes imported directories no account owns any more, and staging left by a crash. */
-async function sweep() {
-  if (swept) return;
-  swept = true;
+const sweep = Effect.gen(function* () {
   const root = path.join(getConfigRoot(), "icon-themes", "imported");
-  const names = await readdir(root).catch(() => []);
-  const owned = new Set(
-    (await db.select({ id: importedIconTheme.id }).from(importedIconTheme)).map(
-      (row) => row.id,
-    ),
+  const names = yield* io("list imported icon sets", () => readdir(root)).pipe(
+    Effect.catchTags({ DriveFailure: () => Effect.succeed([]) }),
   );
+  const rows = yield* check("read icon set owners", () =>
+    db.select({ id: importedIconTheme.id }).from(importedIconTheme).all(),
+  );
+  const owned = new Set(rows.map((row) => row.id));
   for (const name of names)
-    if (!owned.has(name)) await IconThemeFiles.remove(path.join(root, name));
-}
+    if (!owned.has(name))
+      yield* io("remove abandoned icon set", () =>
+        IconThemeFiles.remove(path.join(root, name)),
+      );
+}).pipe(
+  Effect.cachedWithTTL((exit) =>
+    Exit.isSuccess(exit) ? Duration.infinity : Duration.zero,
+  ),
+  Effect.runSync,
+);
 
 export type ImportedSets = {
   added: { id: string; name: string }[];
@@ -43,34 +59,36 @@ export type ImportedSets = {
   skipped: string[];
 };
 
-async function run(
+const run = Effect.fn("Appearance.importExtension")(function* (
   userId: string,
   namespace: string,
   name: string,
-): Promise<LibraryResult<ImportedSets>> {
-  await sweep();
-  const [existing] = await db
-    .select({ total: count() })
-    .from(importedIconTheme)
-    .where(eq(importedIconTheme.userId, userId));
+) {
+  yield* sweep;
+  const existing = yield* check("count imported icon themes", () =>
+    db
+      .select({ total: count() })
+      .from(importedIconTheme)
+      .where(eq(importedIconTheme.userId, userId))
+      .get(),
+  );
   const room = maxImportedSets - (existing?.total ?? 0);
   if (room <= 0)
-    return {
-      ok: false,
-      error: `You have imported ${maxImportedSets} icon sets, the most Nimbus keeps per account. Remove one and try again.`,
-    };
-  const downloaded = await OpenVsxClient.download(namespace, name, {
+    return yield* refused(
+      `You have imported ${maxImportedSets} icon sets, the most Nimbus keeps per account. Remove one and try again.`,
+    );
+  const downloaded = yield* OpenVsxClient.downloadEffect(namespace, name, {
     limit: archiveLimits.archiveBytes,
   });
-  if (!downloaded.ok) return downloaded;
-  const archive = IconThemeArchive.read(downloaded.value.bytes);
+  const archive = IconThemeArchive.read(downloaded.bytes);
   if (!archive.ok)
-    return { ok: false, error: `${archive.error} Nothing was installed.` };
-  const listed = IconThemeCompiler.contributions(archive.files);
-  if (!listed.ok) return listed;
-  const extension = `${downloaded.value.namespace}.${downloaded.value.name}@${downloaded.value.version}`;
+    return yield* refused(`${archive.error} Nothing was installed.`);
+  const listed = yield* requireValue(
+    IconThemeCompiler.contributions(archive.files),
+  );
+  const extension = `${downloaded.namespace}.${downloaded.name}@${downloaded.version}`;
   const result: ImportedSets = { added: [], skipped: [] };
-  for (const contribution of listed.value.themes) {
+  for (const contribution of listed.themes) {
     if (result.added.length >= room) {
       result.skipped.push(
         `${contribution.label}: you reached ${maxImportedSets} imported sets.`,
@@ -89,46 +107,49 @@ async function run(
       continue;
     }
     const id = randomUUID();
-    const written = await IconThemeFiles.write(
-      importedDirectory(id),
-      compiled.value,
+    const directory = importedDirectory(id);
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        const written = yield* io("write imported icon set", () =>
+          IconThemeFiles.write(directory, compiled.value),
+        );
+        yield* check("save imported icon set", () =>
+          db
+            .insert(importedIconTheme)
+            .values({
+              id,
+              userId,
+              name: contribution.label.slice(0, 200),
+              extension,
+              licence: listed.licence,
+              bytes: written.bytes,
+            })
+            .run(),
+        ).pipe(
+          Effect.onError(() =>
+            io("remove unstored icon set", () =>
+              IconThemeFiles.remove(directory),
+            ).pipe(
+              Effect.catchTags({
+                DriveFailure: (failure) => Effect.logError(failure),
+              }),
+            ),
+          ),
+        );
+      }),
     );
-    await db.insert(importedIconTheme).values({
-      id,
-      userId,
-      name: contribution.label.slice(0, 200),
-      extension,
-      licence: listed.value.licence,
-      bytes: written.bytes,
-    });
     result.added.push({ id, name: contribution.label });
   }
   if (result.added.length === 0)
-    return {
-      ok: false,
-      error: `${result.skipped.join(" ")} Nothing was installed.`,
-    };
-  return { ok: true, value: result };
-}
+    return yield* refused(`${result.skipped.join(" ")} Nothing was installed.`);
+  return result;
+});
 
-/** One import at a time per account; each holds a download and its unpacked files in memory. */
-async function importExtension(
-  userId: string,
-  namespace: string,
-  name: string,
-): Promise<LibraryResult<ImportedSets>> {
-  if (running.has(userId) || running.size >= 2)
-    return {
-      ok: false,
-      error:
-        "Another icon set is still importing on this server. Wait for it to finish, then try again.",
-    };
-  running.add(userId);
-  try {
-    return await run(userId, namespace, name);
-  } finally {
-    running.delete(userId);
-  }
-}
+const importEffect = (userId: string, namespace: string, name: string) =>
+  withImport(userId, run(userId, namespace, name));
 
-export const IconThemeImport = { importExtension } as const;
+export const IconThemeImport = {
+  importEffect,
+  importExtension: (...args: Parameters<typeof importEffect>) =>
+    runLibrary(importEffect(...args)),
+} as const;

@@ -1,20 +1,26 @@
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import {
+  check,
+  driveError,
+  DriveFailure,
+  DriveRefusal,
+  io,
+} from "@nimbus/api/drive-runtime";
+import { LibraryDenied, type PairingDenied } from "../contracts/library";
+import { changeDevice } from "../implementation/library-settings";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { protectedProcedure, router } from "@nimbus/api";
 import { allowedOrigins } from "@/lib/auth";
 import { ClientIp } from "../client-ip";
 import { RequestOrigin } from "../request-origin";
-import { DevicePairing, type PairingRefusal } from "./device-pairing";
-import { Libraries, type LibraryRefusal } from "./libraries";
+import { DevicePairing } from "./device-pairing";
+import { Libraries } from "./libraries";
 import { LibraryCatalog } from "./library-catalog";
-import type { BrowserSession } from "./library-context";
+import type { BrowserSession, LibraryContext } from "./library-context";
 import { libraryRuntime } from "./library-runtime";
 import { PairedDevices } from "./paired-devices";
-
-/**
- * Settings, Libraries and the pairing page: cookie-authenticated procedures of the signed-in
- * owner. Changes must come from Nimbus's own pages, as for other cookie-authenticated writes.
- */
 
 const codes = {
   invalid: "BAD_REQUEST",
@@ -24,28 +30,62 @@ const codes = {
   rate_limited: "TOO_MANY_REQUESTS",
 } as const;
 
-const refused = (error: LibraryRefusal | PairingRefusal) =>
-  new TRPCError({ code: codes[error.kind], message: error.message });
+const isDriveError = Schema.is(Schema.Union([DriveFailure, DriveRefusal]));
+const runSettings = <A>(
+  operation: Effect.Effect<
+    A,
+    DriveFailure | DriveRefusal | LibraryDenied | PairingDenied
+  >,
+) =>
+  operation.pipe(
+    Effect.mapError((failure) => {
+      if (isDriveError(failure)) return driveError(failure);
+      const { kind, message } = failure.error;
+      return new TRPCError({ code: codes[kind], message });
+    }),
+    Effect.runPromise,
+  );
 
-const fromNimbusPage = protectedProcedure.use(({ ctx, next }) => {
+const warmCatalog =
+  (runtime: LibraryContext) =>
+  ({ id }: { id: string }) =>
+    LibraryCatalog.refresh(runtime, id).pipe(
+      Effect.catchTags({
+        DriveFailure: () =>
+          Effect.logWarning(
+            "Nimbus could not refresh a library catalog. The next library request will retry.",
+          ),
+      }),
+      Effect.forkDetach,
+    );
+
+const requireOrigin = Effect.fn("Libraries.requireOrigin")(function* (
+  ctx: Pick<Request, "headers">,
+) {
   if (!RequestOrigin.fromNimbus(ctx, allowedOrigins))
-    throw new TRPCError({
+    return yield* new DriveRefusal({
       code: "FORBIDDEN",
       message:
         "This request did not come from a Nimbus page. Nothing was changed.",
     });
-  return next();
 });
 
-/** The signed-in browser session, which the pairing page binds its tickets to. */
-const browserSession = (ctx: {
+const fromNimbusPage = protectedProcedure.use(({ ctx, next }) =>
+  runSettings(
+    requireOrigin(ctx).pipe(
+      Effect.andThen(io("continue library mutation", () => next())),
+    ),
+  ),
+);
+
+const browserSession = Effect.fn("Libraries.browserSession")(function* (ctx: {
   access: { user: { id: string } };
   session: { session?: { id?: string } };
   impersonatedBy: string | null;
-}): BrowserSession => {
+}): Effect.fn.Return<BrowserSession, DriveRefusal> {
   const sessionId = ctx.session.session?.id;
   if (!sessionId)
-    throw new TRPCError({
+    return yield* new DriveRefusal({
       code: "UNAUTHORIZED",
       message: "Sign in to Nimbus in this browser to pair a device.",
     });
@@ -54,7 +94,7 @@ const browserSession = (ctx: {
     sessionId,
     impersonatedBy: ctx.impersonatedBy,
   };
-};
+});
 
 const address = (headers: Headers) =>
   ClientIp.bucket(ClientIp.fromHeaders(headers));
@@ -67,31 +107,30 @@ const libraryInput = z.object({
 export const librariesRouter = router({
   settings: protectedProcedure.query(({ ctx }) => {
     const runtime = libraryRuntime();
-    return {
-      pairing:
-        runtime.origin.kind === "configured"
-          ? ({ kind: "available" } as const)
-          : ({ kind: "unavailable", reason: runtime.origin.reason } as const),
-      libraries: Libraries.list(runtime, ctx.access.user.id),
-      devices: PairedDevices.list(runtime, ctx.access.user.id),
-      waiting: DevicePairing.waiting(runtime, ctx.access.user.id),
-    };
+    return runSettings(
+      check("read library settings", () => ({
+        pairing:
+          runtime.origin.kind === "configured"
+            ? ({ kind: "available" } as const)
+            : ({ kind: "unavailable", reason: runtime.origin.reason } as const),
+        libraries: Libraries.list(runtime, ctx.access.user.id),
+        devices: PairedDevices.list(runtime, ctx.access.user.id),
+        waiting: DevicePairing.waiting(runtime, ctx.access.user.id),
+      })),
+    );
   }),
   createLibrary: fromNimbusPage
     .input(libraryInput)
-    .mutation(async ({ ctx, input }) => {
+    .mutation(({ ctx, input }) => {
       const runtime = libraryRuntime();
-      const created = await Libraries.create(
-        runtime,
-        ctx.access,
-        ctx.impersonatedBy !== null,
-        input,
+      return runSettings(
+        Libraries.createEffect(
+          runtime,
+          ctx.access,
+          ctx.impersonatedBy !== null,
+          input,
+        ).pipe(Effect.tap(warmCatalog(runtime))),
       );
-      if (!created.ok) throw refused(created.error);
-      void LibraryCatalog.refreshLibrary(runtime, created.value.id).catch(
-        () => undefined,
-      );
-      return created.value;
     }),
   updateLibrary: fromNimbusPage
     .input(
@@ -100,80 +139,79 @@ export const librariesRouter = router({
         acknowledgedDevices: z.array(z.string().max(200)).max(200),
       }),
     )
-    .mutation(async ({ ctx, input }) => {
+    .mutation(({ ctx, input }) => {
       const runtime = libraryRuntime();
-      const updated = await Libraries.update(
-        runtime,
-        ctx.access,
-        ctx.impersonatedBy !== null,
-        input,
+      return runSettings(
+        Libraries.updateEffect(
+          runtime,
+          ctx.access,
+          ctx.impersonatedBy !== null,
+          input,
+        ).pipe(Effect.tap(warmCatalog(runtime))),
       );
-      if (!updated.ok) throw refused(updated.error);
-      void LibraryCatalog.refreshLibrary(runtime, updated.value.id).catch(
-        () => undefined,
-      );
-      return updated.value;
     }),
   deleteLibrary: fromNimbusPage
     .input(z.object({ id: z.string().max(200) }))
     .mutation(({ ctx, input }) => {
-      const removed = Libraries.remove(
-        libraryRuntime(),
-        ctx.access,
-        ctx.impersonatedBy !== null,
-        input.id,
+      return runSettings(
+        check("delete library", () =>
+          Libraries.remove(
+            libraryRuntime(),
+            ctx.access,
+            ctx.impersonatedBy !== null,
+            input.id,
+          ),
+        ).pipe(
+          Effect.flatMap((removed) =>
+            removed.ok
+              ? Effect.succeed(removed.value)
+              : new LibraryDenied({ error: removed.error }),
+          ),
+          Effect.tap(() => Effect.sync(() => LibraryCatalog.forget(input.id))),
+        ),
       );
-      if (!removed.ok) throw refused(removed.error);
-      LibraryCatalog.forget(input.id);
-      return removed.value;
     }),
   revokeDevice: fromNimbusPage
     .input(z.object({ id: z.string().max(200) }))
-    .mutation(({ ctx, input }) => {
-      if (ctx.impersonatedBy !== null)
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "You are signed in as this person by an administrator, so you cannot disconnect their devices. Nothing was changed.",
-        });
-      if (!PairedDevices.revoke(libraryRuntime(), ctx.access.user, input.id))
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message:
-            "This device is already disconnected. Reload the page to see your devices.",
-        });
-      return { revoked: true };
-    }),
-  /** Withdraw an approval its device has not collected yet. */
+    .mutation(({ ctx, input }) =>
+      runSettings(
+        changeDevice(
+          "revoke",
+          ctx.impersonatedBy !== null,
+          check("disconnect paired device", () =>
+            PairedDevices.revoke(libraryRuntime(), ctx.access.user, input.id),
+          ),
+        ).pipe(Effect.as({ revoked: true })),
+      ),
+    ),
   cancelPairing: fromNimbusPage
     .input(z.object({ id: z.string().max(200) }))
-    .mutation(({ ctx, input }) => {
-      if (ctx.impersonatedBy !== null)
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "You are signed in as this person by an administrator, so you cannot change their devices. Nothing was changed.",
-        });
-      if (!DevicePairing.cancel(libraryRuntime(), ctx.access.user, input.id))
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message:
-            "This device already finished pairing, or the approval expired. Reload the page to see your devices.",
-        });
-      return { cancelled: true };
-    }),
-  /** Look up the code typed on the pairing page. A mutation: it is counted and issues a ticket. */
+    .mutation(({ ctx, input }) =>
+      runSettings(
+        changeDevice(
+          "cancel",
+          ctx.impersonatedBy !== null,
+          check("withdraw pairing approval", () =>
+            DevicePairing.cancel(libraryRuntime(), ctx.access.user, input.id),
+          ),
+        ).pipe(Effect.as({ cancelled: true })),
+      ),
+    ),
   review: fromNimbusPage
     .input(z.object({ pairingCode: z.string().max(40) }))
-    .mutation(async ({ ctx, input }) => {
-      const reviewed = await DevicePairing.review(
-        libraryRuntime(),
-        browserSession(ctx),
-        input.pairingCode,
-        address(ctx.headers),
+    .mutation(({ ctx, input }) => {
+      return runSettings(
+        browserSession(ctx).pipe(
+          Effect.flatMap((session) =>
+            DevicePairing.reviewEffect(
+              libraryRuntime(),
+              session,
+              input.pairingCode,
+              address(ctx.headers),
+            ),
+          ),
+        ),
       );
-      if (!reviewed.ok) throw refused(reviewed.error);
-      return reviewed.value;
     }),
   decide: fromNimbusPage
     .input(
@@ -189,14 +227,18 @@ export const librariesRouter = router({
         ]),
       }),
     )
-    .mutation(async ({ ctx, input }) => {
-      const decided = await DevicePairing.decide(
-        libraryRuntime(),
-        browserSession(ctx),
-        input,
-        address(ctx.headers),
+    .mutation(({ ctx, input }) => {
+      return runSettings(
+        browserSession(ctx).pipe(
+          Effect.flatMap((session) =>
+            DevicePairing.decideEffect(
+              libraryRuntime(),
+              session,
+              input,
+              address(ctx.headers),
+            ),
+          ),
+        ),
       );
-      if (!decided.ok) throw refused(decided.error);
-      return decided.value;
     }),
 });

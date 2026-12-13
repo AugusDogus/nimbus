@@ -1,3 +1,6 @@
+import * as Effect from "effect/Effect";
+import { driveError, io, type DriveFailure } from "@nimbus/api/drive-runtime";
+import { makeAttempts } from "./implementation/credential-attempts";
 import { GuessBudgets } from "./guess-budgets";
 import type { RateLimitDecision, RateLimitRule } from "./rate-limit";
 
@@ -12,7 +15,7 @@ export type CredentialAttempt<T> =
  * the credentials are right, so a client making many correct requests is never slowed.
  * This is the pattern of the link password limiter (`link-password-attempts.ts`).
  */
-export type CredentialAttempts = {
+export type CredentialAttempts = ReturnType<typeof makeAttempts> & {
   /** Verifies with `verify` (null means wrong credentials) unless `key` is over the limit. */
   run<T>(
     key: string,
@@ -26,18 +29,16 @@ export const CredentialAttempts = {
   /** Attempts counted as guess budget `name` (see GuessBudgets), which outlives restarts. */
   create(name: string, rule: RateLimitRule): CredentialAttempts {
     const failures = GuessBudgets.limiter(name, rule);
+    const attempts = makeAttempts(failures);
     return {
-      async run<T>(key: string, verify: () => Promise<T | null>) {
-        const decision = failures.consume(key);
-        if (!decision.allowed)
-          return { kind: "throttled", ...decision } as const;
-        const value = await verify().catch((error: unknown) => {
-          failures.refund(key);
-          throw error;
-        });
-        if (value === null) return { kind: "rejected" } as const;
-        failures.refund(key);
-        return { kind: "verified", value } as const;
+      ...attempts,
+      run<T>(key: string, verify: () => Promise<T | null>) {
+        return attempts
+          .runEffect<T, DriveFailure, never>(
+            key,
+            io("verify credentials", verify),
+          )
+          .pipe(Effect.mapError(driveError), Effect.runPromise);
       },
       fail(key) {
         failures.consume(key);

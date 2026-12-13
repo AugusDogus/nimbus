@@ -1,3 +1,7 @@
+import * as Effect from "effect/Effect";
+import { check } from "@nimbus/api/drive-runtime";
+import { DeviceRefusal } from "../contracts/library";
+import { runLibrary } from "./library-run";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { eq } from "drizzle-orm";
@@ -109,6 +113,83 @@ export type LibraryListingResult =
   | { ok: true; body: LibraryBody; etag: string }
   | { ok: false; error: LibraryApiError };
 
+type ListingContext = Pick<LibraryContext, "db" | "now" | "drive" | "secret">;
+
+function build(
+  ctx: ListingContext,
+  scope: LibraryScope,
+  kinds: readonly LibraryItemKind[] | null,
+  catalog: { items: LibraryItem[] },
+) {
+  const posters = LibraryPosters.known(ctx, scope.library.id);
+  const items = catalog.items
+    .filter((item) => LibraryAccess.reaches(scope, item.path))
+    .sort(newestFirst)
+    .flatMap((item) => {
+      const entry = listed(scope.folders, item, posters.get(item.id));
+      return entry === null ? [] : [entry];
+    })
+    .filter((item) => kinds === null || kinds.includes(item.kind));
+  // Read after the catalog step, which may just have recorded a change.
+  const changed =
+    ctx.db
+      .select({
+        updatedAt: libraries.updatedAt,
+        catalogChangedAt: libraries.catalogChangedAt,
+      })
+      .from(libraries)
+      .where(eq(libraries.id, scope.library.id))
+      .get() ?? scope.library;
+  const body: LibraryBody = {
+    library: { id: scope.library.id, title: scope.library.title },
+    items,
+    generatedAt: new Date(
+      Math.max(changed.updatedAt, changed.catalogChangedAt),
+    ).toISOString(),
+  };
+  const etag = `"lib-${createHash("sha256").update(JSON.stringify(body)).digest("base64url").slice(0, 32)}"`;
+  return { body, etag };
+}
+/** The scope's library, only items of `kinds` when given. */
+const read = Effect.fn("LibraryListing.read")(function* (
+  ctx: Pick<LibraryContext, "db" | "now" | "drive" | "secret">,
+  scope: LibraryScope,
+  kinds: readonly LibraryItemKind[] | null,
+) {
+  if (scope.folders.length === 0)
+    return yield* new DeviceRefusal({
+      error: {
+        code: "library_unavailable",
+        message:
+          "The owner of this library can no longer share any of its folders, so it offers nothing. Ask them to check the library in Nimbus Settings, Libraries.",
+      },
+    });
+  // Only what the device may see now: items, the size limit and change times alike.
+  const catalog = yield* LibraryCatalog.readItems(
+    ctx,
+    scope.library.id,
+    LibraryAccess.catalogTarget(scope),
+  );
+  if (catalog.kind === "unavailable")
+    return yield* new DeviceRefusal({
+      error: {
+        code: "service_unavailable",
+        message:
+          "This Nimbus server's system cannot read library folders safely, so libraries are unavailable on it. Ask the administrator to run Nimbus on Linux.",
+      },
+    });
+  if (catalog.kind === "too_large")
+    return yield* new DeviceRefusal({
+      error: {
+        code: "library_too_large",
+        message: `This library has more than ${MAX_LIBRARY_ITEMS.toLocaleString("en")} files. Ask its owner to choose fewer folders in Nimbus Settings, Libraries.`,
+      },
+    });
+  return yield* check("build library listing", () =>
+    build(ctx, scope, kinds, catalog),
+  );
+});
+
 export const LibraryListing = {
   /** One item as the listing shows it, as `scope` sees it, or null when no folder holds it. */
   entry: (
@@ -117,71 +198,18 @@ export const LibraryListing = {
     item: LibraryItem,
   ) => listed(scope.folders, item, LibraryPosters.knownFor(ctx, item.id)),
 
-  /** The scope's library, only items of `kinds` when given. */
-  async library(
-    ctx: Pick<LibraryContext, "db" | "now" | "drive" | "secret">,
+  read,
+  library: (
+    ctx: ListingContext,
     scope: LibraryScope,
     kinds: readonly LibraryItemKind[] | null,
-  ): Promise<LibraryListingResult> {
-    if (scope.folders.length === 0)
-      return {
-        ok: false,
-        error: {
-          code: "library_unavailable",
-          message:
-            "The owner of this library can no longer share any of its folders, so it offers nothing. Ask them to check the library in Nimbus Settings, Libraries.",
-        },
-      };
-    // Only what the device may see now: items, the size limit and change times alike.
-    const catalog = await LibraryCatalog.items(
-      ctx,
-      scope.library.id,
-      LibraryAccess.catalogTarget(scope),
-    );
-    if (catalog.kind === "unavailable")
-      return {
-        ok: false,
-        error: {
-          code: "service_unavailable",
-          message:
-            "This Nimbus server's system cannot read library folders safely, so libraries are unavailable on it. Ask the administrator to run Nimbus on Linux.",
-        },
-      };
-    if (catalog.kind === "too_large")
-      return {
-        ok: false,
-        error: {
-          code: "library_too_large",
-          message: `This library has more than ${MAX_LIBRARY_ITEMS.toLocaleString("en")} files. Ask its owner to choose fewer folders in Nimbus Settings, Libraries.`,
-        },
-      };
-    const posters = LibraryPosters.known(ctx, scope.library.id);
-    const items = catalog.items
-      .filter((item) => LibraryAccess.reaches(scope, item.path))
-      .sort(newestFirst)
-      .flatMap((item) => {
-        const entry = listed(scope.folders, item, posters.get(item.id));
-        return entry === null ? [] : [entry];
-      })
-      .filter((item) => kinds === null || kinds.includes(item.kind));
-    // Read after the catalog step, which may just have recorded a change.
-    const changed =
-      ctx.db
-        .select({
-          updatedAt: libraries.updatedAt,
-          catalogChangedAt: libraries.catalogChangedAt,
-        })
-        .from(libraries)
-        .where(eq(libraries.id, scope.library.id))
-        .get() ?? scope.library;
-    const body: LibraryBody = {
-      library: { id: scope.library.id, title: scope.library.title },
-      items,
-      generatedAt: new Date(
-        Math.max(changed.updatedAt, changed.catalogChangedAt),
-      ).toISOString(),
-    };
-    const etag = `"lib-${createHash("sha256").update(JSON.stringify(body)).digest("base64url").slice(0, 32)}"`;
-    return { ok: true, body, etag };
-  },
+  ): Promise<LibraryListingResult> =>
+    read(ctx, scope, kinds).pipe(
+      Effect.map((value) => ({ ok: true as const, ...value })),
+      Effect.catchTags({
+        DeviceRefusal: ({ error }) =>
+          Effect.succeed({ ok: false as const, error }),
+      }),
+      runLibrary,
+    ),
 } as const;

@@ -31,7 +31,7 @@ const trustFile = z.object({
     .max(16),
 });
 
-const MAX_SIGNATURE_BYTES = 4096;
+export const MAX_SIGNATURE_BYTES = 4096;
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 function json(bytes: Uint8Array): unknown {

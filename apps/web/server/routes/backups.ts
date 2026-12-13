@@ -1,60 +1,69 @@
+import * as Effect from "effect/Effect";
 import { auditUser, recordAudit } from "@nimbus/api/audit";
+import { check } from "@nimbus/api/drive-runtime";
 import { allowedOrigins } from "@/lib/auth";
 import { RequestOrigin } from "@/server/request-origin";
 import { backups, Backup } from "@/server/backup";
-import { httpError, requestAccess } from "@/server/http-files";
+import { requestAdminEffect, serveHttp } from "@/server/http-files";
 import { getConfigRoot } from "@/server/storage-paths";
 import path from "node:path";
 
 const noStore = { "Cache-Control": "no-store" };
 
-/** Completed database backups. Server administrators only. */
-export async function GET(request: Request) {
-  try {
-    (await requestAccess(request)).requireAdmin();
-    return Response.json(
-      { backups: await Backup.list(path.join(getConfigRoot(), "backups")) },
-      { headers: noStore },
-    );
-  } catch (error) {
-    return httpError(error);
-  }
-}
+const list = Effect.fn("Backups.list")(function* (request: Request) {
+  yield* requestAdminEffect(request);
+  const directory = yield* check("locate backups", () =>
+    path.join(getConfigRoot(), "backups"),
+  );
+  return Response.json(
+    { backups: yield* Backup.listEffect(directory) },
+    { headers: noStore },
+  );
+});
 
-/** Back up the database now; joins a backup that is already running. */
-export async function POST(request: Request) {
+export const GET = (request: Request) => serveHttp(list(request));
+
+const create = Effect.fn("Backups.manual")(function* (request: Request) {
+  const access = yield* requestAdminEffect(request);
+  return yield* backups()
+    .runEffect()
+    .pipe(
+      Effect.map((backup) => {
+        recordAudit({
+          action: "backup.created",
+          actor: auditUser(access.user),
+          target: { type: "backup", id: backup.name },
+          details: { size: backup.size },
+        });
+        return Response.json({ backup }, { headers: noStore });
+      }),
+      Effect.catchTags({
+        DriveFailure: (error) =>
+          Effect.as(
+            Effect.logError("Nimbus database backup failed.", error.cause),
+            Response.json(
+              {
+                error:
+                  "The backup failed. The database and earlier backups are unchanged. Check the server logs for the cause, then try again.",
+              },
+              { status: 500, headers: noStore },
+            ),
+          ),
+      }),
+    );
+});
+
+export function POST(request: Request) {
   // The session cookie is SameSite=Lax, so check that a Nimbus page sent this.
   if (!RequestOrigin.fromNimbus(request, allowedOrigins))
-    return Response.json(
-      {
-        error:
-          "This request did not come from Nimbus Settings, so no backup was made. Use Back up now in Settings, Administration.",
-      },
-      { status: 403, headers: noStore },
-    );
-  try {
-    const access = await requestAccess(request);
-    access.requireAdmin();
-    try {
-      const backup = await backups().run();
-      recordAudit({
-        action: "backup.created",
-        actor: auditUser(access.user),
-        target: { type: "backup", id: backup.name },
-        details: { size: backup.size },
-      });
-      return Response.json({ backup }, { headers: noStore });
-    } catch (error) {
-      console.error("Nimbus database backup failed.", error);
-      return Response.json(
+    return Promise.resolve(
+      Response.json(
         {
           error:
-            "The backup failed. The database and earlier backups are unchanged. Check the server logs for the cause, then try again.",
+            "This request did not come from Nimbus Settings, so no backup was made. Use Back up now in Settings, Administration.",
         },
-        { status: 500, headers: noStore },
-      );
-    }
-  } catch (error) {
-    return httpError(error);
-  }
+        { status: 403, headers: noStore },
+      ),
+    );
+  return serveHttp(create(request));
 }

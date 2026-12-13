@@ -1,23 +1,18 @@
-import { z } from "zod";
+import {
+  fileRequestMaxBytes,
+  type StoredFileRequest,
+} from "./contracts/sharing";
+export {
+  fileRequestMaxBytes,
+  fileRequestLimitsSchema,
+} from "./contracts/sharing";
 
 /**
  * A file request is a public upload link: visitors without an account can add
  * files to one folder and nothing else. They cannot list, read, overwrite or
  * delete anything, including what they uploaded.
  */
-export type FileRequest = {
-  id: string;
-  token: string;
-  path: string;
-  createdBy: string;
-  createdAt: number;
-  expiresAt: number | null;
-  passwordHash: string | null;
-  note: string | null;
-  maxFileBytes: number | null;
-  maxFiles: number | null;
-  maxTotalBytes: number | null;
-};
+export type FileRequest = typeof StoredFileRequest.Type;
 
 export type FileRequestSettings = Pick<
   FileRequest,
@@ -91,19 +86,6 @@ export type FileRequestStore = {
 
 /** Staged tus uploads expire after a day; their reservations end with them. */
 export const reservationLifetimeMs = 24 * 60 * 60 * 1000;
-/** Largest single upload when the owner sets no lower limit (1 TiB). */
-export const fileRequestMaxBytes = 2 ** 40;
-
-const optionalLimit = (max: number) =>
-  z.number().int().min(1).max(max).nullable();
-
-export const fileRequestLimitsSchema = z.object({
-  expiresAt: z.number().int().nullable(),
-  note: z.string().trim().max(1000).nullable(),
-  maxFileBytes: optionalLimit(fileRequestMaxBytes),
-  maxFiles: optionalLimit(100_000),
-  maxTotalBytes: optionalLimit(2 ** 50),
-});
 
 function availability(request: Pick<FileRequest, "expiresAt">, now: number) {
   return request.expiresAt !== null && request.expiresAt <= now

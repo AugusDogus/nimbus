@@ -1,10 +1,13 @@
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
 import { getDataRoot } from "@nimbus/api/data-root";
 import { client } from "@/server/db";
 import { DatabaseFiles } from "@/server/db/database-files";
 import { Readiness } from "@/server/health";
 import { getConfigRoot } from "@/server/storage-paths";
 
-const readiness = Readiness.cached(
+const readiness = Readiness.cachedEffect(
   () => ({
     query: async () => DatabaseFiles.probeWrite(client),
     dataRoot: getDataRoot(),
@@ -13,31 +16,34 @@ const readiness = Readiness.cached(
   }),
   5000,
 );
-let reported = "";
+const reported = Ref.makeUnsafe("");
 
-/**
- * Readiness: the database, the data root, and the config root accept writes.
- * Callers are unauthenticated, so the response carries no details; failures
- * are logged once per change of state for the operator.
- */
-export async function GET() {
-  const result = await readiness();
+export const probe = Effect.fn("Health.probe")(function* () {
+  const result = yield* readiness;
   const summary = result.failures
     .map((failure) => `${failure.check}: ${failure.reason}`)
     .join("; ");
-  if (summary !== reported) {
+  const previous = yield* Ref.getAndSet(reported, summary);
+  if (summary !== previous) {
     if (summary)
-      console.error(
+      yield* Console.error(
         `Nimbus readiness check failed (${summary}). Requests depending on these will fail until fixed; files and the database are not modified by this check. Verify the volume mounts and permissions.`,
       );
-    else if (reported) console.info("Nimbus readiness check recovered.");
-    reported = summary;
+    else if (previous) yield* Console.info("Nimbus readiness check recovered.");
   }
-  return Response.json(
-    { status: result.ready ? "ready" : "unavailable" },
-    {
-      status: result.ready ? 200 : 503,
-      headers: { "Cache-Control": "no-store" },
-    },
+  return result.ready;
+});
+
+export function GET() {
+  return Effect.runPromise(
+    Effect.map(probe(), (ready) =>
+      Response.json(
+        { status: ready ? "ready" : "unavailable" },
+        {
+          status: ready ? 200 : 503,
+          headers: { "Cache-Control": "no-store" },
+        },
+      ),
+    ),
   );
 }

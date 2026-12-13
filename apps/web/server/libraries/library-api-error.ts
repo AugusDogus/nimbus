@@ -1,35 +1,10 @@
+import type { DeviceError } from "../contracts/library";
 /**
  * Failures of the library API, as `{ error: { code, message } }` with a stable code a client
  * branches on and a message a person can act on. Messages never name paths or credentials.
  */
-export type LibraryApiErrorCode =
-  | "invalid_request"
-  | "authorization_required"
-  | "token_invalid"
-  | "token_revoked"
-  | "library_unavailable"
-  | "library_too_large"
-  | "item_not_found"
-  | "poster_not_available"
-  | "poster_failed"
-  | "not_found"
-  | "method_not_allowed"
-  | "forbidden_origin"
-  | "stream_invalid"
-  | "stream_expired"
-  | "stream_source_changed"
-  | "rate_limited"
-  | "slow_down"
-  | "service_unavailable";
-
-export type LibraryApiError = {
-  code: LibraryApiErrorCode;
-  message: string;
-  /** Seconds to wait before trying again, sent as Retry-After. */
-  retryAfterSeconds?: number;
-  /** `slow_down` only: the least poll interval from now on. */
-  interval?: number;
-};
+export type LibraryApiError = DeviceError;
+export type LibraryApiErrorCode = DeviceError["code"];
 
 const statuses: Record<LibraryApiErrorCode, number> = {
   invalid_request: 400,

@@ -1,3 +1,7 @@
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { DriveFailure, check, io } from "@nimbus/api/drive-runtime";
 import type { Database as SQLite } from "bun:sqlite";
 import { readMigrationFiles, type MigrationMeta } from "drizzle-orm/migrator";
 import { readFileSync } from "node:fs";
@@ -16,52 +20,39 @@ const historyTable = "__drizzle_migrations";
  */
 export const safetyTable = "nimbus_migration_safety";
 
-/** The tags this folder declares safe beside an older server; none when it declares none. */
+const decodeSafety = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ safeBesideOlderServer: Schema.Array(Schema.Unknown) }),
+  ),
+);
+const decodeJournal = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ entries: Schema.Array(Schema.Unknown) }),
+  ),
+);
+const isTag = Schema.is(Schema.String);
+const isMigration = Schema.is(
+  Schema.Struct({ tag: Schema.String, when: Schema.Number }),
+);
+
+/** Missing or malformed safety declarations cannot authorize a live migration. */
 function liveSafeTags(migrationsFolder: string) {
   try {
-    const declared: unknown = JSON.parse(
+    const declared = decodeSafety(
       readFileSync(path.join(migrationsFolder, "live-safe.json"), "utf8"),
     );
-    return new Set(
-      typeof declared === "object" &&
-        declared !== null &&
-        "safeBesideOlderServer" in declared &&
-        Array.isArray(declared.safeBesideOlderServer)
-        ? declared.safeBesideOlderServer.filter(
-            (tag: unknown) => typeof tag === "string",
-          )
-        : [],
-    );
+    return new Set(declared.safeBesideOlderServer.filter(isTag));
   } catch {
     return new Set<string>();
   }
 }
 
-/** The folder's journal: each migration's tag and Drizzle timestamp. */
-function journalOf(migrationsFolder: string): { tag: string; when: number }[] {
+function journalOf(migrationsFolder: string) {
   try {
-    const journal: unknown = JSON.parse(
+    const journal = decodeJournal(
       readFileSync(path.join(migrationsFolder, "meta/_journal.json"), "utf8"),
     );
-    if (
-      typeof journal !== "object" ||
-      journal === null ||
-      !("entries" in journal)
-    )
-      return [];
-    const entries: unknown = journal.entries;
-    return Array.isArray(entries)
-      ? entries.flatMap((entry: unknown) =>
-          typeof entry === "object" &&
-          entry !== null &&
-          "tag" in entry &&
-          "when" in entry &&
-          typeof entry.tag === "string" &&
-          typeof entry.when === "number"
-            ? [{ tag: entry.tag, when: entry.when }]
-            : [],
-        )
-      : [];
+    return journal.entries.filter(isMigration);
   } catch {
     return [];
   }
@@ -106,32 +97,49 @@ function migrationPlan(
   };
 }
 
-/**
- * Snapshot an existing database with `snapshot`, which resolves to the backup's
- * name, before applying pending migrations. A new or current database is not
- * snapshotted, and nothing is migrated when the snapshot fails.
- */
-export async function upgradeDatabase(
+export const upgradeDatabaseEffect = Effect.fn("Database.upgrade")(function* (
   sqlite: SQLite,
-  snapshot: () => Promise<string>,
+  snapshot: Effect.Effect<string, DriveFailure>,
   { migrationsFolder = defaultMigrationsFolder }: MigrationOptions = {},
 ) {
-  const { pending, existing } = migrationPlan(sqlite, migrationsFolder);
+  const { pending, existing } = yield* check("plan database migrations", () =>
+    migrationPlan(sqlite, migrationsFolder),
+  );
   if (existing && pending.length) {
-    let backup: string;
-    try {
-      backup = await snapshot();
-    } catch (error) {
-      throw new Error(
-        `Nimbus did not apply ${pending.length} pending database migrations because the backup before them failed, so the database is unchanged. Free space or fix permissions in the config directory's backups folder, then restart.`,
-        { cause: error },
-      );
-    }
-    console.info(
+    const backup = yield* snapshot.pipe(
+      Effect.mapError(
+        (failure) =>
+          new DriveFailure({
+            operation: "back up database before migration",
+            cause: new Error(
+              `Nimbus did not apply ${pending.length} pending database migrations because the backup before them failed, so the database is unchanged. Free space or fix permissions in the config directory's backups folder, then restart.`,
+              { cause: failure.cause },
+            ),
+          }),
+      ),
+    );
+    yield* Console.info(
       `Nimbus backed up the database to ${backup} before applying ${pending.length} migrations.`,
     );
   }
-  migrateDatabase(sqlite, { migrationsFolder });
+  yield* check("apply database migrations", () =>
+    migrateDatabase(sqlite, { migrationsFolder }),
+  );
+});
+
+export function upgradeDatabase(
+  sqlite: SQLite,
+  snapshot: () => Promise<string>,
+  options?: MigrationOptions,
+) {
+  return upgradeDatabaseEffect(
+    sqlite,
+    io("snapshot database", snapshot),
+    options,
+  ).pipe(
+    Effect.mapError((failure) => failure.cause),
+    Effect.runPromise,
+  );
 }
 
 /**

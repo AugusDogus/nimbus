@@ -1,3 +1,6 @@
+import * as Config from "effect/Config";
+import * as Effect from "effect/Effect";
+import { check, io, driveError, DriveFailure } from "@nimbus/api/drive-runtime";
 import { access, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants } from "node:zlib";
@@ -71,12 +74,15 @@ const dist = fileURLToPath(new URL("../dist/", import.meta.url));
  * The app's route files, relative to the routes folder. Every build ships them beside the
  * server, and they name routes the build has no chunk for, such as ones that only redirect.
  */
-async function routeFiles() {
+const routeFiles = Effect.fn("AppShell.routeFiles")(function* () {
   const routesDirectory = fileURLToPath(new URL("../routes/", import.meta.url));
-  return (await readdir(routesDirectory, { recursive: true })).filter(
+  const files = yield* io("list app routes", () =>
+    readdir(routesDirectory, { recursive: true }),
+  );
+  return files.filter(
     (file) => file.endsWith(".tsx") && !file.endsWith("__root.tsx"),
   );
-}
+});
 
 const fill = (template: string, nonce: string) =>
   template.replaceAll(htmlNonce, nonce);
@@ -116,48 +122,66 @@ function compose(
 const stylesheetTags = (html: string) =>
   html.match(/<link rel="stylesheet"[^>]*>/g)?.join("") ?? "";
 
-async function production(earlierBuilds: string[]): Promise<AppShell> {
+const production = Effect.fn("AppShell.production")(function* (
+  earlierBuilds: string[],
+): Effect.fn.Return<AppShell, DriveFailure> {
   const index = `${dist}index.html`;
-  try {
-    await access(index);
-  } catch {
-    throw new Error(
-      `Nimbus has no built client at ${dist}. Run \`bun run build\`, then start the server again. Nothing has been changed.`,
-    );
-  }
-  const template = await Bun.file(index).text();
-  const publicTemplates = new Map(
-    await Promise.all(
-      publicPages.map(
-        async (name) =>
-          [name, await Bun.file(`${dist}${name}.html`).text()] as const,
-      ),
+  yield* io("locate built client", () => access(index)).pipe(
+    Effect.mapError(
+      () =>
+        new DriveFailure({
+          operation: "locate built client",
+          cause: new Error(
+            `Nimbus has no built client at ${dist}. Run \`bun run build\`, then start the server again. Nothing has been changed.`,
+          ),
+        }),
     ),
   );
-  const manifest: unknown = await Bun.file(`${dist}.vite/manifest.json`).json();
-  const preloads = RoutePreloads.fromManifest(manifest, await routeFiles());
-  const own = await StaticFiles.load(dist, [
-    "index.html",
-    ...publicPages.map((name) => `${name}.html`),
-    ".vite/manifest.json",
-  ]);
-  const { files, skipped } = await StaticFiles.withEarlierAssets(
-    own,
-    earlierBuilds,
+  const template = yield* io("read client template", () =>
+    Bun.file(index).text(),
+  );
+  const publicTemplates = new Map(
+    yield* Effect.forEach(
+      publicPages,
+      (name) =>
+        io("read public page template", () =>
+          Bun.file(`${dist}${name}.html`).text(),
+        ).pipe(Effect.map((html) => [name, html] as const)),
+      { concurrency: "unbounded" },
+    ),
+  );
+  const manifest = yield* io<unknown>("read build manifest", () =>
+    Bun.file(`${dist}.vite/manifest.json`).json(),
+  );
+  const routes = yield* routeFiles();
+  const preloads = yield* check("parse build manifest", () =>
+    RoutePreloads.fromManifest(manifest, routes),
+  );
+  const own = yield* io("load built files", () =>
+    StaticFiles.load(dist, [
+      "index.html",
+      ...publicPages.map((name) => `${name}.html`),
+      ".vite/manifest.json",
+    ]),
+  );
+  const { files, skipped } = yield* io("load earlier assets", () =>
+    StaticFiles.withEarlierAssets(own, earlierBuilds),
   );
   for (const build of skipped)
-    console.warn(
+    yield* Effect.logWarning(
       `Nimbus could not keep serving the assets of the earlier build at ${build.root} (${build.reason}). Pages opened before the update load in full at their next navigation.`,
     );
   const styles = stylesheetTags(template);
-  const critical = CriticalCss.parse(
-    (
-      await Promise.all(
-        [...styles.matchAll(/\shref="\/([^"]+)"/g)].map((link) =>
-          Bun.file(`${dist}${link[1] ?? ""}`).text(),
-        ),
-      )
-    ).join(""),
+  const css = yield* Effect.forEach(
+    [...styles.matchAll(/\shref="\/([^"]+)"/g)],
+    (link) =>
+      io("load app stylesheet", () =>
+        Bun.file(`${dist}${link[1] ?? ""}`).text(),
+      ),
+    { concurrency: "unbounded" },
+  );
+  const critical = yield* check("parse critical styles", () =>
+    CriticalCss.parse(css.join("")),
   );
   // A page with a placeholder carries the styles it needs and loads the rest after it, so the
   // placeholder paints without waiting for them. The app's code still runs only once they have
@@ -197,10 +221,12 @@ async function production(earlierBuilds: string[]): Promise<AppShell> {
         : null;
     },
   };
-}
+});
 
-async function development(vite: string): Promise<AppShell> {
-  const routes = RoutePreloads.fromRouteFiles(await routeFiles());
+const development = Effect.fn("AppShell.development")(function* (
+  vite: string,
+): Effect.fn.Return<AppShell, DriveFailure> {
+  const routes = RoutePreloads.fromRouteFiles(yield* routeFiles());
   const page = async (file = "") => {
     const response = await fetch(`${vite}/${file}`, {
       headers: { Accept: "text/html" },
@@ -253,26 +279,40 @@ async function development(vite: string): Promise<AppShell> {
       });
     },
   };
-}
+});
+
+const viteOrigin = Config.String("NIMBUS_VITE_ORIGIN").pipe(
+  Config.withDefault(""),
+);
+const startEffect = Effect.fn("AppShell.start")(function* (
+  mode: { development: boolean },
+  earlierBuilds: string[] = [],
+) {
+  if (!mode.development) return yield* production(earlierBuilds);
+  const vite = yield* viteOrigin.pipe(
+    Effect.mapError(
+      (cause) => new DriveFailure({ operation: "read Vite origin", cause }),
+    ),
+  );
+  if (!vite)
+    return yield* new DriveFailure({
+      operation: "read Vite origin",
+      cause: new Error(
+        "NIMBUS_VITE_ORIGIN is not set, so development pages have no Vite dev server to load from. Start Nimbus with `bun dev`, which starts both.",
+      ),
+    });
+  return yield* development(vite);
+});
 
 export const AppShell = {
+  startEffect,
   /**
    * The shell for this process: the built client, or Vite at `NIMBUS_VITE_ORIGIN` in development.
    * A built client also serves the hashed assets of `earlierBuilds`, the built clients of the
    * releases an update replaced (see StaticFiles.withEarlierAssets).
    */
-  async start(
-    mode: { development: boolean },
-    earlierBuilds: string[] = [],
-  ): Promise<AppShell> {
-    if (!mode.development) return production(earlierBuilds);
-    const vite = process.env.NIMBUS_VITE_ORIGIN;
-    if (!vite)
-      throw new Error(
-        "NIMBUS_VITE_ORIGIN is not set, so development pages have no Vite dev server to load from. Start Nimbus with `bun dev`, which starts both.",
-      );
-    return development(vite);
-  },
+  start: (...args: Parameters<typeof startEffect>) =>
+    startEffect(...args).pipe(Effect.mapError(driveError), Effect.runPromise),
 
   /**
    * Whether a GET request asks for a page rather than a file. Browsers mark navigations with

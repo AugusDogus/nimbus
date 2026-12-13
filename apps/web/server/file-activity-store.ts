@@ -1,3 +1,7 @@
+import * as Effect from "effect/Effect";
+import { yieldToRequests } from "./audit-log";
+import { purgeBefore } from "./implementation/audit-retention";
+import { check, io, runDrive } from "@nimbus/api/drive-runtime";
 import type { Database as SQLite } from "bun:sqlite";
 import { and, desc, eq, lt } from "drizzle-orm";
 import {
@@ -105,30 +109,32 @@ export type StoredActivity = {
  * The newest events of the item at `path`, before event `before` when given: `limit` of them,
  * and whether there are more. Rows this release cannot read are skipped.
  */
-async function list(
+const listEffect = Effect.fn("FileActivityStore.list")(function* (
   database: Database,
   path: string,
   { before, limit }: { before?: number; limit: number },
 ) {
-  const rows = await database
-    .select({
-      id: fileActivity.id,
-      at: fileActivity.at,
-      action: fileActivity.action,
-      actorId: fileActivity.actorId,
-      actorLabel: fileActivity.actorLabel,
-      details: fileActivity.details,
-    })
-    .from(fileActivity)
-    .innerJoin(fileIdentities, eq(fileIdentities.id, fileActivity.fileId))
-    .where(
-      and(
-        eq(fileIdentities.path, path),
-        before === undefined ? undefined : lt(fileActivity.id, before),
-      ),
-    )
-    .orderBy(desc(fileActivity.id))
-    .limit(limit + 1);
+  const rows = yield* io("read file activity", async () =>
+    database
+      .select({
+        id: fileActivity.id,
+        at: fileActivity.at,
+        action: fileActivity.action,
+        actorId: fileActivity.actorId,
+        actorLabel: fileActivity.actorLabel,
+        details: fileActivity.details,
+      })
+      .from(fileActivity)
+      .innerJoin(fileIdentities, eq(fileIdentities.id, fileActivity.fileId))
+      .where(
+        and(
+          eq(fileIdentities.path, path),
+          before === undefined ? undefined : lt(fileActivity.id, before),
+        ),
+      )
+      .orderBy(desc(fileActivity.id))
+      .limit(limit + 1),
+  );
   const events: StoredActivity[] = [];
   for (const row of rows.slice(0, limit)) {
     const parsed = fileActivitySchema.safeParse({
@@ -147,23 +153,33 @@ async function list(
     });
   }
   return { events, more: rows.length > limit };
-}
+});
+
+const list = (...args: Parameters<typeof listEffect>) =>
+  runDrive(listEffect(...args));
 
 /** Delete events older than `cutoff`, a few hundred at a time; see purgeAuditEvents. */
-async function purge(database: Database, cutoff: number, budgetMs = 2_000) {
-  const started = performance.now();
-  let removed = 0;
-  const statement = database.$client.query<unknown, [number]>(
-    "DELETE FROM nimbus_file_activity WHERE id IN (SELECT id FROM nimbus_file_activity WHERE at < ?1 ORDER BY at LIMIT 200)",
+const purgeEffect = Effect.fn("FileActivityStore.purge")(function* (
+  database: Database,
+  cutoff: number,
+  budgetMs: number = 2_000,
+) {
+  const statement = yield* check("prepare file activity purge", () =>
+    database.$client.query<unknown, [number, number]>(
+      "DELETE FROM nimbus_file_activity WHERE id IN (SELECT id FROM nimbus_file_activity WHERE at < ?1 ORDER BY at LIMIT ?2)",
+    ),
   );
-  while (performance.now() - started < budgetMs) {
-    const deleted = statement.run(cutoff).changes;
-    removed += deleted;
-    if (deleted < 200) break;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  return removed;
-}
+  return yield* purgeBefore(
+    cutoff,
+    budgetMs,
+    (before, limit) =>
+      check("purge file activity", () => statement.run(before, limit).changes),
+    yieldToRequests,
+  );
+});
+
+const purge = (...args: Parameters<typeof purgeEffect>) =>
+  runDrive(purgeEffect(...args));
 
 /** The writer installed with `setActivitySink` at startup. */
 const sink = (database: Database) => async (events: RecordedActivity[]) => {
@@ -176,6 +192,8 @@ export const FileActivityStore = {
   relocate,
   drop,
   list,
+  listEffect,
   purge,
+  purgeEffect,
   sink,
 } as const;

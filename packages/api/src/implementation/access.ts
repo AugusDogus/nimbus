@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { DriveRefusal } from "../contracts/drive";
+import { DriveRefusal, type DriveFailure } from "../contracts/drive";
 import type { DriveStore, Permission } from "../drive-store";
 import { io } from "./drive";
 import type { accessFor, Access } from "../access";
@@ -18,6 +18,18 @@ export const authorize = Effect.fn("Access.authorize")(function* (
   if (!access.can(path, permission)) return yield* denied(permission);
 });
 
+export const adminDenied = () =>
+  new DriveRefusal({
+    code: "FORBIDDEN",
+    message: "Only server administrators can manage users and groups.",
+  });
+
+export const authorizeAdmin = Effect.fn("Access.authorizeAdmin")(function* (
+  access: Pick<Access, "isAdmin">,
+) {
+  if (!access.isAdmin) return yield* adminDenied();
+});
+
 const maxCachedUsers = 10_000;
 
 export function make(
@@ -27,11 +39,10 @@ export function make(
   const users = new Map<string, { epoch: number; access: Access }>();
   const lookup = Effect.fn("Access.lookup")(function* (
     userId: string,
-    epochRead?: Promise<number>,
+    epochRead?: Effect.Effect<number, DriveFailure>,
   ) {
-    const epoch = yield* io(
-      "read access epoch",
-      () => epochRead ?? store.accessEpoch(),
+    const epoch = yield* (
+      epochRead ?? io("read access epoch", () => store.accessEpoch())
     );
     const cached = users.get(userId);
     if (cached?.epoch === epoch) return cached.access;

@@ -1,3 +1,7 @@
+import * as Effect from "effect/Effect";
+import { check, io, type DriveFailure } from "@nimbus/api/drive-runtime";
+import { DeviceRefusal } from "../contracts/library";
+import { runLibrary } from "./library-run";
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
@@ -17,11 +21,12 @@ import { libraryItems, libraryPosters } from "../db/library-schema";
 import { FileVersion } from "../file-version";
 import {
   PosterRender,
+  PosterRenderEffects,
   type Dimensions,
   type PosterSource,
 } from "../poster-render";
 import { getConfigRoot } from "../storage-paths";
-import { createLimiter } from "../thumbnails";
+import { makeLimiter } from "../implementation/preview-jobs";
 import {
   LibraryAccess,
   type LibraryItem,
@@ -420,36 +425,41 @@ async function largest(
 const devices = new Map<
   string,
   {
-    run: ReturnType<typeof createLimiter>;
+    run: ReturnType<typeof makeLimiter>;
     users: number;
   }
 >();
 
-async function forDevice<T>(
+const forDevice = Effect.fn("LibraryPosters.forDevice")(function* <A>(
   deviceId: string,
   signal: AbortSignal,
-  task: () => Promise<T>,
-): Promise<{ ok: true; value: T } | { ok: false; error: LibraryApiError }> {
+  task: Effect.Effect<A, DriveFailure | DeviceRefusal>,
+) {
   const entry = devices.get(deviceId) ?? {
-    run: createLimiter(DEVICE_CONCURRENCY, DEVICE_QUEUE, busy.message),
+    run: makeLimiter(DEVICE_CONCURRENCY, DEVICE_QUEUE, busy.message),
     users: 0,
   };
   devices.set(deviceId, entry);
   entry.users++;
-  try {
-    return { ok: true, value: await entry.run(task, signal) };
-  } catch (error) {
-    if (error instanceof TRPCError && error.code === "TOO_MANY_REQUESTS")
-      return { ok: false, error: busy };
-    // The device left while its request waited; nothing is drawn for it.
-    if (error instanceof DOMException && error.name === "AbortError")
-      return { ok: false, error: cancelled };
-    throw error;
-  } finally {
-    entry.users--;
-    if (entry.users === 0) devices.delete(deviceId);
-  }
-}
+  return yield* entry.run(task, signal).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        entry.users--;
+        if (entry.users === 0) devices.delete(deviceId);
+      }),
+    ),
+    Effect.catchTags({
+      DriveFailure: (failure) => {
+        const error = failure.cause;
+        if (error instanceof TRPCError && error.code === "TOO_MANY_REQUESTS")
+          return new DeviceRefusal({ error: busy });
+        if (error instanceof DOMException && error.name === "AbortError")
+          return new DeviceRefusal({ error: cancelled });
+        return failure;
+      },
+    }),
+  );
+});
 
 /** Whether `If-None-Match` names `etag`. */
 function matches(request: Request, etag: string) {
@@ -468,111 +478,119 @@ function matches(request: Request, etag: string) {
  * The poster of item `itemId` at `width` for a device whose request has been authorized, and
  * the file it was drawn from, for the caller to check once more before releasing it.
  */
-async function respond(
+const respondEffect = Effect.fn("LibraryPosters.respond")(function* (
   ctx: Pick<LibraryContext, "db" | "now" | "secret">,
   request: Request,
   device: { id: string },
   scope: LibraryScope,
   itemId: string,
   width: PosterWidth,
-): Promise<{ response: Response; source: OpenedSource | null }> {
-  // Opened first, so an item whose file is gone or became a link answers as an unknown id does.
-  const opened = await LibraryAccess.open(ctx, scope, itemId);
-  if (!opened.ok)
-    return { response: LibraryApiError.response(opened.error), source: null };
-  const { item, opened: file } = opened.value;
-  return {
-    response: await answerFor(ctx, request, device, item, file, width),
-    source: LibraryCatalog.sourceOf(ctx.secret, item, file.stats),
-  };
-}
+) {
+  return yield* Effect.acquireUseRelease(
+    LibraryAccess.openItem(ctx, scope, itemId),
+    ({ item, opened }) =>
+      answerFor(ctx, request, device, item, opened, width).pipe(
+        Effect.map((response) => ({
+          response,
+          source: LibraryCatalog.sourceOf(ctx.secret, item, opened.stats),
+        })),
+      ),
+    ({ opened }) => Effect.promise(() => opened.handle.close()),
+  );
+});
 
-/** The poster of the opened `item` at `width`. Closes the file. */
-async function answerFor(
+const answerFor = Effect.fn("LibraryPosters.answer")(function* (
   ctx: Pick<LibraryContext, "db" | "now" | "secret">,
   request: Request,
   device: { id: string },
   item: LibraryItem,
   file: OpenedDriveFile,
   width: PosterWidth,
-): Promise<Response> {
-  try {
-    const source = drawable(path.posix.basename(item.path));
-    if (source === null) return LibraryApiError.response(notAvailable);
-    const version = LibraryCatalog.versionOf(ctx.secret, item.path, file.stats);
-    const etag = `"poster-${FORMAT}-${version}-${width}"`;
-    const cacheHeaders = {
-      ETag: etag,
-      "Cache-Control": "private, no-cache",
-      "X-Content-Type-Options": "nosniff",
-    };
-    const failedBefore = (known: PosterRecord | null) =>
-      known?.version === version &&
-      (known.state === "failed" ||
-        (known.state === "timed_out" &&
-          ctx.now() - known.recordedAt < TIMEOUT_RETRY_MS));
-    const known = recordOf(ctx, item.id);
-    if (failedBefore(known)) return LibraryApiError.response(failed);
-    // Only a version known to have a poster is unchanged; `*` matches nothing before that.
-    if (
-      known?.state === "ready" &&
-      known.version === version &&
-      matches(request, etag)
-    )
-      return new Response(null, { status: 304, headers: cacheHeaders });
-    const name = cacheName(item, file, width);
-    const answer = (body: Uint8Array<ArrayBuffer> | null, length: number) =>
-      new Response(body, {
-        headers: {
-          ...cacheHeaders,
-          "Content-Type": "image/jpeg",
-          "Content-Length": String(length),
-          "Content-Security-Policy": "sandbox; default-src 'none'",
-        },
-      });
-    // HEAD reads no bytes when the poster is cached; GET reads them in the device's turn.
-    if (request.method === "HEAD") {
-      const size = await cachedSize(name);
-      if (size !== null) return answer(null, size);
-    }
-    const drawn = await forDevice(
-      device.id,
-      request.signal,
-      async (): Promise<Largest> => {
-        const cached = await readCached(name);
-        if (cached) return { ok: true, jpeg: cached };
-        // Read again: another request may have drawn it, or failed, while this one waited.
-        const latest = recordOf(ctx, item.id);
-        if (failedBefore(latest)) return { ok: false, error: failed };
-        const big = await largest(
-          ctx,
-          item,
-          file,
-          source,
-          version,
-          latest,
-          request.signal,
-        );
-        if (!big.ok || width === LARGEST) return big;
-        const jpeg = await PosterRender.scaled(big.jpeg, width, request.signal);
-        await store(name, jpeg);
-        return { ok: true, jpeg };
+) {
+  const source = drawable(path.posix.basename(item.path));
+  if (source === null) return LibraryApiError.response(notAvailable);
+  const version = LibraryCatalog.versionOf(ctx.secret, item.path, file.stats);
+  const etag = `"poster-${FORMAT}-${version}-${width}"`;
+  const cacheHeaders = {
+    ETag: etag,
+    "Cache-Control": "private, no-cache",
+    "X-Content-Type-Options": "nosniff",
+  };
+  const failedBefore = (known: PosterRecord | null) =>
+    known?.version === version &&
+    (known.state === "failed" ||
+      (known.state === "timed_out" &&
+        ctx.now() - known.recordedAt < TIMEOUT_RETRY_MS));
+  const known = yield* check("read poster record", () =>
+    recordOf(ctx, item.id),
+  );
+  if (failedBefore(known)) return LibraryApiError.response(failed);
+  // Only a version known to have a poster is unchanged; `*` matches nothing before that.
+  if (
+    known?.state === "ready" &&
+    known.version === version &&
+    matches(request, etag)
+  )
+    return new Response(null, { status: 304, headers: cacheHeaders });
+  const name = cacheName(item, file, width);
+  const answer = (body: Uint8Array<ArrayBuffer> | null, length: number) =>
+    new Response(body, {
+      headers: {
+        ...cacheHeaders,
+        "Content-Type": "image/jpeg",
+        "Content-Length": String(length),
+        "Content-Security-Policy": "sandbox; default-src 'none'",
       },
-    );
-    if (!drawn.ok) return LibraryApiError.response(drawn.error);
-    if (!drawn.value.ok) return LibraryApiError.response(drawn.value.error);
-    const { jpeg } = drawn.value;
-    return answer(request.method === "HEAD" ? null : jpeg, jpeg.byteLength);
-  } finally {
-    await file.handle.close();
+    });
+  // HEAD reads no bytes when the poster is cached; GET reads them in the device's turn.
+  if (request.method === "HEAD") {
+    const size = yield* io("check cached poster", () => cachedSize(name));
+    if (size !== null) return answer(null, size);
   }
-}
+  const jpeg = yield* forDevice(
+    device.id,
+    request.signal,
+    Effect.gen(function* () {
+      const cached = yield* io("read cached poster", () => readCached(name));
+      if (cached) return cached;
+      // Read again: another request may have drawn it, or failed, while this one waited.
+      const latest = yield* check("check poster result", () =>
+        recordOf(ctx, item.id),
+      );
+      if (failedBefore(latest))
+        return yield* new DeviceRefusal({ error: failed });
+      const big = yield* io("obtain largest poster", () =>
+        largest(ctx, item, file, source, version, latest, request.signal),
+      );
+      if (!big.ok) return yield* new DeviceRefusal({ error: big.error });
+      if (width === LARGEST) return big.jpeg;
+      const scaled = yield* PosterRenderEffects.scaled(
+        big.jpeg,
+        width,
+        request.signal,
+      );
+      yield* io("cache scaled poster", () => store(name, scaled));
+      return scaled;
+    }),
+  );
+  return answer(request.method === "HEAD" ? null : jpeg, jpeg.byteLength);
+});
 
 export const LibraryPosters = {
   parseWidth,
   listed,
-  respond,
-
+  respondEffect,
+  respond: (...args: Parameters<typeof respondEffect>) =>
+    respondEffect(...args).pipe(
+      Effect.catchTags({
+        DeviceRefusal: ({ error }) =>
+          Effect.succeed({
+            response: LibraryApiError.response(error),
+            source: null,
+          }),
+      }),
+      runLibrary,
+    ),
   /** What was recorded for the posters of library `libraryId`'s items, by item id. */
   known(ctx: Pick<LibraryContext, "db">, libraryId: string) {
     const known = new Map<string, PosterRecord>();

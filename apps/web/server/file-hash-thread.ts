@@ -1,3 +1,6 @@
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import { check, DriveFailure, driveError } from "@nimbus/api/drive-runtime";
 import { read } from "node:fs";
 import { promisify } from "node:util";
 
@@ -37,10 +40,12 @@ export type FileHashPort = {
 const chunkBytes = 1024 * 1024;
 
 type Waiting = {
-  resolve: (sha256: string) => void;
-  reject: (error: unknown) => void;
+  result: Deferred.Deferred<string, DriveFailure>;
   signal: AbortSignal;
 };
+
+const failure = (cause: unknown) =>
+  new DriveFailure({ operation: "hash file descriptor", cause });
 
 export const FileHashThread = {
   /** Hash descriptors inside the thread, as `scope` asks. */
@@ -105,29 +110,36 @@ export const FileHashThread = {
         waiting.delete(message.id);
         switch (message.type) {
           case "hashed":
-            waiter.resolve(message.sha256);
+            Deferred.doneUnsafe(waiter.result, Effect.succeed(message.sha256));
             return;
           case "stopped":
-            waiter.reject(waiter.signal.reason);
+            Deferred.doneUnsafe(waiter.result, failure(waiter.signal.reason));
             return;
           case "failed":
-            waiter.reject(
-              new Error(
-                `Nimbus could not read the file to compute its checksum: ${message.message}. The file was not changed.`,
+            Deferred.doneUnsafe(
+              waiter.result,
+              failure(
+                new Error(
+                  `Nimbus could not read the file to compute its checksum: ${message.message}. The file was not changed.`,
+                ),
               ),
             );
             return;
         }
       };
       started.onerror = (event) => {
+        if (started !== port) return;
         started.terminate();
         port = null;
         const failed = [...waiting.values()];
         waiting.clear();
         for (const waiter of failed)
-          waiter.reject(
-            new Error(
-              `Nimbus's checksum thread stopped unexpectedly (${event.message}). No file was changed; ask for the checksum again.`,
+          Deferred.doneUnsafe(
+            waiter.result,
+            failure(
+              new Error(
+                `Nimbus's checksum thread stopped unexpectedly (${event.message}). No file was changed; ask for the checksum again.`,
+              ),
             ),
           );
       };
@@ -135,20 +147,50 @@ export const FileHashThread = {
       return started;
     };
 
-    return {
-      hash(fd: number, signal: AbortSignal) {
+    const hashEffect = Effect.fn("FileHashThread.hash")(function* (
+      fd: number,
+      signal: AbortSignal,
+    ) {
+      const id = nextId++;
+      const result = yield* Deferred.make<string, DriveFailure>();
+      const dispatch = check("dispatch checksum", () => {
         signal.throwIfAborted();
         const thread = connect();
-        const id = nextId++;
-        const { promise, resolve, reject } = Promise.withResolvers<string>();
-        const cancel = () => thread.postMessage({ type: "cancel", id });
+        const cancel = () => {
+          if (waiting.has(id)) thread.postMessage({ type: "cancel", id });
+        };
+        waiting.set(id, { result, signal });
         signal.addEventListener("abort", cancel, { once: true });
-        waiting.set(id, { resolve, reject, signal });
-        thread.postMessage({ type: "hash", id, fd });
-        return promise.finally(() =>
-          signal.removeEventListener("abort", cancel),
-        );
-      },
+        try {
+          thread.postMessage({ type: "hash", id, fd });
+        } catch (error) {
+          signal.removeEventListener("abort", cancel);
+          waiting.delete(id);
+          throw error;
+        }
+        return cancel;
+      });
+      return yield* Effect.acquireUseRelease(
+        dispatch,
+        () => Deferred.await(result),
+        (cancel) =>
+          Effect.gen(function* () {
+            signal.removeEventListener("abort", cancel);
+            // A descriptor must never be reused while a worker can still read it.
+            if (!waiting.has(id)) return;
+            if (!signal.aborted) cancel();
+            yield* Effect.exit(Deferred.await(result));
+          }),
+      );
+    });
+
+    return {
+      hashEffect,
+      hash: (fd: number, signal: AbortSignal) =>
+        hashEffect(fd, signal).pipe(
+          Effect.mapError(driveError),
+          Effect.runPromise,
+        ),
     };
   },
 } as const;

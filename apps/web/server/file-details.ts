@@ -1,22 +1,17 @@
 import { existsSync } from "node:fs";
 import { TRPCError } from "@trpc/server";
-import { DriveFile, type OpenedDriveFile } from "@nimbus/api/drive-file";
+import type { OpenedDriveFile } from "@nimbus/api/drive-file";
 import { FileKind } from "@/lib/file-kind";
-import { Exif, type Place } from "./exif";
-import type { MediaDetails } from "./contracts/media";
+import { Exif } from "./exif";
+import * as Effect from "effect/Effect";
+import { check, io, driveError, DriveFailure } from "@nimbus/api/drive-runtime";
+import { makeLimiter } from "./implementation/preview-jobs";
+import { make, type Read } from "./implementation/file-details";
 import type { MediaCache } from "./media-cache";
-import { FileVersion } from "./file-version";
 import { MediaProbe } from "./media-probe";
-import { PdfRender } from "./pdf-render";
+import { PdfRender, PdfRenderEffects } from "./pdf-render";
 import { ThumbnailDecoders } from "./thumbnail-decoders";
-import {
-  createLimiter,
-  decodeError,
-  MAX_INPUT_PIXELS,
-  THUMBNAIL_SIZE,
-} from "./thumbnails";
-
-type Read = { details: MediaDetails; place: Place | null };
+import { decodeError, MAX_INPUT_PIXELS, THUMBNAIL_SIZE } from "./thumbnails";
 
 const none: Read = { details: { kind: "none" }, place: null };
 
@@ -33,7 +28,7 @@ const probeTool = () => {
 };
 
 // Header reads are short; two at once keep them from crowding out posters and thumbnails.
-const limit = createLimiter(
+const limit = makeLimiter(
   2,
   64,
   "Nimbus is reading many files' details right now. Try again in a moment.",
@@ -44,23 +39,30 @@ const limit = createLimiter(
 let decoders: ThumbnailDecoders | null = null;
 let limited: boolean | undefined;
 
-async function imageDetails(
+const imageDetails = Effect.fn("FileDetails.imageDetails")(function* (
   source: string,
   signal: AbortSignal,
-): Promise<Read> {
+): Effect.fn.Return<Read, DriveFailure> {
   limited ??= Bun.which("prlimit") !== null;
   if (!limited) return none;
-  decoders ??= ThumbnailDecoders.create({
-    size: 2,
-    thumbnailSize: THUMBNAIL_SIZE,
-    maxInputPixels: MAX_INPUT_PIXELS,
-    timeoutMs: 10_000,
-  });
-  const reply = await decoders.decode(
+  decoders ??= yield* check("start image decoders", () =>
+    ThumbnailDecoders.create({
+      size: 2,
+      thumbnailSize: THUMBNAIL_SIZE,
+      maxInputPixels: MAX_INPUT_PIXELS,
+      timeoutMs: 10_000,
+    }),
+  );
+  const pool = decoders;
+  const reply = yield* pool.decodeEffect(
     { type: "header", input: { type: "path", path: source } },
     signal,
   );
-  if (reply.type !== "header") throw decodeError(reply);
+  if (reply.type !== "header")
+    return yield* new DriveFailure({
+      operation: "decode image header",
+      cause: decodeError(reply),
+    });
   const { width, height, orientation, exif } = reply.header;
   // EXIF orientations 5 to 8 turn the image a quarter.
   const turned = orientation >= 5;
@@ -78,16 +80,18 @@ async function imageDetails(
     },
     place: facts.place,
   };
-}
+});
 
-async function mediaDetails(
+const mediaDetails = Effect.fn("FileDetails.mediaDetails")(function* (
   kind: "video" | "audio",
   source: string,
   signal: AbortSignal,
-): Promise<Read> {
+): Effect.fn.Return<Read, DriveFailure> {
   const tool = probeTool();
   if (!tool) return none;
-  const report = await MediaProbe.probe(tool, source, signal);
+  const report = yield* io("probe media header", () =>
+    MediaProbe.probe(tool, source, signal),
+  );
   if (!report) return none;
   if (kind === "audio" || !report.video)
     return {
@@ -116,14 +120,14 @@ async function mediaDetails(
     },
     place: null,
   };
-}
+});
 
-async function pdfDetails(
+const pdfDetails = Effect.fn("FileDetails.pdfDetails")(function* (
   file: OpenedDriveFile,
   signal: AbortSignal,
-): Promise<Read> {
+): Effect.fn.Return<Read, DriveFailure> {
   if (!PdfRender.available()) return none;
-  const summary = await PdfRender.summary(file, signal);
+  const summary = yield* PdfRenderEffects.summary(file, signal);
   return {
     details: {
       kind: "pdf",
@@ -133,14 +137,14 @@ async function pdfDetails(
     },
     place: null,
   };
-}
+});
 
 /** Reads one opened version. Failures the file causes are `none`; a full queue throws. */
-async function read(
+const read = Effect.fn("FileDetails.read")(function* (
   name: string,
   file: OpenedDriveFile,
-  signal = AbortSignal.timeout(15_000),
-): Promise<Read> {
+  signal?: AbortSignal,
+): Effect.fn.Return<Read, DriveFailure> {
   const kind = FileKind.of(name).type;
   if (
     kind !== "video" &&
@@ -154,116 +158,52 @@ async function read(
     : null;
   if (!source) return none;
 
-  try {
-    return await limit(async () => {
-      if (kind === "image") return imageDetails(source, signal);
-      if (kind === "pdf") return pdfDetails(file, signal);
-      return mediaDetails(kind, source, signal);
-    }, signal);
-  } catch (error) {
-    if (error instanceof TRPCError && error.code === "TOO_MANY_REQUESTS")
-      throw error;
-    if (signal.aborted) return none;
-    console.warn(`Nimbus could not read the details of a ${kind} file.`, error);
-    return none;
-  }
-}
-
-/** Reads by file version, most recent last; at most this many are kept. */
-const cache = new Map<string, Promise<Read>>();
-const maxCached = 2_000;
-
-/**
- * The details of the file at `absolute` (`relative` in the drive), read once per version: a
- * write, or another file renamed over the path, makes a new version (see FileVersion). Callers
- * authorize the read first.
- */
-async function fromOpened(
-  relative: string,
-  file: OpenedDriveFile,
-): Promise<Read> {
-  const key = `${relative}\0${FileVersion.of(file.stats)}`;
-  const cached = cache.get(key);
-  if (cached) {
-    cache.delete(key);
-    cache.set(key, cached);
-    return await cached;
-  }
-  const reading = read(relative, file);
-  cache.set(key, reading);
-  if (cache.size > maxCached) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
-  }
-  try {
-    const result = await reading;
-    if (result.details.kind === "none") cache.delete(key);
-    return result;
-  } catch (error) {
-    // A full queue is not an answer about the file: the next request reads it again.
-    cache.delete(key);
-    throw error;
-  }
-}
-
-/** GPS is never in SQLite. A deliberate place request uses the original, in-memory read. */
-async function of(relative: string, absolute: string): Promise<Read> {
-  const file = await DriveFile.openFile(absolute);
-  try {
-    return await fromOpened(relative, file);
-  } finally {
-    await file.handle.close();
-  }
-}
-
-/** The server has already authorized this path. A cache failure cannot prevent a preview. */
-async function media(
-  relative: string,
-  absolute: string,
-  store: MediaCache | undefined,
-) {
-  const file = await DriveFile.openFile(absolute);
-  try {
-    const version = FileVersion.of(file.stats);
-    try {
-      const hit = store?.get(relative, version);
-      if (hit) return hit;
-    } catch (error) {
-      console.warn(
-        "Nimbus could not read the media cache. Reading the file directly.",
-        error,
-      );
-    }
-    const { details } = await fromOpened(relative, file);
-    if (store && details.kind !== "none") {
-      try {
-        if (FileVersion.of(await file.handle.stat()) === version)
-          store.put(relative, version, details);
-      } catch (error) {
+  const deadline = signal ?? AbortSignal.timeout(15_000);
+  const task =
+    kind === "image"
+      ? imageDetails(source, deadline)
+      : kind === "pdf"
+        ? pdfDetails(file, deadline)
+        : mediaDetails(kind, source, deadline);
+  return yield* limit(Effect.uninterruptible(task), deadline).pipe(
+    Effect.catch((error) => {
+      if (
+        error.cause instanceof TRPCError &&
+        error.cause.code === "TOO_MANY_REQUESTS"
+      )
+        return error;
+      if (!deadline.aborted)
         console.warn(
-          "Nimbus could not cache the preview details. The preview is still available.",
-          error,
+          `Nimbus could not read the details of a ${kind} file.`,
+          error.cause,
         );
-      }
-    }
-    return details;
-  } finally {
-    await file.handle.close();
-  }
-}
+      return Effect.succeed(none);
+    }),
+  );
+});
 
-/** Forget everything read. Tests only. */
-function forgetForTest() {
-  cache.clear();
-}
+const details = Effect.runSync(
+  make(read, (message, cause) => console.warn(message, cause)),
+);
+export const FileDetailsEffects = {
+  of: details.of,
+  media: details.media,
+  read,
+} as const;
+
+const run = <A>(effect: Effect.Effect<A, DriveFailure>) =>
+  effect.pipe(Effect.mapError(driveError), Effect.runPromise);
 
 export const FileDetails = {
-  of,
-  media,
-  read,
+  of: (relative: string, absolute: string) =>
+    run(details.of(relative, absolute)),
+  media: (relative: string, absolute: string, store: MediaCache | undefined) =>
+    run(details.media(relative, absolute, store)),
+  read: (name: string, file: OpenedDriveFile, signal?: AbortSignal) =>
+    run(read(name, file, signal)),
   closeDecoders: () => {
     decoders?.close();
     decoders = null;
   },
-  forgetForTest,
+  forgetForTest: () => Effect.runSync(details.clear),
 } as const;

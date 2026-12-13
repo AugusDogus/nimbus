@@ -6,13 +6,12 @@ import * as FileWatcher from "./implementation/file-watcher";
 import { getDataRoot } from "@nimbus/api/data-root";
 import { publishFileEvent, subscribeFileEvents } from "@nimbus/api/file-events";
 import {
-  ensureContentIndex,
+  startContentIndex,
   notifyContentChange,
   requestContentRescan,
-  stopContentIndex,
 } from "./content-index-bridge";
 import {
-  ensureSearchIndex,
+  startSearchIndex,
   notifySearchChange,
   requestSearchRescan,
   stopSearchIndex,
@@ -66,11 +65,10 @@ function subscribe(handle: FileWatchHandle) {
   });
 }
 
-const live = FileWatcher.layer({
-  startSearch: ensureSearchIndex,
+export const fileWatcherLayer = FileWatcher.layer({
+  startSearch: startSearchIndex,
   stopSearch: stopSearchIndex,
-  startContent: ensureContentIndex,
-  stopContent: stopContentIndex,
+  startContent: startContentIndex,
   watch,
   subscribe,
 });
@@ -81,7 +79,7 @@ export async function ensureFileWatcher() {
   if (scope) return;
   const owner = Scope.makeUnsafe();
   await Effect.runPromise(
-    Layer.buildWithScope(live, owner).pipe(
+    Layer.buildWithScope(fileWatcherLayer, owner).pipe(
       Effect.onError((cause) => Scope.close(owner, Exit.failCause(cause))),
     ),
   );

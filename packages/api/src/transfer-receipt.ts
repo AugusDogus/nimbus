@@ -7,9 +7,18 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { lstat } from "node:fs/promises";
-import { z } from "zod";
+import * as Effect from "effect/Effect";
+import type { DriveFailure } from "./contracts/drive";
+import {
+  transferReceiptSchema,
+  type ReceiptRefusal,
+  type TransferReceipt as Receipt,
+} from "./contracts/transfers";
+import { io } from "./implementation/drive";
 import { isFsError } from "./safe-path";
 import { ServerRun } from "./server-run";
+
+export type { ReceiptRefusal } from "./contracts/transfers";
 
 /**
  * What a move or copy hands back for each item it transferred, so the account that made it
@@ -29,40 +38,10 @@ import { ServerRun } from "./server-run";
  * Each receipt can be undone once: undoing claims it in the store (`DriveStore.claimUndo`),
  * which every server process shares.
  */
-export type TransferReceipt = {
-  /** Distinct for every receipt. */
-  id: string;
-  /** The run of the server that issued it. */
-  boot: string;
-  operation: "move" | "copy";
-  /** The account that made the transfer, the only one that can undo it. */
-  actor: string;
-  /** The item's path before a move, or the copied item's path for a copy. */
-  from: string;
-  /** Where the moved item or the new copy ended up. */
-  to: string;
-  /** The item at `to` when the transfer finished; see `ItemIdentity`. */
-  identity: string;
-  issuedAt: number;
-  seal: string;
-};
+export type TransferReceipt = Receipt;
 
 /** How long a receipt can be undone. Undo is offered right after the transfer. */
 export const RECEIPT_LIFETIME_MS = 60 * 60 * 1000;
-
-const sealedFields = z.object({
-  id: z.string().min(1).max(100),
-  boot: z.string().min(1).max(100),
-  operation: z.enum(["move", "copy"]),
-  actor: z.string().min(1).max(200),
-  from: z.string().max(4096),
-  to: z.string().min(1).max(4096),
-  identity: z.string().min(1).max(200),
-  issuedAt: z.number().int().nonnegative(),
-});
-
-/** A receipt as clients send it back. The seal is checked by `verify`, not here. */
-const schema = sealedFields.extend({ seal: z.string().regex(/^[\da-f]{64}$/) });
 
 /**
  * The server secret when one is configured, as every production server has (start.ts refuses
@@ -109,16 +88,6 @@ function issue(
   return { ...unsealed, seal: sealOf(unsealed) };
 }
 
-export type ReceiptRefusal =
-  /** Not sealed by this server, or changed since. */
-  | "forged"
-  /** Sealed for another account. */
-  | "other-account"
-  /** Issued before the server restarted. */
-  | "restarted"
-  /** Older than `RECEIPT_LIFETIME_MS`. */
-  | "expired";
-
 function verify(
   receipt: TransferReceipt,
   actor: string,
@@ -139,7 +108,7 @@ function verify(
 }
 
 export const TransferReceipt = {
-  schema,
+  schema: transferReceiptSchema,
   issue,
   verify,
 } as const;
@@ -218,8 +187,10 @@ const parse = (identity: string) => {
   };
 };
 
-const identityAt = async (absolute: string, stat: StatAt = statAt) =>
-  identityOf(await stat(absolute));
+const identityEffect = (absolute: string, stat: StatAt = statAt) =>
+  io("identify transferred item", () => stat(absolute)).pipe(
+    Effect.map(identityOf),
+  );
 
 export type IdentityMatch = "same" | "changed" | "missing";
 
@@ -227,20 +198,19 @@ export type IdentityMatch = "same" | "changed" | "missing";
 export type IdentityTolerance = "exact" | "entries";
 
 /** Whether the item named `identity` is at `absolute`, something else is, or nothing is. */
-async function matchAt(
+const matchEffect = Effect.fn("ItemIdentity.match")(function* (
   absolute: string,
   identity: string,
   tolerance: IdentityTolerance = "exact",
   stat: StatAt = statAt,
-): Promise<IdentityMatch> {
-  let stats: IdentityStats;
-  try {
-    stats = await stat(absolute);
-  } catch (error) {
-    if (isFsError(error, "ENOENT") || isFsError(error, "ENOTDIR"))
-      return "missing";
-    throw error;
-  }
+): Effect.fn.Return<IdentityMatch, DriveFailure> {
+  const stats = yield* io("verify transferred item", () => stat(absolute)).pipe(
+    Effect.catchIf(
+      ({ cause }) => isFsError(cause, "ENOENT") || isFsError(cause, "ENOTDIR"),
+      () => Effect.succeed(null),
+    ),
+  );
+  if (!stats) return "missing";
   if (!stats.isDirectory() && !stats.isFile()) return "changed";
   const current = identityOf(stats);
   if (current === identity) return "same";
@@ -261,6 +231,22 @@ async function matchAt(
   )
     return "same";
   return "changed";
-}
+});
 
-export const ItemIdentity = { identityAt, matchAt } as const;
+const identityAt = (...args: Parameters<typeof identityEffect>) =>
+  identityEffect(...args).pipe(
+    Effect.mapError((failure) => failure.cause),
+    Effect.runPromise,
+  );
+const matchAt = (...args: Parameters<typeof matchEffect>) =>
+  matchEffect(...args).pipe(
+    Effect.mapError((failure) => failure.cause),
+    Effect.runPromise,
+  );
+
+export const ItemIdentity = {
+  identityAt,
+  matchAt,
+  identityEffect,
+  matchEffect,
+} as const;

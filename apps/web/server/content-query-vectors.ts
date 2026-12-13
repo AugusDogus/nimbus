@@ -1,3 +1,8 @@
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import type { Embedded } from "./content-embedder";
 
 /**
@@ -20,69 +25,78 @@ export type QueryVectorsOptions = {
 /** How long words are embedded for: a search box's worth; longer adds nothing it can use. */
 const MAX_CHARS = 1_000;
 
-export function createQueryVectors({
+type QueryHost = Omit<QueryVectorsOptions, "embed"> & {
+  embed: (text: string) => Effect.Effect<Embedded<Float32Array>>;
+};
+
+export function openQueryVectors({
   embed,
   budgetMs = 400,
   cacheSize = 64,
   restMs = 60_000,
   now = () => Date.now(),
   failed = () => {},
-}: QueryVectorsOptions) {
-  /** Embeddings by text, done or on the way, oldest first. */
-  const known = new Map<string, Promise<Float32Array | null>>();
+}: QueryHost) {
   let restingUntil = 0;
+  const lookup = Effect.fn("QueryVectors.lookup")(function* (text: string) {
+    if (now() < restingUntil) return null;
+    const result = yield* embed(text);
+    if (result.type === "done") return result.value;
+    restingUntil = now() + restMs;
+    failed(result.message);
+    return null;
+  });
 
-  function start(typed: string) {
+  const known = Effect.runSync(
+    Cache.makeWith(lookup, {
+      capacity: cacheSize,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) && exit.value !== null
+          ? Duration.infinity
+          : Duration.zero,
+    }),
+  );
+
+  const get = (typed: string) => {
     const text = typed.trim().slice(0, MAX_CHARS);
-    const existing = known.get(text);
-    if (existing) {
-      // Most recent last, so the oldest is dropped first.
-      known.delete(text);
-      known.set(text, existing);
-      return existing;
-    }
-    if (text === "" || now() < restingUntil) return null;
-    const embedding = embed(text).then((result) => {
-      if (result.type === "done") return result.value;
-      known.delete(text);
-      restingUntil = now() + restMs;
-      failed(result.message);
-      return null;
+    return text === "" ? Effect.succeed(null) : Cache.get(known, text);
+  };
+
+  const vector = Effect.fn("QueryVectors.vector")(function* (
+    typed: string,
+    arrivedAt: number,
+  ) {
+    // The lookup belongs to the worker. A search deadline only ends its own wait.
+    const lookup = yield* Effect.forkDetach(get(typed), {
+      startImmediately: true,
     });
-    known.set(text, embedding);
-    while (known.size > cacheSize) {
-      const oldest = known.keys().next().value;
-      if (oldest === undefined) break;
-      known.delete(oldest);
-    }
-    return embedding;
-  }
+    const ready = lookup.pollUnsafe();
+    if (ready) return yield* ready;
+    const left = arrivedAt + budgetMs - now();
+    if (left <= 0) return null;
+    return yield* Fiber.join(lookup).pipe(
+      Effect.timeoutOrElse({
+        duration: left,
+        orElse: () => Effect.succeed(null),
+      }),
+    );
+  });
 
   return {
-    /** Start embedding `typed` as a search arrives, so the wait overlaps its queueing. */
-    start: (typed: string) => void start(typed),
-    /**
-     * The vector of `typed`, or null when there is none by `arrivedAt + budgetMs`: the
-     * embedder is resting, failed, or slower than the budget.
-     */
-    async vector(
-      typed: string,
-      arrivedAt: number,
-    ): Promise<Float32Array | null> {
-      const embedding = start(typed);
-      if (embedding === null) return null;
-      const left = arrivedAt + budgetMs - now();
-      if (left <= 0) return Promise.race([embedding, Promise.resolve(null)]);
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), left);
-      });
-      try {
-        return await Promise.race([embedding, late]);
-      } finally {
-        clearTimeout(timer);
-      }
-    },
+    start: (typed: string) => void Effect.runFork(get(typed)),
+    vector,
+  };
+}
+
+export function createQueryVectors({ embed, ...options }: QueryVectorsOptions) {
+  const queries = openQueryVectors({
+    ...options,
+    embed: (text) => Effect.promise(() => embed(text)),
+  });
+  return {
+    start: queries.start,
+    vector: (typed: string, arrivedAt: number) =>
+      Effect.runPromise(queries.vector(typed, arrivedAt)),
   };
 }
 

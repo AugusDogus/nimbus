@@ -1,3 +1,7 @@
+import * as Effect from "effect/Effect";
+import { io, check, DriveFailure } from "@nimbus/api/drive-runtime";
+import { makeLimiter } from "./implementation/preview-jobs";
+import { previewPromise } from "./preview-runtime";
 import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { TRPCError } from "@trpc/server";
@@ -8,14 +12,14 @@ import { FileVersion } from "./file-version";
 import {
   PdfChanged,
   PdfRender,
+  PdfRenderEffects,
   PdfRenderFailed,
   PdfRenderUnavailable,
 } from "./pdf-render";
 import { paddedSize, videoFrame } from "./thumbnail-renderers";
 import { ThumbnailDecoders } from "./thumbnail-decoders";
-import type { DecodeReply } from "./thumbnail-frames";
+import type { DecodeRequest } from "./thumbnail-frames";
 import {
-  createLimiter,
   decodeError,
   MAX_INPUT_PIXELS,
   THUMBNAIL_SIZE,
@@ -96,7 +100,7 @@ const concurrency = Math.max(
   1,
   Math.min(4, Math.floor(availableParallelism() / 2)),
 );
-const limit = createLimiter(
+const limit = makeLimiter(
   concurrency,
   256,
   "Nimbus is drawing many posters right now.",
@@ -128,62 +132,55 @@ const widthBytes = 65_536 * 4;
 const fits = (size: Dimensions) =>
   size.width <= POSTER_MAX.width && size.height <= POSTER_MAX.height;
 
-async function videoMaster(
+const invalidPoster = (message: string) =>
+  new DriveFailure({ operation: "draw poster", cause: new Error(message) });
+
+const videoMaster = Effect.fn("PosterRender.videoMaster")(function* (
   ffmpeg: string,
   file: string,
   signal: AbortSignal,
-): Promise<PosterMaster> {
+) {
   for (const seconds of VIDEO_OFFSETS) {
-    const raw = await videoFrame(
-      ffmpeg,
-      file,
-      seconds,
-      masterFilter,
-      masterBytes,
-      signal,
+    const raw = yield* io("read poster frame", () =>
+      videoFrame(ffmpeg, file, seconds, masterFilter, masterBytes, signal),
     );
     // Shorter than `seconds`: try nearer the start.
     if (raw.byteLength === 0) continue;
     const frame = paddedSize(raw);
     if (!frame)
-      throw new Error(
+      return yield* invalidPoster(
         `FFmpeg produced ${raw.byteLength} bytes of no frame size.`,
       );
     let source = frame;
     if (!fits(frame)) {
       // Shrunk to fit: the display width from a one-row frame, the height from the aspect.
-      const row = await videoFrame(
-        ffmpeg,
-        file,
-        seconds,
-        widthFilter,
-        widthBytes,
-        signal,
+      const row = yield* io("measure video display width", () =>
+        videoFrame(ffmpeg, file, seconds, widthFilter, widthBytes, signal),
       );
       if (row.byteLength === 0 || row.byteLength % 4 !== 0)
-        throw new Error(`FFmpeg produced ${row.byteLength} bytes for one row.`);
+        return yield* invalidPoster(
+          `FFmpeg produced ${row.byteLength} bytes for one row.`,
+        );
       const width = row.byteLength / 4;
       source = {
         width,
         height: Math.max(1, Math.round((width * frame.height) / frame.width)),
       };
     }
-    const drawn = pictureOf(
-      await posterDecoders().decode(
-        {
-          type: "frame",
-          pixels: raw,
-          size: frame,
-          box: POSTER_MAX,
-          encoding: { format: "jpeg", quality: POSTER_QUALITY },
-        },
-        signal,
-      ),
+    const drawn = yield* picture(
+      {
+        type: "frame",
+        pixels: raw,
+        size: frame,
+        box: POSTER_MAX,
+        encoding: { format: "jpeg", quality: POSTER_QUALITY },
+      },
+      signal,
     );
     return { ...drawn, source };
   }
-  throw new Error("FFmpeg found no video frame to draw.");
-}
+  return yield* invalidPoster("FFmpeg found no video frame to draw.");
+});
 
 let decoders: ThumbnailDecoders | null = null;
 /**
@@ -199,39 +196,45 @@ function posterDecoders() {
   return decoders;
 }
 
-/** `reply` as a poster, or the error it stands for. */
-function pictureOf(reply: DecodeReply): PosterMaster {
-  if (reply.type !== "picture") throw decodeError(reply);
+const picture = Effect.fn("PosterRender.picture")(function* (
+  request: Extract<DecodeRequest, { type: "poster" | "frame" }>,
+  signal: AbortSignal,
+) {
+  const decoders = yield* check("load poster decoders", posterDecoders);
+  const reply = yield* decoders.decodeEffect(request, signal);
+  if (reply.type !== "picture")
+    return yield* new DriveFailure({
+      operation: "decode poster",
+      cause: decodeError(reply),
+    });
   return {
     jpeg: new Uint8Array(reply.bytes),
     size: reply.size,
     source: reply.source,
   };
-}
+});
 
-async function imageMaster(
-  file: string,
-  signal: AbortSignal,
-): Promise<PosterMaster> {
-  return pictureOf(
-    await posterDecoders().decode(
-      {
-        type: "poster",
-        input: { type: "path", path: file },
-        box: POSTER_MAX,
-        quality: POSTER_QUALITY,
-      },
-      signal,
-    ),
+const imageMaster = (file: string, signal: AbortSignal) =>
+  picture(
+    {
+      type: "poster",
+      input: { type: "path", path: file },
+      box: POSTER_MAX,
+      quality: POSTER_QUALITY,
+    },
+    signal,
   );
-}
 
-async function pdfMaster(
+const pdfMaster = Effect.fn("PosterRender.pdfMaster")(function* (
   file: OpenedDriveFile,
   signal: AbortSignal,
-): Promise<PosterMaster> {
-  const [page] = (await PdfRender.info(file, signal)).sizes;
-  if (!page) throw new Error("pdfinfo listed no first page.");
+) {
+  const [page] = (yield* PdfRenderEffects.info(file, signal)).sizes;
+  if (!page)
+    return yield* new DriveFailure({
+      operation: "render PDF poster",
+      cause: new Error("pdfinfo listed no first page."),
+    });
   // A page has no pixels: drawn as wide as a poster may be, unless that would make it too tall.
   const width = Math.max(
     1,
@@ -240,16 +243,16 @@ async function pdfMaster(
       Math.floor((POSTER_MAX.height * page.width) / page.height),
     ),
   );
-  const jpeg = await PdfRender.page(file, 1, width, signal);
+  const jpeg = yield* PdfRenderEffects.page(file, 1, width, signal);
   return {
     jpeg: new Uint8Array(jpeg),
-    size: await sizeOf(jpeg, signal),
+    size: yield* sizeOf(jpeg, signal),
     source: {
       width: Math.max(1, Math.round(page.width)),
       height: Math.max(1, Math.round(page.height)),
     },
   };
-}
+});
 
 const timedOut = (error: unknown) =>
   error instanceof ThumbnailTimeout ||
@@ -259,84 +262,101 @@ const timedOut = (error: unknown) =>
  * The largest poster of `file`, an opened `source`. Video and image renders take a slot of
  * this module's limiter; PDF pages take the page renderer's own, shared with the PDF viewer.
  */
-async function master(
-  source: PosterSource,
-  file: OpenedDriveFile,
-  signal: AbortSignal,
-): Promise<PosterRenderResult> {
-  const { ffmpeg } = installed();
-  if (!available(source) || (source === "video" && ffmpeg === null))
-    return { kind: "unavailable" };
-  const descriptor = `/proc/${process.pid}/fd/${file.handle.fd}`;
-  try {
+const master = Effect.fn("PosterRender.master")(
+  function* (
+    source: PosterSource,
+    file: OpenedDriveFile,
+    signal: AbortSignal,
+  ): Effect.fn.Return<PosterRenderResult, DriveFailure> {
+    const { ffmpeg } = installed();
+    if (!available(source) || (source === "video" && ffmpeg === null))
+      return { kind: "unavailable" };
+    const descriptor = `/proc/${process.pid}/fd/${file.handle.fd}`;
     let drawn: PosterMaster;
-    if (source === "pdf") drawn = await pdfMaster(file, signal);
+    if (source === "pdf") drawn = yield* pdfMaster(file, signal);
     else {
-      drawn = await limit(
-        () =>
-          source === "video" && ffmpeg !== null
-            ? videoMaster(ffmpeg, descriptor, signal)
-            : imageMaster(descriptor, signal),
+      drawn = yield* limit(
+        source === "video" && ffmpeg !== null
+          ? videoMaster(ffmpeg, descriptor, signal)
+          : imageMaster(descriptor, signal),
         signal,
       );
       // The PDF renderer checks this itself.
-      if (
-        FileVersion.of(file.stats) !== FileVersion.of(await file.handle.stat())
-      )
+      const stats = yield* io("verify poster version", () =>
+        file.handle.stat(),
+      );
+      if (FileVersion.of(file.stats) !== FileVersion.of(stats))
         return { kind: "changed" };
     }
     if (drawn.source.width < 1 || drawn.source.height < 1)
       return { kind: "failed", cause: new Error("The source has no size.") };
     return { kind: "ready", master: drawn };
-  } catch (error) {
-    // Checked first: a decoder killed on abort would otherwise read as a file it cannot draw.
-    if (signal.aborted) return { kind: "cancelled" };
-    if (error instanceof TRPCError && error.code === "TOO_MANY_REQUESTS")
-      return { kind: "busy" };
-    if (error instanceof PdfRenderUnavailable) return { kind: "unavailable" };
-    if (error instanceof PdfChanged) return { kind: "changed" };
-    if (timedOut(error)) return { kind: "timed_out" };
-    return { kind: "failed", cause: error };
-  }
-}
+  },
+  (effect, _source, _file, signal) =>
+    effect.pipe(
+      Effect.catch(({ cause: error }) =>
+        Effect.sync((): PosterRenderResult => {
+          // Checked first: a decoder killed on abort would otherwise read as a file it cannot draw.
+          if (signal.aborted) return { kind: "cancelled" };
+          if (error instanceof TRPCError && error.code === "TOO_MANY_REQUESTS")
+            return { kind: "busy" };
+          if (error instanceof PdfRenderUnavailable)
+            return { kind: "unavailable" };
+          if (error instanceof PdfChanged) return { kind: "changed" };
+          if (timedOut(error)) return { kind: "timed_out" };
+          return { kind: "failed", cause: error };
+        }),
+      ),
+    ),
+);
 
 /** The stored size of the image `bytes`, read by a decoder process. */
-async function sizeOf(bytes: Uint8Array, signal: AbortSignal) {
-  const reply = await posterDecoders().decode(
+const sizeOf = Effect.fn("PosterRender.sizeOf")(function* (
+  bytes: Uint8Array,
+  signal: AbortSignal,
+) {
+  const decoders = yield* check("load poster decoders", posterDecoders);
+  const reply = yield* decoders.decodeEffect(
     { type: "header", input: { type: "bytes", bytes } },
     signal,
   );
-  if (reply.type !== "header") throw decodeError(reply);
+  if (reply.type !== "header")
+    return yield* new DriveFailure({
+      operation: "read poster dimensions",
+      cause: decodeError(reply),
+    });
   return { width: reply.header.width, height: reply.header.height };
-}
+});
 
 /**
  * `jpeg`, a largest poster, scaled to at most `width` pixels wide; never enlarged. A PDF's
  * largest poster is Poppler's output, so it is decoded in a decoder process like any image.
  */
-async function scaled(
+const scaled = Effect.fn("PosterRender.scaled")(function* (
   jpeg: Uint8Array<ArrayBuffer>,
   width: number,
   signal: AbortSignal,
 ) {
-  if ((await sizeOf(jpeg, signal)).width <= width) return jpeg;
-  return pictureOf(
-    await posterDecoders().decode(
-      {
-        type: "poster",
-        input: { type: "bytes", bytes: jpeg },
-        // A largest poster is never taller than this, so only its width bounds it.
-        box: { width, height: POSTER_MAX.height },
-        quality: POSTER_QUALITY,
-      },
-      signal,
-    ),
-  ).jpeg;
-}
+  const size = yield* sizeOf(jpeg, signal);
+  if (size.width <= width) return jpeg;
+  const scaled = yield* picture(
+    {
+      type: "poster",
+      input: { type: "bytes", bytes: jpeg },
+      // A largest poster is never taller than this, so only its width bounds it.
+      box: { width, height: POSTER_MAX.height },
+      quality: POSTER_QUALITY,
+    },
+    signal,
+  );
+  return scaled.jpeg;
+});
+
+export const PosterRenderEffects = { master, scaled } as const;
 
 export const PosterRender = {
   sourceOf,
   available,
-  master,
-  scaled,
+  master: previewPromise(master),
+  scaled: previewPromise(scaled),
 } as const;

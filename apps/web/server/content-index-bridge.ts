@@ -1,4 +1,10 @@
+import * as Fiber from "effect/Fiber";
+import * as Result from "effect/Result";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Loop from "./implementation/content-index-loop";
 import path from "node:path";
+import { setInterval, setTimeout } from "node:timers";
 import { getDataRoot } from "@nimbus/api/data-root";
 import type {
   ContentIndexInbound,
@@ -54,20 +60,17 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
     now = () => performance.now(),
   } = options;
   let worker: ContentIndexPort | null = null;
-  let wanted = false;
-  let stopping: PromiseWithResolvers<void> | undefined;
-  let scheduled: Timer | undefined;
-  let monitoring: Timer | undefined;
-
-  function schedule(ms: number) {
-    scheduled = later(() => {
-      scheduled = undefined;
-      if (!wanted) return;
-      spawn();
-      monitor();
-    }, ms);
-    scheduled.unref?.();
-  }
+  let supervisor: Fiber.Fiber<void> | undefined;
+  const drained = Deferred.makeUnsafe<void>();
+  let draining = false;
+  let stopping: Promise<void> | undefined;
+  // Bun timers here must not keep a draining server alive.
+  const delay = (ms: number) =>
+    Effect.callback<void>((resume) => {
+      const timer = later(() => resume(Effect.void), ms);
+      timer.unref?.();
+      return Effect.sync(() => timer[Symbol.dispose]());
+    });
 
   function terminate(started: ContentIndexPort) {
     started.onmessage = null;
@@ -75,12 +78,12 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
     started.terminate();
     if (worker === started) {
       worker = null;
-      stopping?.resolve();
+      if (draining) Deferred.doneUnsafe(drained, Effect.void);
     }
   }
 
   function failed(reason: string) {
-    if (!wanted) {
+    if (draining) {
       log.error(
         `Nimbus's content indexer failed while stopping: ${reason}. The next crawl will check for missing changes.`,
       );
@@ -89,25 +92,17 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
     log.error(
       `Nimbus's index of words inside files stopped: ${reason}. Searching by name is unaffected; it starts again in ${Math.round(restartMs / 1000)} s and picks up where it was.`,
     );
-    schedule(restartMs);
   }
 
-  function spawn() {
-    if (!wanted || worker) return;
-    try {
-      connect(options.spawn());
-    } catch (cause) {
-      if (worker) terminate(worker);
-      failed(String(cause));
-    }
-  }
-
-  function connect(started: ContentIndexPort) {
+  function connect(
+    started: ContentIndexPort,
+    crash: Deferred.Deferred<string>,
+  ) {
     worker = started;
     started.onmessage = (event) => {
       if (worker !== started) return;
       const message = event.data;
-      if (!wanted && message.type !== "stopped") {
+      if (draining && message.type !== "stopped") {
         if (message.type === "failed" || message.type === "embedding-failed")
           failed(message.message);
         return;
@@ -147,7 +142,8 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
     started.onerror = (event) => {
       if (worker !== started) return;
       terminate(started);
-      failed(event.message);
+      if (draining) failed(event.message);
+      else Deferred.doneUnsafe(crash, Effect.succeed(event.message));
     };
     started.postMessage({
       type: "start",
@@ -158,11 +154,9 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
   }
 
   function monitor() {
-    if (monitoring) return;
-
     let last = now();
-    monitoring = every(() => {
-      if (!wanted) return;
+    const monitoring = every(() => {
+      if (draining) return;
       const at = now();
       const late = at - last - lag.intervalMs;
       last = at;
@@ -170,15 +164,62 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
         active()?.postMessage({ type: "pause", ms: lag.pauseMs });
     }, lag.intervalMs);
     monitoring.unref?.();
+    return monitoring;
   }
 
-  const active = () => (wanted ? worker : null);
+  const supervise = Effect.fn("ContentIndexBridge.supervise")(function* () {
+    yield* delay(delayMs);
+    yield* Effect.acquireDisposable(Effect.sync(monitor));
+    while (!draining) {
+      const crash = Deferred.makeUnsafe<string>();
+      const connected = yield* Effect.result(
+        Loop.operation(() => connect(options.spawn(), crash)),
+      );
+      if (Result.isFailure(connected)) {
+        if (worker) terminate(worker);
+        failed(String(connected.failure.cause));
+      } else {
+        failed(yield* Deferred.await(crash));
+      }
+      yield* delay(restartMs);
+    }
+  });
+
+  const drain = Effect.fn("ContentIndexBridge.drain")(function* () {
+    if (draining) return yield* Deferred.await(drained);
+    draining = true;
+    if (supervisor) yield* Fiber.interrupt(supervisor);
+    const started = worker;
+    if (!started) {
+      yield* Deferred.succeed(drained, undefined);
+      return;
+    }
+    yield* Loop.operation(() => started.postMessage({ type: "stop" })).pipe(
+      Effect.catch(({ cause }) =>
+        Effect.sync(() => {
+          terminate(started);
+          failed(String(cause));
+        }),
+      ),
+    );
+    yield* Deferred.await(drained);
+  });
+
+  const startScoped = Effect.fn("ContentIndexBridge.start")(function* () {
+    if (draining || supervisor) return;
+    supervisor = yield* Effect.acquireRelease(
+      Effect.forkScoped(Effect.scoped(supervise()), { startImmediately: true }),
+      () => drain(),
+    );
+  });
+
+  const active = () => (draining ? null : worker);
   return {
+    startScoped: startScoped(),
     /** Start indexing after the startup delay. */
     start() {
-      if (wanted || stopping) return;
-      wanted = true;
-      schedule(delayMs);
+      if (draining) return;
+      supervisor ??= Effect.runFork(Effect.scoped(supervise()));
     },
     changed: (absolute: string) =>
       active()?.postMessage({ type: "changed", path: absolute }),
@@ -187,23 +228,7 @@ export function createContentIndexBridge(options: ContentIndexBridgeOptions) {
     rescan: () => active()?.postMessage({ type: "rescan" }),
     /** Stop for good, as a draining server does; what was read is written first. */
     stop() {
-      if (stopping) return stopping.promise;
-      stopping = Promise.withResolvers<void>();
-      wanted = false;
-      scheduled?.[Symbol.dispose]();
-      monitoring?.[Symbol.dispose]();
-      scheduled = monitoring = undefined;
-      if (worker) {
-        try {
-          worker.postMessage({ type: "stop" });
-        } catch (cause) {
-          terminate(worker);
-          failed(String(cause));
-        }
-      } else {
-        stopping.resolve();
-      }
-      return stopping.promise;
+      return (stopping ??= Effect.runPromise(drain()));
     },
   };
 }
@@ -239,6 +264,7 @@ const server = createContentIndexBridge({
 
 /** Start indexing the words inside files, after a delay. */
 export const ensureContentIndex = () => server.start();
+export const startContentIndex = server.startScoped;
 
 /** End indexing for good, as a draining server does. */
 export const stopContentIndex = () => server.stop();

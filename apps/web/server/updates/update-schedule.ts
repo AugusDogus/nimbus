@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  standardSchedule,
+  type UpdateSchedule as Schedule,
+} from "../contracts/updates";
 
 /**
  * When the supervisor looks for and installs updates on its own (see docs/updates.md):
@@ -9,10 +13,7 @@ import { z } from "zod";
  * - `install`: checks as notify does, and at `hour` (0 to 23, in the server's time zone) checks
  *   again and installs what is offered, once a day, whatever came of the try.
  */
-export type UpdateSchedule = {
-  mode: "off" | "notify" | "install";
-  hour: number;
-};
+export type UpdateSchedule = Schedule;
 
 /** What is due now: a check, or the day's automatic install. */
 export type ScheduleDue = { kind: "check" } | { kind: "install"; day: string };
@@ -23,7 +24,7 @@ const schema = z.object({
 });
 
 /** Notify only, with installs at 04:00 should an administrator choose them. */
-const standard: UpdateSchedule = { mode: "notify", hour: 4 };
+const standard = standardSchedule;
 
 const HOUR_MS = 60 * 60 * 1000;
 /** How old the last check may be before the next automatic one. */

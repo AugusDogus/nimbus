@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import * as z from "zod/mini";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { refused } from "../implementation/appearance";
+import { runLibrary } from "./runtime";
+import * as OpenVsx from "../implementation/open-vsx";
 
 /**
  * The server's own Open VSX client for file icon themes. Browsers never fetch icon themes; the
@@ -120,52 +124,6 @@ async function request(
 const tooLarge = (limit: number) =>
   `The Open VSX download is larger than ${Math.round(limit / 1024 / 1024)} MB, the most Nimbus accepts for an icon theme. Nothing was installed.`;
 
-function parseJson(bytes: Uint8Array): unknown {
-  try {
-    return JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    return undefined;
-  }
-}
-
-const identifier = z
-  .string()
-  .check(z.minLength(1), z.maxLength(100), z.regex(/^[\w.-]+$/));
-const versionSchema = z
-  .string()
-  .check(z.minLength(1), z.maxLength(64), z.regex(/^[\w.+-]+$/));
-const searchSchema = z.object({
-  extensions: z.array(
-    z.object({
-      namespace: identifier,
-      name: identifier,
-      version: versionSchema,
-      displayName: z.optional(z.string().check(z.maxLength(200))),
-      description: z.optional(z.string().check(z.maxLength(2000))),
-    }),
-  ),
-});
-const manifestSchema = z.object({
-  contributes: z.optional(
-    z.object({ iconThemes: z.optional(z.array(z.unknown())) }),
-  ),
-});
-const detailSchema = z.object({
-  namespace: identifier,
-  name: identifier,
-  version: versionSchema,
-  displayName: z.optional(z.string().check(z.maxLength(200))),
-  license: z.optional(z.string().check(z.maxLength(200))),
-});
-
-export type OpenVsxIconExtension = {
-  namespace: string;
-  name: string;
-  version: string;
-  displayName: string;
-  description: string | null;
-};
-
 const path = (...parts: string[]) => {
   const base = registry();
   return base
@@ -176,133 +134,39 @@ const path = (...parts: string[]) => {
     : null;
 };
 
-/** Extensions matching `query` that contribute at least one file icon theme. */
-async function search(
-  query: string,
-  signal?: AbortSignal,
-): Promise<OpenVsxResult<OpenVsxIconExtension[]>> {
-  const url = path("-", "search");
-  if (!url) return { ok: false, error: badRegistry };
-  url.search = new URLSearchParams({
-    query: query.trim(),
-    category: "Themes",
-    size: "24",
-    sortBy: "relevance",
-  }).toString();
-  const response = await request(url, 1024 * 1024, signal);
-  if (!response.ok) return response;
-  const parsed = searchSchema.safeParse(parseJson(response.value));
-  if (!parsed.success)
-    return {
-      ok: false,
-      error:
-        "Open VSX returned an unreadable search result. Try again shortly.",
-    };
-  // The search does not say what an extension contributes; its package.json does.
-  const checked = await Promise.all(
-    parsed.data.extensions.map(async (extension) => {
-      const manifest = path(
-        extension.namespace,
-        extension.name,
-        extension.version,
-        "file",
-        "package.json",
-      );
-      if (!manifest) return null;
-      const bytes = await request(manifest, 2 * 1024 * 1024, signal);
-      if (!bytes.ok) return null;
-      const contributes = manifestSchema.safeParse(parseJson(bytes.value));
-      return contributes.success &&
-        (contributes.data.contributes?.iconThemes?.length ?? 0) > 0
-        ? {
-            namespace: extension.namespace,
-            name: extension.name,
-            version: extension.version,
-            displayName: extension.displayName ?? extension.name,
-            description: extension.description ?? null,
-          }
-        : null;
-    }),
-  );
-  return {
-    ok: true,
-    value: checked.filter((extension) => extension !== null).slice(0, 12),
-  };
-}
+const registryLayer = Layer.succeed(OpenVsx.Registry, {
+  path: (...parts) => {
+    const url = path(...parts);
+    return url ? Effect.succeed(url) : refused(badRegistry);
+  },
+  request: (url, limit, signal) =>
+    Effect.promise((cancel) =>
+      request(url, limit, signal ? AbortSignal.any([cancel, signal]) : cancel),
+    ).pipe(
+      Effect.flatMap((response) =>
+        response.ok ? Effect.succeed(response.value) : refused(response.error),
+      ),
+    ),
+  sha256: (bytes) => createHash("sha256").update(bytes).digest("hex"),
+});
 
-export type DownloadedExtension = {
-  namespace: string;
-  name: string;
-  version: string;
-  displayName: string;
-  bytes: Uint8Array;
-};
+const searchEffect = (...args: Parameters<typeof OpenVsx.search>) =>
+  OpenVsx.search(...args).pipe(Effect.provide(registryLayer));
+const downloadEffect = (...args: Parameters<typeof OpenVsx.download>) =>
+  OpenVsx.download(...args).pipe(Effect.provide(registryLayer));
 
-/**
- * Downloads an extension's VSIX and checks it against the sha256 Open VSX publishes, or against
- * `pinned.sha256` when the caller pins a version.
- */
-async function download(
-  namespace: string,
-  name: string,
-  options: { limit: number; pinned?: { version: string; sha256: string } },
-): Promise<OpenVsxResult<DownloadedExtension>> {
-  if (
-    !identifier.safeParse(namespace).success ||
-    !identifier.safeParse(name).success
-  )
-    return { ok: false, error: "That is not an Open VSX extension name." };
-  let version = options.pinned?.version;
-  let displayName = name;
-  if (!version) {
-    const url = path(namespace, name);
-    if (!url) return { ok: false, error: badRegistry };
-    const detail = await request(url, 1024 * 1024);
-    if (!detail.ok) return detail;
-    const parsed = detailSchema.safeParse(parseJson(detail.value));
-    if (!parsed.success)
-      return {
-        ok: false,
-        error:
-          "Open VSX returned unreadable details for this extension. Try again shortly.",
-      };
-    version = parsed.data.version;
-    displayName = parsed.data.displayName ?? name;
-  }
-  const file = `${namespace}.${name}-${version}`;
-  const vsix = path(namespace, name, version, "file", `${file}.vsix`);
-  const checksum = path(namespace, name, version, "file", `${file}.sha256`);
-  if (!vsix || !checksum) return { ok: false, error: badRegistry };
-  let expected = options.pinned?.sha256;
-  if (!expected) {
-    const published = await request(checksum, 1024);
-    // Open VSX publishes a checksum for each release; older ones may lack it.
-    if (published.ok) {
-      const text =
-        new TextDecoder().decode(published.value).trim().split(/\s+/)[0] ?? "";
-      if (!/^[a-f0-9]{64}$/i.test(text))
-        return {
-          ok: false,
-          error:
-            "Open VSX published an unreadable checksum for this extension. Nothing was installed.",
-        };
-      expected = text.toLowerCase();
-    }
-  }
-  const bytes = await request(vsix, options.limit);
-  if (!bytes.ok) return bytes;
-  if (expected) {
-    const actual = createHash("sha256").update(bytes.value).digest("hex");
-    if (actual !== expected)
-      return {
-        ok: false,
-        error: `The downloaded ${displayName} does not match the checksum Open VSX publishes, so it was discarded. Try again later. Nothing was installed.`,
-      };
-  }
-  return {
-    ok: true,
-    value: { namespace, name, version, displayName, bytes: bytes.value },
-  };
-}
+export type OpenVsxIconExtension = Effect.Success<
+  ReturnType<typeof searchEffect>
+>[number];
+export type DownloadedExtension = Effect.Success<
+  ReturnType<typeof downloadEffect>
+>;
 
-export const OpenVsxClient = { search, download } as const;
+export const OpenVsxClient = {
+  searchEffect,
+  downloadEffect,
+  search: (...args: Parameters<typeof searchEffect>) =>
+    runLibrary(searchEffect(...args)),
+  download: (...args: Parameters<typeof downloadEffect>) =>
+    runLibrary(downloadEffect(...args)),
+} as const;

@@ -1,5 +1,8 @@
-// Runs in a Bun Worker, and starts the scan workers large searches use. It
-// may import only packages and the protocol beside it.
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Schedule from "effect/Schedule";
+import { check, type DriveFailure } from "@nimbus/api/drive-runtime";
+import * as Reconciliation from "./implementation/search-reconciliation";
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
@@ -14,18 +17,16 @@ import {
 } from "@nimbus/api/content-vectors";
 import { SemanticAssets, type ModelFiles } from "@nimbus/api/semantic-assets";
 import {
-  applyChange,
-  crawl,
-  reconcile,
-  type Serialize,
+  applyChangeEffect,
+  crawlEffect,
+  reconcileEffect,
   type UnreadableFolder,
 } from "@nimbus/api/search-crawler";
+import type { SearchRequest } from "@nimbus/api/search-index";
 import {
-  createSearchIndex,
-  type SearchIndex,
-  type SearchRequest,
-} from "@nimbus/api/search-index";
-import { createScanPool, searchWithPool } from "@nimbus/api/search-scan-pool";
+  createScanPool,
+  searchWithPoolEffect,
+} from "@nimbus/api/search-scan-pool";
 import {
   reconcileIntervalMs,
   type SearchInbound,
@@ -34,12 +35,9 @@ import {
 import { SearchQueue } from "./search-queue";
 import { ContentEmbedder } from "./content-embedder";
 import { WordPiece } from "./content-wordpiece";
-import { createQueryVectors, type QueryVectors } from "./content-query-vectors";
+import { openQueryVectors } from "./content-query-vectors";
 
 declare const self: Worker;
-
-/** Beyond this many changes during a crawl, crawl again instead of replaying. */
-const MAX_QUEUED = 100_000;
 
 let root = "";
 /** The content index's file, and a read-only connection once the indexer has created it. */
@@ -49,7 +47,7 @@ const content = () => (contentReader ??= ContentIndex.openReader(contentFile));
 /** The vector store, and searches' vectors, where the semantic assets are installed. */
 let vectorsFile = "";
 let vectorsReader: ContentVectorsReader | null = null;
-let queryVectors: QueryVectors | null = null;
+let queryVectors: ReturnType<typeof openQueryVectors> | null = null;
 /** Found once: they are part of the image, or installed by hand before a restart. */
 let assets: {
   extension: string;
@@ -96,13 +94,13 @@ function meaningTools() {
   if (vectorsReader === null) return null;
   if (queryVectors === null) {
     // One thread at normal priority: a search is one short passage, embedded in a few ms.
-    const embedder = ContentEmbedder.create({
+    const embedder = ContentEmbedder.open({
       model,
       threads: 1,
       priority: "normal",
       idleMs: 10 * 60_000,
     });
-    queryVectors = createQueryVectors({
+    queryVectors = openQueryVectors({
       embed: (text) => embedder.query(text, 15_000),
       failed: (message) =>
         report(
@@ -121,35 +119,22 @@ function meaningFor(text: string) {
   return tools?.tokenizer.familiar(text) ? tools : null;
 }
 
-let live: SearchIndex = createSearchIndex(1 << 16);
-let complete = false;
-let queued: string[] | null = null;
-let overflowed = false;
-/** The index a crawl is filling; it alone mutates it until the queue replays. */
-let building: SearchIndex | null = null;
-let changes = Promise.resolve();
-/** Storage usage requests wait for the first complete crawl, then read the root total. */
-let markIndexed = () => {};
-const indexed = new Promise<void>((resolve) => {
-  markIndexed = resolve;
-});
-
 const post = (message: SearchOutbound) => self.postMessage(message);
 
-/** Run index work in turn with watcher changes, so neither sees the other half done. */
-const serialize: Serialize = (work) => {
-  const result = changes.then(work);
-  changes = result.then(
-    () => undefined,
-    () => undefined,
-  );
-  return result;
-};
+const index = Reconciliation.make({
+  crawl: (fresh) => crawlEffect(fresh, root),
+  change: (live, absolute) => applyChangeEffect(live, root, absolute),
+  reconcile: (live, gate, pass) => reconcileEffect(live, root, gate, pass),
+  post,
+  unreadable: shareUnreadable,
+});
 
-let reconciling = false;
-let reconcileAgain = false;
-/** How many unreadable folders the last pass reported, so an unchanged count is not repeated. */
-let reportedUnreadable = 0;
+const update = (operation: Effect.Effect<void, DriveFailure>) =>
+  operation.pipe(
+    Effect.catchTags({
+      DriveFailure: ({ cause }) => Effect.sync(() => report(cause)),
+    }),
+  );
 
 /** Tell the server which folders could not be read, so the watcher logs and rechecks them. */
 function shareUnreadable(folders: readonly UnreadableFolder[]) {
@@ -164,106 +149,24 @@ function shareUnreadable(folders: readonly UnreadableFolder[]) {
 }
 
 /**
- * Catch up with the disk in place: the index keeps answering searches from its
- * current contents while each folder is compared with a fresh listing. Only
- * when freed id slots outnumber live entries, after heavy churn, is a second
- * index built instead, which also reclaims them.
- */
-async function reconcileLive() {
-  if (queued) {
-    // The startup crawl replays changes itself; check again once it is done.
-    reconcileAgain = true;
-    return;
-  }
-  if (reconciling) {
-    reconcileAgain = true;
-    return;
-  }
-  reconciling = true;
-  try {
-    do {
-      reconcileAgain = false;
-      if (live.freedIds > Math.max(live.size, 1 << 16)) {
-        await rebuild("reconcile");
-        continue;
-      }
-      const started = performance.now();
-      const pass = await reconcile(live, root, serialize);
-      await serialize(async () => live.maybeCompact());
-      post({
-        type: "indexed",
-        reason: "reconcile",
-        entries: live.size,
-        elapsedMs: Math.round(performance.now() - started),
-        longestPauseMs: Math.round(pass.longestSliceMs),
-      });
-      shareUnreadable(pass.unreadableFolders);
-      // Each folder is logged once where it is skipped; the count only when it changes.
-      if (pass.unreadable && pass.unreadable !== reportedUnreadable)
-        report(
-          new Error(
-            `${pass.unreadable} folders could not be read, so search and storage usage keep what was last seen in them. Check the permissions of the data root`,
-          ),
-        );
-      reportedUnreadable = pass.unreadable;
-    } while (reconcileAgain);
-  } finally {
-    reconciling = false;
-  }
-}
-
-async function rebuild(reason: "startup" | "reconcile") {
-  if (queued) return;
-  queued = [];
-  overflowed = false;
-  const started = performance.now();
-  // At startup the live index fills in place so early searches see partial results.
-  const fresh =
-    reason === "startup"
-      ? live
-      : // Room for every entry plus the root, so a same-size tree never doubles the arrays.
-        createSearchIndex(Math.max(1 << 16, live.size + 1));
-  building = fresh;
-  try {
-    shareUnreadable((await crawl(fresh, root)).unreadableFolders);
-    for (let i = 0; i < queued.length; i++)
-      await applyChange(fresh, root, queued[i]);
-    live = fresh;
-    complete = true;
-    markIndexed();
-    post({
-      type: "indexed",
-      reason,
-      entries: fresh.size,
-      elapsedMs: Math.round(performance.now() - started),
-      longestPauseMs: null,
-    });
-  } finally {
-    building = null;
-    queued = null;
-  }
-  if (overflowed || reconcileAgain) void reconcileLive().catch(report);
-}
-
-/**
  * Searches waiting to run, taken in turn by caller. One runs per task, so a
  * cancel that arrives meanwhile (the user typed on, or the caller gave up)
  * removes its search before it runs, and one caller's burst never makes
  * everyone else's searches wait behind it.
  */
-const searches = SearchQueue.create<
+type Pending =
   | { kind: "names"; request: SearchRequest }
   | {
       kind: "content";
       request: ContentRequest & { deadline: number };
       arrivedAt: number;
-    }
->();
-let searchScheduled = false;
-/** The search being answered, so a cancel can stop its scan workers. */
-let answering: number | null = null;
-/** Whether it was cancelled: a search inside files then skips its answer once its vector comes. */
-let answeringCancelled = false;
+    };
+const searches = SearchQueue.create<Pending>();
+type SearchState =
+  | { phase: "idle" }
+  | { phase: "scheduled" }
+  | { phase: "answering"; id: number; fiber: Fiber.Fiber<void> };
+let state: SearchState = { phase: "idle" };
 
 /**
  * Scan workers for large searches: one fewer than the CPUs this process may
@@ -282,17 +185,50 @@ const pool =
     : null;
 
 function scheduleSearch() {
-  if (searchScheduled || answering !== null || searches.size === 0) return;
-  searchScheduled = true;
-  setTimeout(() => void runNextSearch(), 0);
+  if (state.phase !== "idle" || searches.size === 0) return;
+  state = { phase: "scheduled" };
+  setTimeout(runNextSearch, 0);
 }
 
-async function runNextSearch() {
-  searchScheduled = false;
+const answer = Effect.fn("SearchWorker.answer")(function* (
+  id: number,
+  item: Pending,
+) {
+  if (item.kind === "names") {
+    const result = yield* searchWithPoolEffect(
+      index.current,
+      item.request,
+      pool,
+    );
+    if (result)
+      post({
+        type: "result",
+        id,
+        answer: { ...result, complete: index.complete() },
+      });
+    return;
+  }
+  const tools = yield* check("open semantic search", () =>
+    meaningFor(item.request.text),
+  );
+  const vector = tools
+    ? yield* tools.queryVectors.vector(item.request.text, item.arrivedAt)
+    : null;
+  const result = yield* check("search file contents", () =>
+    ContentSearch.answer(
+      content(),
+      item.request,
+      tools && vector ? { vectors: tools.vectors, vector } : null,
+    ),
+  );
+  post({ type: "content", id, answer: result });
+});
+
+function runNextSearch() {
+  state = { phase: "idle" };
   const next = searches.take();
   if (!next) return;
   const { id, item } = next;
-  // Its caller has stopped waiting already; the bridge's cancel is on the way.
   if (
     item.request.deadline !== undefined &&
     Date.now() > item.request.deadline
@@ -300,53 +236,25 @@ async function runNextSearch() {
     scheduleSearch();
     return;
   }
-  if (item.kind === "content") {
-    answering = id;
-    answeringCancelled = false;
-    try {
-      const tools = meaningFor(item.request.text);
-      const vector = tools
-        ? await tools.queryVectors.vector(item.request.text, item.arrivedAt)
-        : null;
-      // Cancelled while its words were embedded: nobody waits for it.
-      if (!answeringCancelled)
-        post({
-          type: "content",
-          id,
-          answer: ContentSearch.answer(
-            content(),
-            item.request,
-            tools && vector ? { vectors: tools.vectors, vector } : null,
-          ),
-        });
-    } catch (error) {
-      post({
-        type: "error",
-        id,
-        message: error instanceof Error ? error.message : String(error),
-      });
-    } finally {
-      answering = null;
-    }
+  const fiber = Effect.runFork(
+    answer(id, item).pipe(
+      Effect.catchTags({
+        DriveFailure: ({ cause }) =>
+          Effect.sync(() => {
+            post({
+              type: "error",
+              id,
+              message: cause instanceof Error ? cause.message : String(cause),
+            });
+          }),
+      }),
+    ),
+  );
+  state = { phase: "answering", id, fiber };
+  fiber.addObserver(() => {
+    state = { phase: "idle" };
     scheduleSearch();
-    return;
-  }
-  const request = item.request;
-  answering = id;
-  try {
-    const answer = await searchWithPool(() => live, request, pool);
-    // Null: cancelled while its scan ran; nobody waits for it.
-    if (answer) post({ type: "result", id, answer: { ...answer, complete } });
-  } catch (error) {
-    post({
-      type: "error",
-      id,
-      message: error instanceof Error ? error.message : String(error),
-    });
-  } finally {
-    answering = null;
-  }
-  scheduleSearch();
+  });
 }
 
 function report(error: unknown) {
@@ -363,28 +271,27 @@ self.onmessage = (event: MessageEvent<SearchInbound>) => {
       root = message.root;
       contentFile = message.contentIndex;
       vectorsFile = message.contentVectors;
-      void rebuild("startup").catch(report);
-      // Catches anything the watcher missed: dropped events, edits while stopped.
-      setInterval(
-        () => void reconcileLive().catch(report),
-        reconcileIntervalMs(),
+      Effect.runFork(update(index.rescan));
+      // The periodic tick runs independently so a long crawl coalesces missed passes.
+      Effect.runFork(
+        update(index.rescan).pipe(
+          Effect.schedule(Schedule.fixed(reconcileIntervalMs())),
+        ),
       );
       return;
     case "changed":
-      if (queued) {
-        if (queued.length < MAX_QUEUED) queued.push(message.path);
-        else overflowed = true;
-      }
-      // A startup crawl owns the live index; its queue replays this change.
-      if (building === live) return;
-      void serialize(() => applyChange(live, root, message.path)).catch(report);
+      Effect.runFork(update(index.changed(message.path)));
       return;
     case "rescan":
-      void reconcileLive().catch(report);
+      Effect.runFork(update(index.rescan));
       return;
     case "usage":
-      void indexed.then(() =>
-        post({ type: "usage", id: message.id, bytes: live.bytesAt("") ?? 0 }),
+      Effect.runFork(
+        index.usage.pipe(
+          Effect.tap((bytes) =>
+            Effect.sync(() => post({ type: "usage", id: message.id, bytes })),
+          ),
+        ),
       );
       return;
     case "search":
@@ -428,10 +335,8 @@ self.onmessage = (event: MessageEvent<SearchInbound>) => {
       return;
     case "cancel":
       searches.remove(message.id);
-      if (answering === message.id) {
-        pool?.stop();
-        answeringCancelled = true;
-      }
+      if (state.phase === "answering" && state.id === message.id)
+        Effect.runFork(Fiber.interrupt(state.fiber));
       return;
   }
 };

@@ -1,3 +1,8 @@
+import type { DriveFailure } from "@nimbus/api/drive-runtime";
+import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
+import * as Fiber from "effect/Fiber";
+import * as Effect from "effect/Effect";
 import { subscribeFileEvents } from "@nimbus/api/file-events";
 import { ServerRun } from "@nimbus/api/server-run";
 import { sessions } from "@/lib/auth";
@@ -40,20 +45,53 @@ const logFailure = (error: unknown) =>
  * watcher reports a change inside one, and on the search index's reconcile interval. Returns
  * what stops it, for a server that hands the catalogs over to a newer one.
  */
+export const watchLibraryCatalogsEffect = Effect.fn("LibraryCatalog.watch")(
+  function* () {
+    const ctx = libraryRuntime();
+    const changed = yield* Queue.dropping<void>(1);
+    const scan = EventLoopStalls.trackEffect(
+      "library catalog scan",
+      LibraryCatalog.all(ctx),
+    );
+    const update = EventLoopStalls.trackEffect(
+      "library catalog update",
+      LibraryCatalog.dirty(ctx),
+    );
+    const onFailure = Effect.catch((failure: DriveFailure) =>
+      Effect.sync(() => logFailure(failure.cause)),
+    );
+    yield* scan.pipe(
+      onFailure,
+      Effect.repeat(Schedule.fixed(reconcileIntervalMs())),
+      Effect.forkScoped,
+    );
+    yield* Queue.take(changed).pipe(
+      Effect.andThen(Effect.sleep(LibraryCatalog.settleMs)),
+      Effect.andThen(Queue.clear(changed)),
+      Effect.andThen(update.pipe(onFailure)),
+      Effect.forever,
+      Effect.forkScoped,
+    );
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        subscribeFileEvents((event) => {
+          if (LibraryCatalog.invalidate(event.path))
+            Queue.offerUnsafe(changed, undefined);
+        }),
+      ),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    );
+  },
+);
+
 export function watchLibraryCatalogs() {
-  const ctx = libraryRuntime();
-  const scan = () =>
-    EventLoopStalls.track("library catalog scan", () =>
-      LibraryCatalog.reconcileAll(ctx),
-    ).catch(logFailure);
-  void scan();
-  const unsubscribe = subscribeFileEvents((event) =>
-    LibraryCatalog.noteChange(ctx, event.path),
+  const fiber = Effect.runFork(
+    watchLibraryCatalogsEffect().pipe(
+      Effect.andThen(Effect.never),
+      Effect.scoped,
+    ),
   );
-  const timer = setInterval(() => void scan(), reconcileIntervalMs());
-  timer.unref();
   return () => {
-    unsubscribe();
-    clearInterval(timer);
+    void Effect.runPromise(Fiber.interrupt(fiber));
   };
 }

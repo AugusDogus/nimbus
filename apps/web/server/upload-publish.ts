@@ -1,158 +1,154 @@
-import { mkdir } from "node:fs/promises";
-import { UploadLocks } from "./upload-locks";
-import path from "node:path";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import type { Server } from "@tus/server";
 import { getDataRoot } from "@nimbus/api/data-root";
-import * as Uploads from "./implementation/uploads";
-import { FileVersions, type ContentDrive } from "@nimbus/api/file-versions";
+import {
+  DriveFailure,
+  check,
+  driveError,
+  driveLayer,
+  io,
+  runDrive,
+} from "@nimbus/api/drive-runtime";
+import { replaceContent, type ContentDrive } from "@nimbus/api/file-versions";
 import type { FileRequestStore } from "@nimbus/api/file-request";
+import { isUploadRefusal, type TusFailure } from "./contracts/uploads";
+import * as Uploads from "./implementation/uploads";
+import * as Finisher from "./implementation/upload-finisher";
 import { UploadStore } from "./upload-store";
 
-/** Staged tus uploads expire, with their reservations, after this long. */
 export const uploadStagingLifetimeMs = 24 * 60 * 60 * 1000;
 
-/**
- * The staging store for every tus endpoint. Signed-in uploads and file
- * requests share its directory, retention and hardlink publishing. The store
- * keeps its state on disk, so each route bundle may hold its own instance.
- */
-export async function uploadStaging() {
-  const directory = path.join(getDataRoot(), ".nimbus", "uploads");
-  await mkdir(directory, { recursive: true });
-  return new UploadStore({
-    directory,
-    expirationPeriodInMilliseconds: uploadStagingLifetimeMs,
+const staging = UploadStore.stage(uploadStagingLifetimeMs);
+export const uploadStaging = () => runDrive(staging);
+
+export function uploadHandler(make: (store: UploadStore) => Server) {
+  let server: Server | undefined;
+  return Effect.fn("Uploads.handle")(function* (request: Request) {
+    if (!server) {
+      const store = yield* staging;
+      server = yield* check("initialize tus server", () => make(store));
+    }
+    const tus = server;
+    return yield* io("serve tus request", () => tus.handleWeb(request));
   });
 }
 
-/**
- * What to do when the uploaded name is already taken in its folder: number the
- * new file, or replace the existing file and keep its content as a version.
- */
 export type PublishConflict =
   | { kind: "keep-both" }
   | { kind: "replace"; archivedBy: string };
 
 export type PublishResult =
   | { kind: "published"; path: string; replaced: boolean }
-  /** Published by an earlier attempt, at `path` when its marker names a place in the drive. */
   | { kind: "already-published"; path: string | null };
 
-/**
- * Where an upload was published, from its completion marker: its path in the drive, or null
- * when the marker names a place outside it. "unfinished" when it was never published.
- */
-export async function publishedLocation(
-  store: UploadStore,
-  uploadId: string,
-): Promise<
-  { kind: "unfinished" } | { kind: "published"; path: string | null }
-> {
-  const published = await store.publishedTo(uploadId);
-  if (published === null) return { kind: "unfinished" };
-  const relative = path.relative(getDataRoot(), published);
-  return {
-    kind: "published",
-    path:
-      relative && !relative.startsWith("..") && !path.isAbsolute(relative)
-        ? relative.split(path.sep).join("/")
-        : null,
-  };
-}
+export const publishedLocationEffect = Effect.fn("Uploads.publishedLocation")(
+  function* (store: Pick<UploadStore, "publishedTo">, uploadId: string) {
+    const published = yield* io("read upload completion marker", () =>
+      store.publishedTo(uploadId),
+    );
+    if (published === null) return { kind: "unfinished" } as const;
+    return {
+      kind: "published",
+      path: UploadStore.relativeLocation(published),
+    } as const;
+  },
+);
 
-/**
- * A file request upload's ledger entry, recorded once it is published. A crash between
- * publishing and recording leaves the file published but uncounted; a resuming client's HEAD
- * finds the marker and records it here. Recording a finished upload again changes nothing.
- */
-export async function recordPublishedUpload(
-  store: UploadStore,
+export const publishedLocation = (store: UploadStore, uploadId: string) =>
+  runDrive(publishedLocationEffect(store, uploadId));
+
+// external: A crash after publishing and before recording leaves the marker for a resuming HEAD.
+export const recordPublishedUploadEffect = Effect.fn(
+  "Uploads.recordPublishedUpload",
+)(function* (
+  store: Pick<UploadStore, "publishedTo" | "getUpload">,
   fileRequests: Pick<FileRequestStore, "finishUpload">,
   uploadId: string,
 ) {
-  const published = await publishedLocation(store, uploadId);
+  const published = yield* publishedLocationEffect(store, uploadId);
   if (published.kind === "unfinished") return;
   const name =
     published.path ??
-    (await store.getUpload(uploadId)).metadata?.filename ??
+    (yield* io("read published filename", () => store.getUpload(uploadId)))
+      .metadata?.filename ??
     uploadId;
-  await fileRequests.finishUpload(uploadId, name, Date.now());
-}
+  const now = yield* Clock.currentTimeMillis;
+  yield* io("record published upload", () =>
+    fileRequests.finishUpload(uploadId, name, now),
+  );
+});
+export const recordPublishedUpload = (
+  ...args: Parameters<typeof recordPublishedUploadEffect>
+) => runDrive(recordPublishedUploadEffect(...args));
 
-/**
- * Put a staged upload at `destination`, replacing the file there. This is the
- * single commit point for replacing content through an upload: the previous
- * content is kept as a version before the new content takes its place.
- */
-async function replaceWithUpload(
+function replaceWithUpload(
   store: UploadStore,
   drive: ContentDrive,
   uploadId: string,
   destination: { absolute: string; relative: string },
   conflict: Extract<PublishConflict, { kind: "replace" }>,
 ) {
-  await store.replace(uploadId, destination.absolute, (incoming) =>
-    FileVersions.commitReplacement({
+  return store.replaceEffect(uploadId, destination.absolute, (incoming) =>
+    replaceContent({
       drive,
       dataRoot: getDataRoot(),
       path: destination.relative,
       incoming,
       archivedBy: conflict.archivedBy,
-    }),
+    }).pipe(
+      Effect.catchTags({
+        VersionConflict: (cause) =>
+          new DriveFailure({ operation: "replace upload", cause }),
+      }),
+    ),
   );
 }
 
-export const uploads = Uploads.make({
-  mkdir,
-  location: publishedLocation,
+const files = Layer.succeed(Uploads.UploadFiles, {
+  mkdir: UploadStore.createFolder,
+  location: publishedLocationEffect,
   replace: replaceWithUpload,
 });
+export const uploads = {
+  folders: (...args: Parameters<typeof Uploads.folders>) =>
+    Uploads.folders(...args).pipe(Effect.provide(files)),
+  commit: (...args: Parameters<typeof Uploads.commit>) =>
+    Uploads.commit(...args).pipe(Effect.provide(files)),
+  commitRequest: (...args: Parameters<typeof Uploads.commitRequest>) =>
+    Uploads.commitRequest(...args).pipe(Effect.provide(files)),
+} as const;
 
-/**
- * Runs each upload's publish step at most once at a time, since tus completion
- * (PATCH) and recovery (HEAD) can race, also on two server processes during an update: it
- * holds the upload's lock (UploadLocks), which no PATCH writes without, and publishes only an
- * upload that is complete and not yet published. Shared by both tus servers.
- */
+const hookFailure = (failure: Effect.Error<Finisher.Hook<unknown>>) =>
+  isUploadRefusal(failure)
+    ? { status_code: failure.status_code, body: failure.body }
+    : driveError(failure);
+
+export const runUploadHook =
+  (fail: (failure: unknown) => TusFailure) =>
+  <A>(operation: Finisher.Hook<A>) =>
+    operation.pipe(
+      Effect.provide(driveLayer),
+      Effect.mapError((failure) => fail(hookFailure(failure))),
+      Effect.runPromise,
+    );
+
 export function createUploadFinisher(store: UploadStore) {
-  type Publish = (
-    metadata: Record<string, string | null> | undefined,
-  ) => Promise<void>;
-  /** Publish `id` if it is complete and unpublished; the caller holds its lock. */
-  const publishIfComplete = async (id: string, publish: Publish) => {
-    if (await store.isFinished(id)) return;
-    const staged = await store.getUpload(id);
-    if (staged.size === undefined || staged.offset !== staged.size) return;
-    await publish(staged.metadata);
-  };
-  const pending = new Map<string, Promise<void>>();
-  const finish = async (id: string, publish: Publish) => {
-    const existing = pending.get(id);
-    if (existing) return existing;
-    const task = UploadLocks.hold(id, () => publishIfComplete(id, publish));
-    pending.set(id, task);
-    try {
-      await task;
-    } finally {
-      pending.delete(id);
-    }
-  };
+  type Publish = (metadata: Finisher.Metadata) => Promise<void>;
+  const finisher = Finisher.make(store);
+  const wrap = (publish: Publish) => (metadata: Finisher.Metadata) =>
+    io("publish staged upload", () => publish(metadata));
+  const run = (task: Finisher.Hook<void>) =>
+    task.pipe(
+      Effect.provide(driveLayer),
+      Effect.mapError(hookFailure),
+      Effect.runPromise,
+    );
   return {
-    finish,
-    /**
-     * A fully received upload whose publish failed would otherwise look
-     * finished to a resuming client, which would then report success for a
-     * file that is not in the drive. On HEAD, publish it now, or throw so the
-     * client retries. Call it last in `onIncomingRequest`.
-     *
-     * The lock stays held into the HEAD handler (UploadLocks.holdThroughHandler), so the offset
-     * it reports is the one checked here: bytes another server writes meanwhile wait for it.
-     * `publish` publishes without taking the lock, which this already holds.
-     */
-    async recover(request: Request, id: string, publish: Publish) {
-      if (request.method !== "HEAD") return;
-      await UploadLocks.holdThroughHandler(request, id, () =>
-        publishIfComplete(id, publish),
-      );
-    },
+    finish: (id: string, publish: Publish) =>
+      run(finisher.finish(id, wrap(publish))),
+    recover: (request: Request, id: string, publish: Publish) =>
+      run(finisher.recover(request, id, wrap(publish))),
   };
 }

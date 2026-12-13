@@ -92,7 +92,7 @@ function validate(request: EmbedRequest, reply: DecodedReply) {
 
 const defaultScript = path.join(import.meta.dir, "content-embed.child.ts");
 
-function create({
+function open({
   model,
   threads,
   priority,
@@ -182,45 +182,55 @@ function create({
     };
   }
 
-  /** Each file's passages and their vectors, or why there are none. */
-  async function documents(
+  const documents = Effect.fn("ContentEmbedder.documents")(function* (
     texts: readonly { id: number; text: string }[],
     timeoutMs: number,
-  ): Promise<Embedded<EmbeddedPassages[]>> {
-    const reply = await Effect.runPromise(
-      pool.submit({ type: "documents", documents: [...texts] }, timeoutMs),
+  ) {
+    const reply = yield* pool.submit(
+      { type: "documents", documents: [...texts] },
+      timeoutMs,
     );
     if (reply.type === "timeout" || reply.type === "failed") return reply;
     if (reply.type !== "documents")
       return wrong(
         "The embedding process answered files with a query's vector.",
       );
-    return { type: "done", value: reply.documents };
-  }
+    return { type: "done" as const, value: reply.documents };
+  });
 
-  /** A search's unit vector, or why there is none. */
-  async function query(
+  const query = Effect.fn("ContentEmbedder.query")(function* (
     text: string,
     timeoutMs: number,
-  ): Promise<Embedded<Float32Array>> {
-    const reply = await Effect.runPromise(
-      pool.submit({ type: "query", text }, timeoutMs).pipe(
-        Effect.catchTags({
-          ProcessStartFailure: ({ message }) => Effect.succeed(wrong(message)),
-        }),
-      ),
+  ) {
+    const reply = yield* pool.submit({ type: "query", text }, timeoutMs).pipe(
+      Effect.catchTags({
+        ProcessStartFailure: ({ message }) => Effect.succeed(wrong(message)),
+      }),
     );
     if (reply.type === "timeout" || reply.type === "failed") return reply;
     if (reply.type !== "query")
       return wrong("The embedding process answered a query with files.");
-    return { type: "done", value: reply.vector };
-  }
+    return { type: "done" as const, value: reply.vector };
+  });
 
   return {
     documents,
     query,
     /** Stop the embedding process, for tests and shutdown. */
     close: pool.close,
+  };
+}
+
+function create(options: EmbedderOptions) {
+  const worker = open(options);
+  return {
+    documents: (
+      ...args: Parameters<typeof worker.documents>
+    ): Promise<Embedded<EmbeddedPassages[]>> =>
+      Effect.runPromise(worker.documents(...args)),
+    query: (text: string, ms: number): Promise<Embedded<Float32Array>> =>
+      Effect.runPromise(worker.query(text, ms)),
+    close: worker.close,
   };
 }
 
@@ -231,4 +241,4 @@ const vectorModel = (model: ModelFiles): VectorModel => ({
 });
 
 export type ContentEmbedder = ReturnType<typeof create>;
-export const ContentEmbedder = { create, vectorModel } as const;
+export const ContentEmbedder = { create, open, vectorModel } as const;

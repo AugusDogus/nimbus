@@ -33,6 +33,31 @@ describe("EventStreams", () => {
     ).toBe(false);
   });
 
+  test("draining ends event streams without interrupting ordinary responses", () => {
+    const streams = EventStreams.create();
+    const candidate = request("/api/trpc/files.onChange");
+    const download = request("/api/files/download");
+    const live = streams.incoming(candidate);
+    expect(streams.incoming(download)).toBe(download);
+    expect(live.signal.aborted).toBe(false);
+    streams.abort();
+    expect(live.signal.aborted).toBe(true);
+    expect(download.signal.aborted).toBe(false);
+  });
+
+  test("a client disconnect still ends an event stream before the server drains", () => {
+    const streams = EventStreams.create();
+    const client = new AbortController();
+    const live = streams.incoming(
+      new Request(request("/api/mcp"), { signal: client.signal }),
+    );
+    const other = streams.incoming(request("/api/mcp"));
+    client.abort();
+    expect(live.signal.aborted).toBe(true);
+    expect(other.signal.aborted).toBe(false);
+    streams.abort();
+  });
+
   test("the idle timeout lifts only for an answer that is an event stream", () => {
     const subscription = request("/api/trpc/files.onChange");
     expect(EventStreams.untimed(subscription, stream())).toBe(true);

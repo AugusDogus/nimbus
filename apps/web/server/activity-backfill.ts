@@ -1,16 +1,27 @@
+import { yieldToRequests } from "./audit-log";
 import type { Database as SQLite } from "bun:sqlite";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
-import { flushActivity } from "@nimbus/api/file-activity";
-import { FileMutations } from "@nimbus/api/file-mutations";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { check, io } from "@nimbus/api/drive-runtime";
+import * as Backfill from "./implementation/activity-backfill";
+import { FileMutations, withScopes } from "@nimbus/api/file-mutations";
+import { flushActivityEffect } from "@nimbus/api/file-activity";
 import { FileVersions } from "@nimbus/api/file-versions";
-import { z } from "zod";
+import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
+import {
+  Details,
+  Shares,
+  Grants,
+  MissingBackfillMarker,
+} from "./contracts/activity-backfill";
 import {
   AuditActivity,
   type AuditRow,
   type AuditSnapshot,
   type PlannedEvent,
-  type SkipReason,
 } from "./audit-activity";
 
 /**
@@ -26,26 +37,11 @@ import {
  * nothing else.
  */
 
-export type BackfillOutcome =
-  | { kind: "done-before" }
-  | { kind: "stopped" }
-  | {
-      kind: "finished";
-      written: number;
-      skipped: Partial<Record<SkipReason | "missing", number>>;
-      ms: number;
-    };
-
-type Marker = {
-  cutoff: number;
-  idOffset: number;
-  nextAuditId: number;
-  finishedAt: number | null;
-};
+export type { BackfillOutcome } from "./implementation/activity-backfill";
 
 const readMarker = (client: SQLite) =>
   client
-    .query<Marker, []>(
+    .query<Backfill.Marker, []>(
       "SELECT cutoff, id_offset AS idOffset, next_audit_id AS nextAuditId, finished_at AS finishedAt FROM nimbus_activity_backfill WHERE id = 0",
     )
     .get();
@@ -55,145 +51,127 @@ const readMarker = (client: SQLite) =>
  * action read here records its history event first, so its audit event is never earlier), or
  * now if it has none.
  */
-function claimMarker(client: SQLite): Marker {
+function claimMarker(client: SQLite, now: number): Backfill.Marker {
   client.run(
     `INSERT OR IGNORE INTO nimbus_activity_backfill (id, cutoff, id_offset)
      SELECT 0,
        coalesce((SELECT min(at) FROM nimbus_file_activity WHERE id > 0), ?1),
        coalesce((SELECT max(id) FROM nimbus_audit_event), 0) + 1`,
-    [Date.now()],
+    [now],
   );
   const marker = readMarker(client);
   if (!marker)
-    throw new Error(
-      "Nimbus could not claim the row that tracks reading earlier file history from the audit log (nimbus_activity_backfill, id 0). Nothing was read; it is retried at the next start.",
-    );
+    throw new MissingBackfillMarker({
+      message:
+        "Nimbus could not claim the row that tracks reading earlier file history from the audit log (nimbus_activity_backfill, id 0). Nothing was read; it is retried at the next start.",
+    });
   return marker;
 }
 
-const detachedSchema = z.object({
-  shares: z
-    .array(z.object({ id: z.string(), path: z.string(), mode: z.string() }))
-    .catch([]),
-  grants: z
-    .array(
-      z.object({
-        subjectType: z.string(),
-        subjectId: z.string(),
-        path: z.string(),
-      }),
-    )
-    .catch([]),
-});
-
-function parseJson(text: string | null): unknown {
-  if (text === null) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
-const record = (value: unknown): Record<string, unknown> | null =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? Object.fromEntries(Object.entries(value))
-    : null;
-
-const yieldToRequests = () =>
-  new Promise<void>((resolve) => setImmediate(resolve));
+const decodeDetails = Schema.decodeUnknownOption(Details);
+const decodeShares = Schema.decodeUnknownOption(Shares);
+const decodeGrants = Schema.decodeUnknownOption(Grants);
 
 /** Everything `AuditActivity.plan` reads, a table at a time so no read holds requests up long. */
-async function snapshotOf(
+const snapshotOf = Effect.fn("ActivityBackfill.snapshot")(function* (
   client: SQLite,
   cutoff: number,
-): Promise<AuditSnapshot> {
+) {
   const actions = AuditActivity.readActions;
-  const audit = client
-    .query<Omit<AuditRow, "details"> & { details: string | null }, string[]>(
-      `SELECT id, at, action, actor_type AS actorType, actor_id AS actorId, actor_label AS actorLabel, target_id AS targetId, target_label AS targetLabel, details FROM nimbus_audit_event WHERE action IN (${actions.map(() => "?").join(", ")}) ORDER BY id`,
-    )
-    .all(...actions)
-    .map((row) => ({ ...row, details: record(parseJson(row.details)) }));
-  await yieldToRequests();
-  const shares = client
-    .query<{ id: string; path: string; mode: string }, []>(
-      "SELECT id, path, mode FROM nimbus_share",
-    )
-    .all();
-  const trash = client
-    .query<
-      { id: string; path: string; deletedAt: number; detached: string },
-      []
-    >(
-      "SELECT id, path, deleted_at AS deletedAt, detached_access AS detached FROM nimbus_trash",
-    )
-    .all()
-    .map(({ detached, ...item }) => {
-      const parsed = detachedSchema.safeParse(parseJson(detached));
-      return {
-        ...item,
-        ...(parsed.success ? parsed.data : { shares: [], grants: [] }),
-      };
-    });
-  const versions = client
-    .query<{ id: string; path: string }, []>(
-      `SELECT id, path FROM nimbus_file_version WHERE id IN (
-         SELECT json_extract(details, '$.versionId') FROM nimbus_audit_event
-         WHERE action = 'version.restored' AND json_valid(details))`,
-    )
-    .all();
-  const grants = client
-    .query<{ subjectType: string; subjectId: string; path: string }, []>(
-      "SELECT subject_type AS subjectType, subject_id AS subjectId, path FROM nimbus_grant",
-    )
-    .all();
-  const accounts = new Map(
+  const audit = yield* check("read audit trail", () =>
     client
-      .query<{ id: string; name: string; email: string }, []>(
-        "SELECT id, name, email FROM user",
+      .query<Omit<AuditRow, "details"> & { details: string | null }, string[]>(
+        `SELECT id, at, action, actor_type AS actorType, actor_id AS actorId, actor_label AS actorLabel, target_id AS targetId, target_label AS targetLabel, details FROM nimbus_audit_event WHERE action IN (${actions.map(() => "?").join(", ")}) ORDER BY id`,
+      )
+      .all(...actions)
+      .map((row) => ({
+        ...row,
+        details: Option.getOrNull(decodeDetails(row.details)),
+      })),
+  );
+  yield* yieldToRequests;
+  const records = yield* check("read activity records", () => {
+    const shares = client
+      .query<{ id: string; path: string; mode: string }, []>(
+        "SELECT id, path, mode FROM nimbus_share",
+      )
+      .all();
+    const trash = client
+      .query<
+        { id: string; path: string; deletedAt: number; detached: string },
+        []
+      >(
+        "SELECT id, path, deleted_at AS deletedAt, detached_access AS detached FROM nimbus_trash",
       )
       .all()
-      .map((user) => [user.id, user.name.trim() || user.email]),
-  );
-  const groups = new Set(
+      .map(({ detached, ...item }) => {
+        const parsed = Option.getOrNull(decodeDetails(detached));
+        return {
+          ...item,
+          shares: Option.getOrElse(decodeShares(parsed?.shares), () => []),
+          grants: Option.getOrElse(decodeGrants(parsed?.grants), () => []),
+        };
+      });
+    const versions = client
+      .query<{ id: string; path: string }, []>(
+        `SELECT id, path FROM nimbus_file_version WHERE id IN (
+         SELECT json_extract(details, '$.versionId') FROM nimbus_audit_event
+         WHERE action = 'version.restored' AND json_valid(details))`,
+      )
+      .all();
+    const grants = client
+      .query<{ subjectType: string; subjectId: string; path: string }, []>(
+        "SELECT subject_type AS subjectType, subject_id AS subjectId, path FROM nimbus_grant",
+      )
+      .all();
+    const accounts = new Map(
+      client
+        .query<{ id: string; name: string; email: string }, []>(
+          "SELECT id, name, email FROM user",
+        )
+        .all()
+        .map((user) => [user.id, user.name.trim() || user.email]),
+    );
+    const groups = new Set(
+      client
+        .query<{ id: string }, []>("SELECT id FROM nimbus_group")
+        .all()
+        .map((group) => group.id),
+    );
+    return { shares, trash, versions, grants, accounts, groups };
+  });
+  yield* yieldToRequests;
+  const identityEvents = yield* check("read identity events", () =>
     client
-      .query<{ id: string }, []>("SELECT id FROM nimbus_group")
-      .all()
-      .map((group) => group.id),
-  );
-  await yieldToRequests();
-  const identityEvents = client
-    .query<
-      {
-        fileId: number;
-        path: string;
-        id: number;
-        at: number;
-        action: string;
-        details: string | null;
-      },
-      []
-    >(
-      `SELECT a.file_id AS fileId, i.path, a.id, a.at, a.action, a.details
+      .query<
+        {
+          fileId: number;
+          path: string;
+          id: number;
+          at: number;
+          action: string;
+          details: string | null;
+        },
+        []
+      >(
+        `SELECT a.file_id AS fileId, i.path, a.id, a.at, a.action, a.details
        FROM nimbus_file_activity a JOIN nimbus_file_identity i ON i.id = a.file_id
        WHERE a.id > 0 AND a.action IN ('renamed', 'moved', 'uploaded', 'copied')
        ORDER BY a.file_id, a.id DESC`,
-    )
-    .all()
-    .map((row) => ({ ...row, details: record(parseJson(row.details)) }));
+      )
+      .all()
+      .map((row) => ({
+        ...row,
+        details: Option.getOrNull(decodeDetails(row.details)),
+      })),
+  );
   return {
     audit,
     cutoff,
-    shares,
-    trash,
-    versions,
-    grants,
-    accounts,
-    groups,
+    ...records,
     identityEvents,
-  };
-}
+  } satisfies AuditSnapshot;
+});
 
 const trashRoot = FileVersions.trashLocation("");
 
@@ -222,10 +200,10 @@ const insertEvent =
  * Write one batch: only to items still there, with their paths held so none moves between the
  * check and the write. Returns how many were written and how many were no longer there.
  */
-async function writeBatch(
+const writeBatch = Effect.fn("ActivityBackfill.writeBatch")(function* (
   client: SQLite,
   dataRoot: string,
-  marker: Marker,
+  marker: Backfill.Marker,
   batch: readonly PlannedEvent[],
   next: number,
 ) {
@@ -238,105 +216,83 @@ async function writeBatch(
     );
   const [first, ...rest] = scopes;
   if (!first) {
-    advance();
+    yield* check("advance backfill cursor", advance);
     return { written: 0, missing: 0 };
   }
-  return FileMutations.holdScopes([first, ...rest], async () => {
-    const present = new Set<string>();
-    await Promise.all(
-      paths.map(async (at) => {
-        if (await lstat(path.join(dataRoot, at)).catch(() => null))
-          present.add(at);
-      }),
-    );
-    let written = 0;
-    const identity = client.query<unknown, [string]>(claimIdentity);
-    const event = client.query<
-      unknown,
-      [number, string, number, string, string, string, string | null]
-    >(insertEvent);
-    client.transaction(() => {
-      for (const planned of batch) {
-        if (!present.has(planned.path)) continue;
-        const { action, ...details } = planned.activity;
-        identity.run(planned.path);
-        written += event.run(
-          planned.auditId - marker.idOffset,
-          planned.path,
-          planned.at,
-          action,
-          planned.actor.id,
-          planned.actor.name.slice(0, 320),
-          Object.keys(details).length ? JSON.stringify(details) : null,
-        ).changes;
-      }
-      advance();
-    })();
-    return {
-      written,
-      missing: batch.filter((planned) => !present.has(planned.path)).length,
-    };
-  });
-}
-
-/** Read earlier history from the audit log, unless that was done; see the module comment. */
-async function run(
-  client: SQLite,
-  options: {
-    dataRoot: string;
-    batchSize?: number;
-    /** Checked before each batch: a server that is stopping ends the run there. */
-    shouldStop?: () => boolean;
-  },
-): Promise<BackfillOutcome> {
-  const started = performance.now();
-  const earlier = readMarker(client);
-  if (earlier && earlier.finishedAt !== null) return { kind: "done-before" };
-  // Events still queued belong to history already; the cutoff must count them.
-  await flushActivity();
-  const marker = claimMarker(client);
-  if (marker.finishedAt !== null) return { kind: "done-before" };
-  const plan = AuditActivity.plan(await snapshotOf(client, marker.cutoff));
-  await yieldToRequests();
-  const skipped: Partial<Record<SkipReason | "missing", number>> = {
-    ...plan.skipped,
-  };
-  const pending = plan.events
-    .filter((event) => event.auditId >= marker.nextAuditId)
-    .filter((event) => {
-      if (writable(event.path)) return true;
-      skipped.unreadable = (skipped.unreadable ?? 0) + 1;
-      return false;
-    });
-  const size = options.batchSize ?? 500;
-  let written = 0;
-  for (let index = 0; index < pending.length; index += size) {
-    if (options.shouldStop?.()) return { kind: "stopped" };
-    const batch = pending.slice(index, index + size);
-    const last = batch.at(-1);
-    if (!last) break;
-    const result = await writeBatch(
-      client,
-      options.dataRoot,
-      marker,
-      batch,
-      last.auditId + 1,
-    );
-    written += result.written;
-    if (result.missing)
-      skipped.missing = (skipped.missing ?? 0) + result.missing;
-    await yieldToRequests();
-  }
-  client.run(
-    "UPDATE nimbus_activity_backfill SET next_audit_id = ?1, finished_at = ?2 WHERE id = 0",
-    [marker.idOffset, Date.now()],
+  return yield* withScopes(
+    [first, ...rest],
+    Effect.gen(function* () {
+      const present = new Set<string>();
+      yield* Effect.forEach(
+        paths,
+        (at) =>
+          io("check backfill target", () =>
+            lstat(path.join(dataRoot, at)),
+          ).pipe(
+            Effect.tap(() => Effect.sync(() => present.add(at))),
+            Effect.ignore,
+          ),
+        { concurrency: "unbounded", discard: true },
+      );
+      return yield* check("commit file history and advance cursor", () => {
+        let written = 0;
+        const identity = client.query<unknown, [string]>(claimIdentity);
+        const event = client.query<
+          unknown,
+          [number, string, number, string, string, string, string | null]
+        >(insertEvent);
+        client.transaction(() => {
+          for (const planned of batch) {
+            if (!present.has(planned.path)) continue;
+            const { action, ...details } = planned.activity;
+            identity.run(planned.path);
+            written += event.run(
+              planned.auditId - marker.idOffset,
+              planned.path,
+              planned.at,
+              action,
+              planned.actor.id,
+              planned.actor.name.slice(0, 320),
+              Object.keys(details).length ? JSON.stringify(details) : null,
+            ).changes;
+          }
+          advance();
+        })();
+        return {
+          written,
+          missing: batch.filter((planned) => !present.has(planned.path)).length,
+        };
+      });
+    }),
   );
-  return {
-    kind: "finished",
-    written,
-    skipped,
-    ms: Math.round(performance.now() - started),
-  };
-}
+});
 
-export const ActivityBackfill = { run } as const;
+const layer = (client: SQLite) =>
+  Layer.succeed(Backfill.Store, {
+    flush: flushActivityEffect,
+    marker: check("read backfill cursor", () => readMarker(client)),
+    claim: (now) =>
+      check("claim backfill cursor", () => claimMarker(client, now)),
+    snapshot: (cutoff) => snapshotOf(client, cutoff),
+    writable,
+    write: (root, marker, batch, next) =>
+      writeBatch(client, root, marker, batch, next),
+    pause: yieldToRequests,
+    finish: (offset, now) =>
+      check("complete file history backfill", () => {
+        client.run(
+          "UPDATE nimbus_activity_backfill SET next_audit_id = ?1, finished_at = ?2 WHERE id = 0",
+          [offset, now],
+        );
+      }),
+  });
+
+const runEffect = (client: SQLite, options: Backfill.Options) =>
+  Backfill.run(options).pipe(Effect.provide(layer(client)));
+const run = (client: SQLite, options: Backfill.Options) =>
+  runEffect(client, options).pipe(
+    Effect.mapError((error) => error.cause),
+    Effect.runPromise,
+  );
+
+export const ActivityBackfill = { run, runEffect } as const;

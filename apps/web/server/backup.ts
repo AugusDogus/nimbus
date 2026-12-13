@@ -1,3 +1,6 @@
+import * as Effect from "effect/Effect";
+import { DriveFailure, check, io } from "@nimbus/api/drive-runtime";
+import * as Backups from "./implementation/backups";
 import {
   chmod,
   mkdir,
@@ -113,100 +116,81 @@ async function list(directory: string): Promise<BackupFile[]> {
   return backups.sort((a, b) => newestFirst(a.name, b.name));
 }
 
-async function create({
-  databaseUrl,
-  directory,
-  keep,
-  now = Date.now(),
-}: BackupOptions) {
-  if (!Number.isInteger(keep) || keep < 1)
-    throw new Error(
-      `Backups to keep must be a positive whole number, not ${keep}.`,
-    );
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  await chmod(directory, 0o700);
-  // One backup at a time across every server process: a new server's backup before its
-  // migrations can start while the server it replaces runs its scheduled one.
-  const lock = await holdBackupLock(directory);
+const listEffect = (directory: string) =>
+  io("list backups", () => list(directory));
+
+async function syncFile(location: string) {
+  const handle = await open(location, "r");
   try {
-    return await createHeld(databaseUrl, directory, keep, now);
+    await handle.sync();
   } finally {
-    lock.release();
+    await handle.close();
   }
 }
 
-/** How long a backup waits for another process's to finish before it gives up. */
-const backupLockWaitMs = 30 * 60 * 1000;
+const backupFailure = (message: string) =>
+  new DriveFailure({ operation: "create backup", cause: new Error(message) });
 
-/**
- * The backups directory's lock, waited for without blocking the event loop: the lock is tried
- * every quarter second rather than with SQLite's own busy wait, which would stall the server.
- */
-async function holdBackupLock(directory: string) {
-  // Beside the directory, so listings of the backups never show it.
-  const file = `${directory}.lock`;
-  const until = Date.now() + backupLockWaitMs;
-  for (;;) {
-    const held = ExclusiveFile.acquire(file);
-    if (held.ok) return held.value;
-    if (held.error.kind === "unavailable")
-      throw new Error(
-        `Nimbus could not lock its backups at ${file} (${held.error.reason}). Earlier backups are unchanged. Check that the config root is writable.`,
-      );
-    if (Date.now() > until)
-      throw new Error(
-        `Another Nimbus server has been backing up the database for over ${backupLockWaitMs / 60_000} minutes, so this backup gave up. Earlier backups are unchanged; it is tried again later.`,
-      );
-    await Bun.sleep(250);
-  }
+function createEffect({ databaseUrl, directory, keep, now }: BackupOptions) {
+  const location = (name: string) => path.join(directory, name);
+  const lock = `${directory}.lock`;
+  return Backups.create(keep, now).pipe(
+    Effect.provideService(Backups.Backups, {
+      prepare: io("secure backup directory", async () => {
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        await chmod(directory, 0o700);
+      }),
+      lock: check("lock backups", () => ExclusiveFile.acquire(lock)).pipe(
+        Effect.flatMap((held) => {
+          if (held.ok)
+            return Effect.succeed(check("unlock backups", held.value.release));
+          if (held.error.kind === "held") return Effect.succeed(null);
+          return Effect.fail(
+            backupFailure(
+              `Nimbus could not lock its backups at ${lock} (${held.error.reason}). Earlier backups are unchanged. Check that the config root is writable.`,
+            ),
+          );
+        }),
+      ),
+      names: io("read backup directory", () => readdir(directory)),
+      list: listEffect(directory),
+      name: (time, seq) =>
+        `nimbus-${stamp(time)}${seq === 1 ? "" : "-" + seq}.sqlite`,
+      remove: (name) =>
+        io("remove backup", () => rm(location(name), { force: true })),
+      snapshot: (name) =>
+        io("snapshot SQLite", () => snapshot(databaseUrl, location(name))),
+      publish: (partial, name) =>
+        io("publish backup", async () => {
+          const source = location(partial);
+          await chmod(source, 0o600);
+          await syncFile(source);
+          await rename(source, location(name));
+          await syncFile(directory);
+        }),
+      details: (name) =>
+        io("stat backup", async () => {
+          const details = await stat(location(name));
+          return { name, size: details.size, createdAt: details.mtimeMs };
+        }),
+      invalidRetention: (value) =>
+        backupFailure(
+          `Backups to keep must be a positive whole number, not ${value}.`,
+        ),
+      busy: backupFailure(
+        `Another Nimbus server has been backing up the database for over ${Backups.lockWaitMs / 60_000} minutes, so this backup gave up. Earlier backups are unchanged; it is tried again later.`,
+      ),
+    }),
+  );
 }
 
-async function createHeld(
-  databaseUrl: string,
-  directory: string,
-  keep: number,
-  now: number,
-) {
-  // Unused, chosen under the lock: a second backup in the same second never replaces the first.
-  const taken = new Set(await readdir(directory));
-  let name = `nimbus-${stamp(now)}.sqlite`;
-  for (let seq = 2; taken.has(name); seq++)
-    name = `nimbus-${stamp(now)}-${seq}.sqlite`;
-  const completed = path.join(directory, name);
-  const partial = `${completed}.partial`;
-  // One backup runs at a time, so any partial file is left from an interrupted one.
-  for (const leftover of await readdir(directory))
-    if (leftover.endsWith(".sqlite.partial"))
-      await rm(path.join(directory, leftover), { force: true });
-  try {
-    await snapshot(databaseUrl, partial);
-    await chmod(partial, 0o600);
-    const handle = await open(partial, "r");
-    try {
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    // Only complete files carry the final name, and rename replaces atomically.
-    await rename(partial, completed);
-    const folder = await open(directory, "r");
-    try {
-      await folder.sync();
-    } finally {
-      await folder.close();
-    }
-  } finally {
-    await rm(partial, { force: true });
-  }
-  for (const old of (await list(directory)).slice(keep))
-    await rm(path.join(directory, old.name), { force: true });
-  const details = await stat(completed);
-  return {
-    name,
-    size: details.size,
-    createdAt: details.mtimeMs,
-  } satisfies BackupFile;
-}
+const runBackup = <A>(effect: Effect.Effect<A, DriveFailure>) =>
+  effect.pipe(
+    Effect.mapError((failure) => failure.cause),
+    Effect.runPromise,
+  );
+
+const create = (options: BackupOptions) => runBackup(createEffect(options));
 
 /** The absolute path of a completed backup, or null for any other name. */
 function file(directory: string, name: string) {
@@ -221,25 +205,28 @@ function scheduler(
   options: () => Omit<BackupOptions, "now">,
   intervalMs: number,
 ) {
-  let running: Promise<BackupFile> | undefined;
-  const run = () => {
-    running ??= create(options()).finally(() => {
-      running = undefined;
-    });
-    return running;
-  };
+  const { run, runIfDue } = Backups.scheduler(
+    options,
+    intervalMs,
+    createEffect,
+    listEffect,
+  );
   return {
-    run,
-    /** Back up when the newest backup is older than the interval. */
-    async runIfDue(now = Date.now()) {
-      const [latest] = await list(options().directory);
-      if (latest && now - latest.createdAt < intervalMs) return null;
-      return run();
-    },
+    runEffect: run,
+    runIfDueEffect: runIfDue,
+    run: () => runBackup(run()),
+    runIfDue: (now?: number) => runBackup(runIfDue(now)),
   };
 }
 
-export const Backup = { create, list, file, scheduler } as const;
+export const Backup = {
+  create,
+  createEffect,
+  list,
+  listEffect,
+  file,
+  scheduler,
+} as const;
 
 let scheduled: ReturnType<typeof scheduler> | null = null;
 

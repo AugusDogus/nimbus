@@ -61,7 +61,7 @@ const emptyElement = (name: XmlName) =>
 /** Context shared by every resource in one PROPFIND response. */
 export type PropfindContext = {
   locks: (path: string) => FileLock[];
-  capacity: () => Promise<FilesystemCapacity | null>;
+  capacity: FilesystemCapacity | null;
 };
 
 function activeLock(lock: FileLock, rootType: FileEntry["type"]) {
@@ -80,11 +80,11 @@ export const lockDiscovery = (
   `<d:lockdiscovery>${locks.map((lock) => activeLock(lock, lock.path === resource.path ? resource.type : "dir")).join("")}</d:lockdiscovery>`;
 
 /** Inner XML of a live property, or null when it is not defined for the resource. */
-async function liveValue(
+function liveValue(
   entry: StatedEntry,
   name: LiveName,
   context: PropfindContext,
-): Promise<string | null> {
+): string | null {
   switch (name) {
     case "displayname":
       return escapeXml(entry.name);
@@ -110,12 +110,12 @@ async function liveValue(
         -"</d:lockdiscovery>".length,
       );
     case "quota-available-bytes": {
-      const capacity = await context.capacity();
+      const capacity = context.capacity;
       return capacity ? String(capacity.availableBytes) : null;
     }
     case "quota-used-bytes": {
       // The drive shares its filesystem, so usage is reported for the filesystem as a whole.
-      const capacity = await context.capacity();
+      const capacity = context.capacity;
       return capacity
         ? String(capacity.totalBytes - capacity.availableBytes)
         : null;
@@ -127,6 +127,16 @@ export type PropfindRequest =
   | { kind: "allprop"; include: XmlName[] }
   | { kind: "propname" }
   | { kind: "prop"; names: XmlName[] };
+
+export function requestsQuota(request: PropfindRequest) {
+  if (request.kind === "propname") return false;
+  const names = request.kind === "prop" ? request.names : request.include;
+  return names.some(
+    (name) =>
+      name.namespace === DAV &&
+      quotaNames.some((quota) => name.local === quota),
+  );
+}
 
 /** Interpret a PROPFIND body. An absent body means allprop. */
 export function parsePropfind(
@@ -169,7 +179,7 @@ const sameName = (a: XmlName, b: XmlName) =>
   a.namespace === b.namespace && a.local === b.local;
 
 /** One DAV:response element for a resource. */
-export async function propfindResponse(
+export function propfindResponse(
   entry: StatedEntry,
   request: PropfindRequest,
   dead: readonly DavProperty[],
@@ -178,8 +188,8 @@ export async function propfindResponse(
   const byStatus = new Map<number, string[]>();
   const add = (status: number, xml: string) =>
     byStatus.set(status, [...(byStatus.get(status) ?? []), xml]);
-  const live = async (local: LiveName) => {
-    const value = await liveValue(entry, local, context);
+  const live = (local: LiveName) => {
+    const value = liveValue(entry, local, context);
     return value === null ? null : `<d:${local}>${value}</d:${local}>`;
   };
   const deadXml = (name: XmlName) =>
@@ -188,8 +198,7 @@ export async function propfindResponse(
     )?.xml;
   if (request.kind === "propname") {
     for (const local of allpropNames)
-      if ((await liveValue(entry, local, context)) !== null)
-        add(200, `<d:${local}/>`);
+      if (liveValue(entry, local, context) !== null) add(200, `<d:${local}/>`);
     for (const property of dead)
       add(
         200,
@@ -211,7 +220,7 @@ export async function propfindResponse(
     for (const name of requested) {
       if (seen.some((other) => sameName(other, name))) continue;
       seen.push(name);
-      const xml = isLive(name) ? await live(name.local) : deadXml(name);
+      const xml = isLive(name) ? live(name.local) : deadXml(name);
       if (xml !== undefined && xml !== null) add(200, xml);
       // allprop omits live properties that do not apply, rather than reporting them missing.
       else if (request.kind === "prop" || !isLive(name))

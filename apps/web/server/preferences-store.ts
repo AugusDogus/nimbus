@@ -1,59 +1,59 @@
 import { eq } from "drizzle-orm";
-
-import { UserPreferences, type PreferencesStore } from "@nimbus/api/context";
-
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { check, type DriveFailure } from "@nimbus/api/drive-runtime";
+import type { UserPreferences } from "@nimbus/api/context";
 import type { Database } from "./db";
 import { userPreferences } from "./db/schema";
+import * as Preferences from "./implementation/preferences";
 
-/** Each account's preferences, one row per account, in `database`. */
-export const createPreferencesStore = (
-  database: Database,
-): PreferencesStore => ({
-  async getUserPreferences(userId) {
-    const rows = await database
-      .select()
-      .from(userPreferences)
-      .where(eq(userPreferences.userId, userId))
-      .limit(1);
-
-    const row = rows[0];
-    if (!row) {
-      return null;
-    }
-
-    // Columns are plain text; only values the API accepted are ever written.
-    const listGrouping: unknown = JSON.parse(row.listGrouping);
-    return UserPreferences.parse({
-      view: row.view,
-      sortField: row.sortField,
-      sortDirection: row.sortDirection,
-      groupLists: row.groupLists,
-      listGrouping,
-    });
-  },
-  async setUserPreferences(userId, preferences) {
-    await database
-      .insert(userPreferences)
-      .values({
-        userId,
-        view: preferences.view,
-        sortField: preferences.sortField,
-        sortDirection: preferences.sortDirection,
-        groupLists: preferences.groupLists,
-        listGrouping: JSON.stringify(preferences.listGrouping),
-      })
-      .onConflictDoUpdate({
-        target: userPreferences.userId,
-        set: {
+export const preferencesLayer = (database: Database) =>
+  Layer.succeed(Preferences.Preferences, {
+    read: (userId) =>
+      check("read user preferences", () =>
+        database
+          .select()
+          .from(userPreferences)
+          .where(eq(userPreferences.userId, userId))
+          .limit(1)
+          .get(),
+      ),
+    write: (userId, preferences, updatedAt) =>
+      check("save user preferences", () => {
+        const fields = {
           view: preferences.view,
           sortField: preferences.sortField,
           sortDirection: preferences.sortDirection,
           groupLists: preferences.groupLists,
           listGrouping: JSON.stringify(preferences.listGrouping),
-          updatedAt: new Date(),
-        },
-      });
+        };
+        database
+          .insert(userPreferences)
+          .values({ userId, ...fields })
+          .onConflictDoUpdate({
+            target: userPreferences.userId,
+            set: { ...fields, updatedAt: new Date(updatedAt) },
+          })
+          .run();
+      }),
+  });
 
-    return preferences;
-  },
-});
+export const createPreferencesStore = (database: Database) => {
+  const layer = preferencesLayer(database);
+  const effects = {
+    get: (id: string) => Preferences.get(id).pipe(Effect.provide(layer)),
+    set: (id: string, value: UserPreferences) =>
+      Preferences.set(id, value).pipe(Effect.provide(layer)),
+  };
+  const run = <A>(effect: Effect.Effect<A, DriveFailure>) =>
+    effect.pipe(
+      Effect.mapError((error) => error.cause),
+      Effect.runPromise,
+    );
+  return {
+    effects,
+    getUserPreferences: (id: string) => run(effects.get(id)),
+    setUserPreferences: (id: string, value: UserPreferences) =>
+      run(effects.set(id, value)),
+  };
+};

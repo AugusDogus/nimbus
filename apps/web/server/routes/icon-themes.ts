@@ -1,15 +1,11 @@
-import path from "node:path";
 import { sessions } from "@/lib/auth";
 import { accepted } from "@/server/static-files";
 import { IconThemeFiles } from "@/server/icon-themes/icon-theme-files";
-import { IconThemeLibrary } from "@/server/icon-themes/icon-theme-library";
+import { io } from "@nimbus/api/drive-runtime";
+import * as Effect from "effect/Effect";
+import { directoryFor, missingFile } from "../implementation/folder-icons";
+import { iconFiles, iconFile, plain } from "../icon-themes/serving";
 
-/**
- * A file of an icon theme the signed-in account can use: its manifest, an icon or its licence.
- * Names carry content hashes, so responses are immutable in the browser's private cache. Theme
- * files are untrusted: they are served with a strict type, `nosniff` and a sandboxing policy, so
- * opening one directly runs nothing, and the app shows icons only with `<img>`.
- */
 const headers = (name: string) => ({
   "Content-Type": IconThemeFiles.contentType(name),
   "Cache-Control": "private, max-age=31536000, immutable",
@@ -18,33 +14,15 @@ const headers = (name: string) => ({
   "Cross-Origin-Resource-Policy": "same-origin",
 });
 
-const notFound = () =>
-  new Response("This icon theme file does not exist.", {
-    status: 404,
-    headers: {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "private, no-store",
-    },
-  });
-
-export async function GET(
+const serve = Effect.fn("IconThemes.serve")(function* (
   request: Request,
-  context: { params: Promise<{ theme: string; file: string }> },
+  theme: string,
+  file: string,
 ) {
-  const { theme, file } = await context.params;
-  const session = await sessions.get(request.headers);
-  if (!session)
-    return new Response("Sign in to Nimbus to load icon themes.", {
-      status: 401,
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "Cache-Control": "private, no-store",
-      },
-    });
-  if (!IconThemeFiles.served(file)) return notFound();
-  const directory = await IconThemeLibrary.directory(session.user.id, theme);
-  if (directory === null) return notFound();
-  const absolute = path.join(directory, file);
+  const session = yield* io("read icon theme session", () =>
+    sessions.get(request.headers),
+  );
+  const directory = yield* directoryFor(session?.user.id, theme, file);
   if (file.endsWith(".json")) {
     const encodings = accepted(request.headers.get("accept-encoding"));
     for (const [encoding, suffix] of [
@@ -52,8 +30,8 @@ export async function GET(
       ["gzip", ".gz"],
     ] as const) {
       if (!encodings[encoding]) continue;
-      const compressed = Bun.file(`${absolute}${suffix}`);
-      if (await compressed.exists())
+      const compressed = yield* iconFile(directory, file, suffix);
+      if (compressed)
         return new Response(compressed, {
           headers: {
             ...headers(file),
@@ -63,12 +41,28 @@ export async function GET(
         });
     }
   }
-  const body = Bun.file(absolute);
-  if (!(await body.exists())) return notFound();
+  const body = yield* iconFile(directory, file);
+  if (!body) return plain(404, missingFile);
   return new Response(body, {
     headers: {
       ...headers(file),
       ...(file.endsWith(".json") ? { Vary: "Accept-Encoding" } : {}),
     },
   });
+});
+
+export async function GET(
+  request: Request,
+  context: { params: Promise<{ theme: string; file: string }> },
+) {
+  const { theme, file } = await context.params;
+  return serve(request, theme, file).pipe(
+    Effect.provide(iconFiles),
+    Effect.catchTags({
+      IconRequestFailure: ({ status, message }) =>
+        Effect.succeed(plain(status, message)),
+    }),
+    Effect.mapError((error) => error.cause),
+    Effect.runPromise,
+  );
 }

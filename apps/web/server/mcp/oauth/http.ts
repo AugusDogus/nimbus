@@ -1,5 +1,9 @@
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
+import { mcpCall } from "../../implementation/mcp";
 import { RequestBody } from "../../request-body";
-import { HtmlText } from "@/server/html-text";
+import { HtmlText } from "../../html-text";
 
 /** Token, registration and consent bodies are tiny; reading stops once a body passes this. */
 const MAX_BODY_BYTES = 64 * 1024;
@@ -61,10 +65,12 @@ export const preflight = (methods: string) =>
  * The request body as text, read until it passes 64 KiB and no further. A chunked body
  * has no Content-Length, so the limit is enforced while streaming, not after buffering.
  */
-export async function readBody(request: Request): Promise<Parsed<string>> {
-  const body = await RequestBody.read(request, MAX_BODY_BYTES).catch(
-    () => null,
-  );
+export const readBodyEffect = Effect.fn("McpOAuth.readBody")(function* (
+  request: Request,
+): Effect.fn.Return<Parsed<string>> {
+  const body = yield* mcpCall("read OAuth body", () =>
+    RequestBody.read(request, MAX_BODY_BYTES),
+  ).pipe(Effect.catchTags({ McpFailure: () => Effect.succeed(null) }));
   if (body === null)
     return {
       ok: false,
@@ -84,7 +90,9 @@ export async function readBody(request: Request): Promise<Parsed<string>> {
       ),
     };
   return { ok: true, value: Buffer.from(body.bytes).toString("utf8") };
-}
+});
+export const readBody = (request: Request) =>
+  Effect.runPromise(readBodyEffect(request));
 
 const mediaType = (request: Request) =>
   (request.headers.get("content-type") ?? "")
@@ -93,9 +101,9 @@ const mediaType = (request: Request) =>
     .toLowerCase() ?? "";
 
 /** application/x-www-form-urlencoded with no repeated parameters (RFC 6749 section 3.1). */
-export async function readForm(
+export const readFormEffect = Effect.fn("McpOAuth.readForm")(function* (
   request: Request,
-): Promise<Parsed<ReadonlyMap<string, string>>> {
+): Effect.fn.Return<Parsed<ReadonlyMap<string, string>>> {
   if (mediaType(request) !== "application/x-www-form-urlencoded")
     return {
       ok: false,
@@ -105,7 +113,7 @@ export async function readForm(
         "Send the request as application/x-www-form-urlencoded.",
       ),
     };
-  const body = await readBody(request);
+  const body = yield* readBodyEffect(request);
   if (!body.ok) return body;
   const form = new Map<string, string>();
   for (const [key, value] of new URLSearchParams(body.value)) {
@@ -121,46 +129,54 @@ export async function readForm(
     if (value !== "") form.set(key, value);
   }
   return { ok: true, value: form };
-}
+});
+export const readForm = (request: Request) =>
+  Effect.runPromise(readFormEffect(request));
 
-export async function readJsonObject(
-  request: Request,
-): Promise<Parsed<Record<string, unknown>>> {
-  if (mediaType(request) !== "application/json")
-    return {
-      ok: false,
-      error: protocolError(
-        400,
-        "invalid_client_metadata",
-        "Send the registration as application/json.",
-      ),
-    };
-  const body = await readBody(request);
-  if (!body.ok) return body;
-  let value: unknown;
-  try {
-    value = JSON.parse(body.value);
-  } catch {
-    return {
-      ok: false,
-      error: protocolError(
-        400,
-        "invalid_client_metadata",
-        "The request body is not valid JSON.",
-      ),
-    };
-  }
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return {
-      ok: false,
-      error: protocolError(
-        400,
-        "invalid_client_metadata",
-        "The request body must be a JSON object.",
-      ),
-    };
-  return { ok: true, value: Object.fromEntries(Object.entries(value)) };
-}
+const decodeJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Unknown),
+);
+const isObject = Schema.is(Schema.JsonObject);
+export const readJsonObjectEffect = Effect.fn("McpOAuth.readJsonObject")(
+  function* (
+    request: Request,
+  ): Effect.fn.Return<Parsed<Record<string, unknown>>> {
+    if (mediaType(request) !== "application/json")
+      return {
+        ok: false,
+        error: protocolError(
+          400,
+          "invalid_client_metadata",
+          "Send the registration as application/json.",
+        ),
+      };
+    const body = yield* readBodyEffect(request);
+    if (!body.ok) return body;
+    const decoded = decodeJson(body.value);
+    if (Option.isNone(decoded)) {
+      return {
+        ok: false,
+        error: protocolError(
+          400,
+          "invalid_client_metadata",
+          "The request body is not valid JSON.",
+        ),
+      };
+    }
+    if (!isObject(decoded.value))
+      return {
+        ok: false,
+        error: protocolError(
+          400,
+          "invalid_client_metadata",
+          "The request body must be a JSON object.",
+        ),
+      };
+    return { ok: true, value: decoded.value };
+  },
+);
+export const readJsonObject = (request: Request) =>
+  Effect.runPromise(readJsonObjectEffect(request));
 
 const escapeHtml = HtmlText.escape;
 

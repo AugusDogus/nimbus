@@ -1,9 +1,16 @@
-import { TRPCError } from "@trpc/server";
+import * as Effect from "effect/Effect";
+import {
+  check,
+  DriveRefusal,
+  existing,
+  resolve,
+  runDrive,
+} from "@nimbus/api/drive-runtime";
 import path from "node:path";
 import type { Access } from "@nimbus/api/access";
 import { readDirectory } from "@nimbus/api/file-browser";
 import { numberedName } from "@nimbus/api/numbered-name";
-import { requireExisting, safePath } from "@nimbus/api/file-operations";
+import { requireExisting } from "@nimbus/api/file-operations";
 import { getDataRoot } from "@nimbus/api/data-root";
 import { DriveRoot } from "@nimbus/api/drive-root";
 
@@ -55,43 +62,53 @@ const authorizer = (current: ArchiveAccess, relative: string) => async () => {
 };
 
 /** Validate the requested items up front so permission errors fail the request, not the stream. */
-export async function resolveArchiveRoots(
-  paths: readonly string[],
-  access: Access,
-) {
-  if (paths.length === 0)
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "Choose at least one file or folder to download.",
-    });
-  const used = new Set<string>();
-  const roots: { relative: string; name: string; isDirectory: boolean }[] = [];
-  for (const requested of new Set(paths)) {
-    const target = await safePath(requested);
-    access.require(target.relative, "read");
-    const existing = await requireExisting(target.relative);
-    const isDirectory = existing.stats.isDirectory();
-    const base = path.posix.basename(target.relative) || DriveRoot.label;
-    // Items from different folders can share a name. Number them like the browser would.
-    let name = base;
-    for (let index = 1; used.has(name.toLowerCase()); index++)
-      name = numberedName(base, index, !isDirectory);
-    used.add(name.toLowerCase());
-    roots.push({ relative: target.relative, name, isDirectory });
-  }
-  return roots;
-}
+export const resolveArchiveRootsEffect = Effect.fn("Archive.resolveRoots")(
+  function* (paths: readonly string[], access: Access) {
+    if (paths.length === 0)
+      return yield* new DriveRefusal({
+        code: "BAD_REQUEST",
+        message: "Choose at least one file or folder to download.",
+      });
+    const used = new Set<string>();
+    const roots: { relative: string; name: string; isDirectory: boolean }[] =
+      [];
+    for (const requested of new Set(paths)) {
+      const target = yield* resolve(requested);
+      yield* check("authorize archive root", () =>
+        access.require(target.relative, "read"),
+      );
+      const item = yield* existing(target.relative);
+      const isDirectory = item.stats.isDirectory();
+      const base = path.posix.basename(target.relative) || DriveRoot.label;
+      // Items from different folders can share a name. Number them like the browser would.
+      let name = base;
+      for (let index = 1; used.has(name.toLowerCase()); index++)
+        name = numberedName(base, index, !isDirectory);
+      used.add(name.toLowerCase());
+      roots.push({ relative: target.relative, name, isDirectory });
+    }
+    return roots;
+  },
+);
+
+export const resolveArchiveRoots = (paths: readonly string[], access: Access) =>
+  runDrive(resolveArchiveRootsEffect(paths, access));
 
 /** The contents of one folder, with names relative to it, as a folder download lists them. */
-export async function folderRoot(relative: string) {
-  const existing = await requireExisting(relative);
-  if (!existing.stats.isDirectory())
-    throw new TRPCError({
+export const folderRootEffect = Effect.fn("Archive.folderRoot")(function* (
+  relative: string,
+) {
+  const item = yield* existing(relative);
+  if (!item.stats.isDirectory())
+    return yield* new DriveRefusal({
       code: "BAD_REQUEST",
       message: "Choose a folder for ZIP download.",
     });
   return [{ relative, name: "", isDirectory: true }];
-}
+});
+
+export const folderRoot = (relative: string) =>
+  runDrive(folderRootEffect(relative));
 
 /**
  * Walk the requested items breadth first, yielding readable entries. A root

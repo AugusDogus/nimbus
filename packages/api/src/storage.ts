@@ -3,19 +3,20 @@ import * as Layer from "effect/Layer";
 import { UsageUnavailable } from "./contracts/storage";
 import { readCapacity } from "./filesystem-capacity";
 import * as Storage from "./implementation/storage";
-import { driveUsage } from "./search-service";
+import { driveUsageEffect } from "./search-service";
 
 const layer = Layer.succeed(Storage.Storage, {
-  usage: Effect.tryPromise({
-    try: () => driveUsage(),
-    catch: (cause) => new UsageUnavailable({ cause }),
-  }),
+  usage: driveUsageEffect.pipe(
+    Effect.mapError(({ cause }) => new UsageUnavailable({ cause })),
+  ),
   capacity: readCapacity,
 });
 
+export const storageReportEffect = (directory: string) =>
+  Storage.report(directory).pipe(Effect.provide(layer));
+
 export const storageReport = (directory: string) =>
-  Storage.report(directory).pipe(
-    Effect.provide(layer),
+  storageReportEffect(directory).pipe(
     // external: Preserve the worker's original tRPC error and filesystem cause for the middleware.
     Effect.mapError((error) => error.cause),
     Effect.runPromise,

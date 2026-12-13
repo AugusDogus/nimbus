@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { JSONSchema } from "zod/v4/core";
 import { DevicePairing } from "./device-pairing";
 import { Libraries } from "./libraries";
-import { LibraryAccess } from "./library-access";
+import { DriveFile } from "@nimbus/api/drive-file";
 import { LibraryCatalog } from "./library-catalog";
 import { LibraryHttp } from "./library-http";
 import {
@@ -536,8 +536,8 @@ describe("folder access withdrawn while an answer is worked out", () => {
       (item) => item.name === "Bike repair notes.pdf",
     )?.id;
     if (!id) throw new Error("not listed");
-    const open = LibraryAccess.open;
-    const opening = spyOn(LibraryAccess, "open").mockImplementation(
+    const open = DriveFile.openForReading;
+    const opening = spyOn(DriveFile, "openForReading").mockImplementation(
       async (...args) => {
         await t.drive.store.removeGrant(garage.id);
         return open(...args);
@@ -545,6 +545,7 @@ describe("folder access withdrawn while an answer is worked out", () => {
     );
     try {
       await error(await call(`items/${id}`, { token }), 404, "item_not_found");
+      expect(opening).toHaveBeenCalled();
     } finally {
       opening.mockRestore();
     }

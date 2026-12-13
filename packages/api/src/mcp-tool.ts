@@ -1,6 +1,16 @@
+import * as Effect from "effect/Effect";
+import * as Cause from "effect/Cause";
+import * as Exit from "effect/Exit";
+import { driveError, driveLayer, check, io, type Drive } from "./drive-runtime";
+import {
+  type DriveRefusal,
+  type DriveFailure,
+  type PathError,
+} from "./contracts/drive";
+import type { VersionConflict } from "./contracts/versions";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { getAccess } from "./access";
+import { lookupAccess, getAccess } from "./access";
 import type { PreferencesStore } from "./context";
 import type { DriveStore } from "./drive-store";
 import type { McpScope } from "./mcp-scope";
@@ -114,14 +124,15 @@ const bareCodeMessages: Record<string, string> = {
 };
 
 /** Convert expected failures into messages for the agent; keep unexpected ones generic. */
+const publicError = z.object({ code: z.string(), message: z.string() });
 function failureMessage(thrown: unknown, toolName: string): string {
   if (thrown instanceof z.ZodError)
     return `The arguments do not match this tool's input schema: ${z.prettifyError(thrown)} Nothing was changed. Fix the arguments and call ${toolName} again.`;
   // Filesystem errors also have a code and a message, but theirs names host paths.
   const error = FilesystemFailure.toApiError(thrown) ?? thrown;
-  const parsed = z
-    .object({ code: z.string(), message: z.string() })
-    .safeParse(error instanceof TRPCError || isPathError(error) ? error : null);
+  const parsed = publicError.safeParse(
+    error instanceof TRPCError || isPathError(error) ? error : null,
+  );
   if (parsed.success && parsed.data.code !== "INTERNAL_SERVER_ERROR") {
     if (parsed.data.code === "UNAUTHORIZED")
       return "This Nimbus account can no longer be used: it was disabled or removed. Nothing was changed. Ask a Nimbus administrator to restore access.";
@@ -138,9 +149,57 @@ function failureMessage(thrown: unknown, toolName: string): string {
   return `Nimbus could not complete ${toolName} because of an unexpected server error. The drive may or may not have changed; check the item's current state before retrying. If this continues, ask the administrator to check the Nimbus server logs.`;
 }
 
-export function defineTool<I extends Shape, O extends Shape>(
-  definition: McpToolDefinition<I, O>,
+type EffectToolDefinition<I extends Shape, O extends Shape> = Omit<
+  McpToolDefinition<I, O>,
+  "run"
+> & {
+  run: (
+    tool: Omit<McpToolRun, "access"> & {
+      access: () => ReturnType<typeof lookupAccess>;
+    },
+    input: z.output<z.ZodObject<I>>,
+  ) => Effect.fn.Return<
+    z.input<z.ZodObject<O>>,
+    DriveFailure | DriveRefusal | PathError | VersionConflict,
+    Drive
+  >;
+};
+
+export function defineEffectTool<I extends Shape, O extends Shape>(
+  definition: EffectToolDefinition<I, O>,
 ): McpTool {
+  const run = Effect.fn(`McpTool.${definition.name}`)(function* (
+    context: McpToolContext,
+    raw: unknown,
+  ) {
+    if (!context.scopes.includes(definition.scope))
+      return {
+        ok: false as const,
+        message: scopeDenied(definition.scope, context),
+      };
+    const input = yield* check("validate MCP arguments", () =>
+      definition.input.parse(raw),
+    );
+    const caller = createCaller({
+      headers: new Headers(),
+      session: { user: { id: context.userId } },
+      sessionStillValid: async () => true,
+      drive: context.drive,
+      preferences: context.preferences,
+    });
+    const output = yield* definition.run(
+      {
+        context,
+        caller,
+        access: () => lookupAccess(context.drive, context.userId),
+      },
+      input,
+    );
+    const value = yield* check("validate MCP result", () =>
+      definition.output.parse(output),
+    );
+    return { ok: true as const, value };
+  });
   return {
     name: definition.name,
     title: definition.title,
@@ -150,34 +209,39 @@ export function defineTool<I extends Shape, O extends Shape>(
     input: definition.input,
     output: definition.output,
     async call(context, raw) {
-      if (!context.scopes.includes(definition.scope))
-        return { ok: false, message: scopeDenied(definition.scope, context) };
-      try {
-        const input = definition.input.parse(raw);
-        const caller = createCaller({
-          headers: new Headers(),
-          session: { user: { id: context.userId } },
-          // MCP authorizes each request by its token and opens no event streams.
-          sessionStillValid: async () => true,
-          drive: context.drive,
-          preferences: context.preferences,
-        });
-        const value = definition.output.parse(
-          await definition.run(
-            {
-              context,
-              caller,
-              access: () => getAccess(context.drive, context.userId),
-            },
-            input,
-          ),
-        );
-        return { ok: true, value };
-      } catch (error) {
-        return { ok: false, message: failureMessage(error, definition.name) };
-      }
+      const exit = await run(context, raw).pipe(
+        Effect.provide(driveLayer),
+        Effect.mapError(driveError),
+        Effect.runPromiseExit,
+      );
+      return Exit.isSuccess(exit)
+        ? exit.value
+        : {
+            ok: false,
+            message: failureMessage(Cause.squash(exit.cause), definition.name),
+          };
     },
   };
+}
+
+export function defineTool<I extends Shape, O extends Shape>(
+  definition: McpToolDefinition<I, O>,
+): McpTool {
+  return defineEffectTool({
+    ...definition,
+    *run({ context, caller }, input) {
+      return yield* io(definition.name, () =>
+        definition.run(
+          {
+            context,
+            caller,
+            access: () => getAccess(context.drive, context.userId),
+          },
+          input,
+        ),
+      );
+    },
+  });
 }
 
 /** Raise an expected failure with a message the agent can act on. */

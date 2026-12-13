@@ -9,7 +9,10 @@ import {
 } from "@/lib/file-inspection";
 import { FileSignature, type SignatureId } from "@/lib/file-signature";
 import { FileVersion } from "./file-version";
-import { createLimiter } from "./thumbnails";
+import * as Effect from "effect/Effect";
+import { io, DriveFailure } from "@nimbus/api/drive-runtime";
+import { makeLimiter } from "./implementation/preview-jobs";
+import { previewPromise } from "./preview-runtime";
 
 /** The file a file compressed on its own holds, as its header names it. */
 export type CompressedFile = Extract<ArchiveListing, { type: "compressed" }>;
@@ -93,7 +96,7 @@ const tool = (program: Program) => {
 };
 
 // A listing reads a whole compressed tarball; two at once leave the rest of the server room.
-const limit = createLimiter(
+const limit = makeLimiter(
   Math.max(1, Math.min(2, Math.floor(availableParallelism() / 4))),
   16,
   "Nimbus is reading many archives right now. Try again in a moment.",
@@ -105,27 +108,38 @@ export type OpenedArchive = {
   stats: { size: number; mtimeMs: number; ctimeMs: number };
 };
 
-async function readAt(file: OpenedArchive, position: number, length: number) {
+const readAt = Effect.fn("Archive.readAt")(function* (
+  file: OpenedArchive,
+  position: number,
+  length: number,
+) {
   const buffer = new Uint8Array(
     Math.max(0, Math.min(length, file.stats.size - position)),
   );
   if (buffer.length === 0) return buffer;
-  const { bytesRead } = await file.handle.read(
-    buffer,
-    0,
-    buffer.length,
-    position,
+  const { bytesRead } = yield* io("read archive header", () =>
+    file.handle.read(buffer, 0, buffer.length, position),
   );
   return buffer.subarray(0, bytesRead);
-}
+});
 
 /** Refuse an answer read from a file written meanwhile. */
-async function unchanged(file: OpenedArchive) {
-  if (FileVersion.of(file.stats) !== FileVersion.of(await file.handle.stat()))
-    throw new ArchiveChanged(
-      "The archive changed while it was read. Reload to see the current version.",
-    );
-}
+const unchanged = Effect.fn("Archive.unchanged")(function* (
+  file: OpenedArchive,
+) {
+  if (
+    FileVersion.of(file.stats) !==
+    FileVersion.of(
+      yield* io("verify archive version", () => file.handle.stat()),
+    )
+  )
+    return yield* new DriveFailure({
+      operation: "verify archive version",
+      cause: new ArchiveChanged(
+        "The archive changed while it was read. Reload to see the current version.",
+      ),
+    });
+});
 
 /** mtree escapes bytes outside a safe set as `\ooo`; names are UTF-8 under C.UTF-8. */
 function unescape(name: string) {
@@ -276,15 +290,18 @@ function collector(limits: { entries: number; nameBytes: number }) {
   };
 }
 
-async function listEntries(file: OpenedArchive, signal: AbortSignal) {
+const listEntries = Effect.fn("Archive.listEntries")(function* (
+  file: OpenedArchive,
+  signal: AbortSignal,
+) {
   const { entries, full, take } = collector({
     entries: maxEntries,
     nameBytes: maxNameBytes,
   });
   const decoder = new TextDecoder();
   let pending = "";
-  const result = await limit(
-    () =>
+  const result = yield* limit(
+    io("run archive reader", () =>
       run(
         file,
         "bsdtar",
@@ -309,15 +326,19 @@ async function listEntries(file: OpenedArchive, signal: AbortSignal) {
           return full() ? "stop" : "more";
         },
       ),
+    ),
     signal,
   );
   if (result.outcome === "exited") {
     // bsdtar prints what it read before an error; an archive cut short lists that much.
     if (result.code !== 0 && entries.length === 0)
-      throw new ArchiveReadFailed(`bsdtar exited with code ${result.code}.`);
+      return yield* new DriveFailure({
+        operation: "read archive",
+        cause: new ArchiveReadFailed(`bsdtar exited with code ${result.code}.`),
+      });
     take(pending + decoder.decode());
   }
-  await unchanged(file);
+  yield* unchanged(file);
   return {
     type: "entries" as const,
     entries,
@@ -330,7 +351,7 @@ async function listEntries(file: OpenedArchive, signal: AbortSignal) {
             ? ("damaged" as const)
             : null,
   };
-}
+});
 
 const withoutExtension = (name: string) => {
   const dot = name.lastIndexOf(".");
@@ -389,9 +410,12 @@ const xzFrameBytes = 12;
  * is read only when it fits between the stream's header and footer, and in a slot: it can be
  * 16 MiB.
  */
-async function xzSize(file: OpenedArchive, signal: AbortSignal) {
+const xzSize = Effect.fn("Archive.xzSize")(function* (
+  file: OpenedArchive,
+  signal: AbortSignal,
+) {
   const { size } = file.stats;
-  const footer = await readAt(file, size - xzFrameBytes, xzFrameBytes);
+  const footer = yield* readAt(file, size - xzFrameBytes, xzFrameBytes);
   if (
     footer.length !== xzFrameBytes ||
     footer[10] !== 0x59 ||
@@ -403,8 +427,8 @@ async function xzSize(file: OpenedArchive, signal: AbortSignal) {
       1) *
     4;
   if (indexBytes > size - 2 * xzFrameBytes) return null;
-  const index = await limit(
-    () => readAt(file, size - xzFrameBytes - indexBytes, indexBytes),
+  const index = yield* limit(
+    readAt(file, size - xzFrameBytes - indexBytes, indexBytes),
     signal,
   );
   if (index[0] !== 0x00) return null;
@@ -420,19 +444,19 @@ async function xzSize(file: OpenedArchive, signal: AbortSignal) {
     offset = uncompressed.next;
   }
   return Number.isSafeInteger(total) ? total : null;
-}
+});
 
 /** The name and size a file compressed on its own records, without decompressing it. */
-async function compressedInfo(
+const compressedInfo = Effect.fn("Archive.compressedInfo")(function* (
   file: OpenedArchive,
   name: string,
   signature: SignatureId,
   head: Uint8Array,
   signal: AbortSignal,
-): Promise<CompressedFile> {
+): Effect.fn.Return<CompressedFile, DriveFailure> {
   const inner = withoutExtension(name);
   if (signature === "gzip") {
-    const trailer = await readAt(file, file.stats.size - 4, 4);
+    const trailer = yield* readAt(file, file.stats.size - 4, 4);
     // The size is kept modulo 4 GiB; a file whose compressed size passes that cannot say.
     const size =
       trailer.length === 4 && file.stats.size < 2 ** 32
@@ -446,59 +470,57 @@ async function compressedInfo(
     return {
       type: "compressed",
       name: inner,
-      size: await xzSize(file, signal),
+      size: yield* xzSize(file, signal),
     };
   // bzip2 records no size.
   return { type: "compressed", name: inner, size: null };
-}
+});
 
 /**
  * The name and size of the file that `file`, named `name`, holds when it is one file compressed
  * on its own, as its format says and its bytes confirm; null for anything else. Reads headers,
  * and an xz index in a slot.
  */
-async function single(
+const single = Effect.fn("Archive.single")(function* (
   file: OpenedArchive,
   name: string,
   format: ArchiveFormat,
   signal: AbortSignal,
 ) {
-  const head = await readAt(file, 0, FileSignature.headBytes);
+  const head = yield* readAt(file, 0, FileSignature.headBytes);
   const signature = FileSignature.identify(head, name).id;
   if (singleFile[format] !== signature) return null;
-  const info = await compressedInfo(file, name, signature, head, signal);
-  await unchanged(file);
+  const info = yield* compressedInfo(file, name, signature, head, signal);
+  yield* unchanged(file);
   return info;
-}
+});
 
 /**
  * The contents of the archive `file`, named `name`, of format `format`. The bytes decide
  * whether bsdtar runs at all: only a file whose signature is an archive format it reads is
  * passed to it. Callers check access first: a listing takes a slot.
  */
-async function list(
+const list = Effect.fn("Archive.list")(function* (
   file: OpenedArchive,
   name: string,
   format: ArchiveFormat,
   signal: AbortSignal,
-): Promise<ArchiveListing> {
-  const compressed = await single(file, name, format, signal);
+): Effect.fn.Return<ArchiveListing, DriveFailure> {
+  const compressed = yield* single(file, name, format, signal);
   if (compressed !== null) return compressed;
-  const head = await readAt(file, 0, FileSignature.headBytes);
+  const head = yield* readAt(file, 0, FileSignature.headBytes);
   if (!listable.has(FileSignature.identify(head, name).id))
     return { type: "unreadable" };
-  try {
-    return await listEntries(file, signal);
-  } catch (error) {
-    if (
+  return yield* listEntries(file, signal).pipe(
+    Effect.catch((error) =>
       signal.aborted ||
-      error instanceof ArchiveChanged ||
-      error instanceof ArchiveToolUnavailable
-    )
-      throw error;
-    return { type: "unreadable" };
-  }
-}
+      error.cause instanceof ArchiveChanged ||
+      error.cause instanceof ArchiveToolUnavailable
+        ? error
+        : Effect.succeed({ type: "unreadable" } as const),
+    ),
+  );
+});
 
 /** bsdtar's include patterns are globs; every character of a real name matches only itself. */
 const literalPattern = (name: string) => name.replace(/[\\*?[\]]/g, "\\$&");
@@ -513,19 +535,19 @@ export type Extracted = { bytes: Buffer; complete: boolean };
  * The output of `program` run on the archive: refused past `maxEntryBytes` whatever the archive
  * claims its size is, or with `firstBytes`, cut there and the program stopped.
  */
-async function extract(
+const extract = Effect.fn("Archive.extract")(function* (
   file: OpenedArchive,
   program: Program,
   args: Args,
   signal: AbortSignal,
   firstBytes: number | null,
-): Promise<Extracted> {
+): Effect.fn.Return<Extracted, DriveFailure> {
   const cap = firstBytes ?? maxEntryBytes;
   const chunks: Uint8Array[] = [];
   let size = 0;
   let more = false;
-  const result = await limit(
-    () =>
+  const result = yield* limit(
+    io("run archive reader", () =>
       run(
         file,
         program,
@@ -544,51 +566,68 @@ async function extract(
           return "more";
         },
       ),
+    ),
     signal,
   );
   if (result.outcome === "stopped" && firstBytes === null)
-    throw new ArchiveEntryRefused(
-      `This file is larger than ${maxEntryBytes / 1024 / 1024} MB once extracted. Download the whole archive to open it.`,
-    );
+    return yield* new DriveFailure({
+      operation: "read archive",
+      cause: new ArchiveEntryRefused(
+        `This file is larger than ${maxEntryBytes / 1024 / 1024} MB once extracted. Download the whole archive to open it.`,
+      ),
+    });
   if (result.outcome === "timeout")
-    throw new ArchiveReadFailed(
-      `${program} did not extract the file within ${entryMs} ms.`,
-    );
+    return yield* new DriveFailure({
+      operation: "read archive",
+      cause: new ArchiveReadFailed(
+        `${program} did not extract the file within ${entryMs} ms.`,
+      ),
+    });
   if (result.outcome === "exited" && result.code !== 0)
-    throw new ArchiveReadFailed(`${program} exited with code ${result.code}.`);
-  await unchanged(file);
+    return yield* new DriveFailure({
+      operation: "read archive",
+      cause: new ArchiveReadFailed(
+        `${program} exited with code ${result.code}.`,
+      ),
+    });
+  yield* unchanged(file);
   return { bytes: Buffer.concat(chunks), complete: !more };
-}
+});
 
-async function signatureOf(file: OpenedArchive) {
+const signatureOf = Effect.fn("Archive.signatureOf")(function* (
+  file: OpenedArchive,
+) {
   return FileSignature.identify(
-    await readAt(file, 0, FileSignature.headBytes),
+    yield* readAt(file, 0, FileSignature.headBytes),
     "",
   ).id;
-}
+});
 
 /**
  * The entry `entry`, the first one by that name, read out of the archive: all of it, or with
  * `firstBytes`, only that many.
  */
-async function entry(
+const entry = Effect.fn("Archive.entry")(function* (
   file: OpenedArchive,
   entry: string,
   signal: AbortSignal,
   firstBytes: number | null = null,
 ) {
-  if (!listable.has(await signatureOf(file)))
-    throw new ArchiveEntryRefused(
-      "This file is not an archive Nimbus can open entries of.",
-    );
-  return extract(
+  if (!listable.has(yield* signatureOf(file)))
+    return yield* new DriveFailure({
+      operation: "read archive",
+      cause: new ArchiveEntryRefused(
+        "This file is not an archive Nimbus can open entries of.",
+      ),
+    });
+  return yield* extract(
     file,
     "bsdtar",
     (source) => ["-x", "-O", "-q", "-f", source, "--", literalPattern(entry)],
     signal,
     firstBytes,
   );
-}
+});
 
 const compressedSignatures: ReadonlySet<SignatureId> = new Set(
   Object.values(singleFile),
@@ -598,22 +637,38 @@ const compressedSignatures: ReadonlySet<SignatureId> = new Set(
  * The file that a file compressed on its own holds, decompressed: all of it, or with
  * `firstBytes`, only that many.
  */
-async function decompress(
+const decompress = Effect.fn("Archive.decompress")(function* (
   file: OpenedArchive,
   signal: AbortSignal,
   firstBytes: number | null = null,
 ) {
-  if (!compressedSignatures.has(await signatureOf(file)))
-    throw new ArchiveEntryRefused(
-      "This file is not compressed in a format Nimbus can decompress.",
-    );
-  return extract(file, "bsdcat", (source) => [source], signal, firstBytes);
-}
+  if (!compressedSignatures.has(yield* signatureOf(file)))
+    return yield* new DriveFailure({
+      operation: "read archive",
+      cause: new ArchiveEntryRefused(
+        "This file is not compressed in a format Nimbus can decompress.",
+      ),
+    });
+  return yield* extract(
+    file,
+    "bsdcat",
+    (source) => [source],
+    signal,
+    firstBytes,
+  );
+});
 
 /**
  * Archives read through bounded bsdtar processes. Inputs are untrusted user files; callers
  * check access before calling.
  */
+export const ArchiveContentsEffects = {
+  list,
+  single,
+  entry,
+  decompress,
+} as const;
+
 export const ArchiveContents = {
   maxEntries,
   maxEntryBytes,
@@ -621,8 +676,8 @@ export const ArchiveContents = {
   collector,
   /** Whether this server can list archives at all. */
   available: () => installed() !== null,
-  list,
-  single,
-  entry,
-  decompress,
+  list: previewPromise(list),
+  single: previewPromise(single),
+  entry: previewPromise(entry),
+  decompress: previewPromise(decompress),
 } as const;

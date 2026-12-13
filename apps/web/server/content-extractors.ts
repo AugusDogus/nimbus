@@ -36,7 +36,7 @@ export type ExtractorOptions = {
 
 const defaultScript = path.join(import.meta.dir, "content-extract.child.ts");
 
-function create({
+function open({
   timeoutMs = 20_000,
   memoryBytes = 1024 * 1024 * 1024,
   pdfMemoryBytes = 1024 * 1024 * 1024,
@@ -203,24 +203,32 @@ function create({
   }
 
   return {
-    extract: (request: ExtractRequest) =>
-      Effect.runPromise(pool.submit(request, timeoutMs)),
+    extract: (request: ExtractRequest) => pool.submit(request, timeoutMs),
     pdf: (file: string, limit: number) =>
-      pool
-        .exclusive(
-          Effect.tryPromise({
-            try: () => pdf(file, limit),
-            catch: (cause) =>
-              new ProcessFailure({ message: "PDF extraction failed.", cause }),
-          }),
-        )
-        .pipe(
-          Effect.mapError((error) => error.cause ?? error),
-          Effect.runPromise,
-        ),
+      pool.exclusive(
+        Effect.tryPromise({
+          try: () => pdf(file, limit),
+          catch: (cause) =>
+            new ProcessFailure({ message: "PDF extraction failed.", cause }),
+        }),
+      ),
     close: pool.close,
   };
 }
 
+function create(options?: ExtractorOptions) {
+  const worker = open(options);
+  return {
+    extract: (request: ExtractRequest) =>
+      Effect.runPromise(worker.extract(request)),
+    pdf: (file: string, limit: number) =>
+      worker.pdf(file, limit).pipe(
+        Effect.mapError((error) => error.cause ?? error),
+        Effect.runPromise,
+      ),
+    close: worker.close,
+  };
+}
+
 export type ContentExtractors = ReturnType<typeof create>;
-export const ContentExtractors = { create } as const;
+export const ContentExtractors = { create, open } as const;

@@ -1,7 +1,10 @@
+import * as Effect from "effect/Effect";
+import { check, io, type DriveFailure } from "@nimbus/api/drive-runtime";
 import { FileStore } from "@tus/file-store";
 import { constants } from "node:fs";
 import {
   copyFile,
+  mkdir,
   link,
   lstat,
   readFile,
@@ -20,6 +23,30 @@ import { Staging } from "@nimbus/api/staging";
 const crossDevice = ["EXDEV", "ENOTSUP", "EOPNOTSUPP", "EPERM"];
 
 export class UploadStore extends FileStore {
+  static readonly stage = Effect.fn("UploadStore.stage")(function* (
+    expirationPeriodInMilliseconds: number,
+  ) {
+    const directory = path.join(getDataRoot(), ".nimbus", "uploads");
+    yield* io("create upload staging directory", () =>
+      mkdir(directory, { recursive: true }),
+    );
+    return yield* check(
+      "initialize tus upload store",
+      () => new UploadStore({ directory, expirationPeriodInMilliseconds }),
+    );
+  });
+
+  static relativeLocation(published: string) {
+    const relative = path.relative(getDataRoot(), published);
+    return relative && !relative.startsWith("..") && !path.isAbsolute(relative)
+      ? relative.split(path.sep).join("/")
+      : null;
+  }
+
+  static createFolder(directory: string) {
+    return io("create upload folder", () => mkdir(directory));
+  }
+
   async isFinished(id: string) {
     try {
       await readFile(path.join(this.directory, `${id}.done`));
@@ -126,40 +153,61 @@ export class UploadStore extends FileStore {
    * Publish over an existing file. `commit` moves the staged content over the destination,
    * atomically on the same filesystem; it defaults to a plain rename.
    */
-  async replace(
+  replace(
     id: string,
     destination: string,
     commit: (incoming: string) => Promise<unknown> = (incoming) =>
       rename(incoming, destination),
   ) {
-    if (await this.isFinished(id)) return;
-    const source = path.join(this.directory, id);
-    // On a folder mounted inside the drive, the staged bytes are copied onto its filesystem,
-    // so the commit still renames them into place and keeps the replaced content as a version.
-    const incoming = await Staging.onFilesystemOf(
-      getDataRoot(),
-      source,
-      destination,
+    return this.replaceEffect(id, destination, (incoming) =>
+      io("commit upload replacement", () => commit(incoming)),
+    ).pipe(
+      Effect.mapError((failure) => failure.cause),
+      Effect.runPromise,
     );
+  }
+
+  replaceEffect(
+    id: string,
+    destination: string,
+    commit: (incoming: string) => Effect.Effect<unknown, DriveFailure>,
+  ) {
+    const source = path.join(this.directory, id);
     const temporary = path.join(this.directory, `${id}.replace`);
-    try {
-      if (incoming.path === source) {
-        // The staged file stays for tus retries; the commit renames a second name away.
+    const finished = io("read upload completion", () => this.isFinished(id));
+    const localCopy = io("retain staged upload", () =>
+      this.retain(source, temporary),
+    );
+    const mark = io("mark replacement complete", () =>
+      this.markFinished(id, destination, false),
+    );
+    return Effect.gen(function* () {
+      if (yield* finished) return;
+      const incoming = yield* io("stage upload on destination filesystem", () =>
+        Staging.onFilesystemOf(getDataRoot(), source, destination),
+      );
+      const replace =
+        incoming.path === source
+          ? localCopy.pipe(Effect.andThen(() => commit(temporary)))
+          : Effect.suspend(() => commit(incoming.path));
+      const outcome = yield* Effect.exit(replace);
+      yield* io("clear staged replacement", async () => {
         await rm(temporary, { force: true });
-        try {
-          await link(source, temporary);
-        } catch (error) {
-          if (!crossDevice.some((code) => isFsError(error, code))) throw error;
-          await copyFile(source, temporary);
-        }
-        await commit(temporary);
-      } else await commit(incoming.path);
-    } finally {
-      await rm(temporary, { force: true });
-      await incoming.discard();
+        await incoming.discard();
+      });
+      yield* outcome;
+      yield* mark;
+    }).pipe(Effect.uninterruptible);
+  }
+
+  private async retain(source: string, temporary: string) {
+    await rm(temporary, { force: true });
+    try {
+      await link(source, temporary);
+    } catch (error) {
+      if (!crossDevice.some((code) => isFsError(error, code))) throw error;
+      await copyFile(source, temporary);
     }
-    // A failed marker leaves the replaced content in place; a retry replaces it again.
-    await this.markFinished(id, destination, false);
   }
 
   private async markFinished(

@@ -1,39 +1,37 @@
-import path from "node:path";
-import { RateLimiter } from "@/server/rate-limit";
 import { EVENTS, Server } from "@tus/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { io, runDrive } from "@nimbus/api/drive-runtime";
-import { linksLayer } from "@/server/link-access";
-import {
-  Reservations,
-  reserve,
-  type ReservationDenied,
-} from "@/server/implementation/reservations";
-import { getDataRoot } from "@nimbus/api/data-root";
+import { check, io } from "@nimbus/api/drive-runtime";
 import { fileNameSchema } from "@nimbus/api/file-name";
 import { fileRequestMaxBytes } from "@nimbus/api/file-request";
 import { readCapacity } from "@nimbus/api/filesystem-capacity";
+import { RateLimiter } from "@/server/rate-limit";
+import { linksLayer } from "@/server/link-access";
+import { UploadRefusal } from "@/server/contracts/uploads";
+import * as Finisher from "@/server/implementation/upload-finisher";
+import * as Sessions from "@/server/implementation/upload-sessions";
 import {
-  activeFileRequest,
+  Reservations,
+  type ReservationDenied,
+} from "@/server/implementation/reservations";
+import {
   FileRequestLimits,
   isFileRequestUnlocked,
   Uploader,
   uploaderAddress,
 } from "@/server/file-request-access";
-import { httpDriveStore, httpError } from "@/server/http-files";
+import { httpDriveStore, serveHttp } from "@/server/http-files";
 import { UploadLocks } from "@/server/upload-locks";
 import { tusFailure } from "@/server/tus-failure";
 import {
-  createUploadFinisher,
+  runUploadHook,
   uploads,
-  recordPublishedUpload,
-  uploadStaging,
+  recordPublishedUploadEffect,
+  uploadHandler,
 } from "@/server/upload-publish";
 
-const fail = (status_code: number, body: string) => ({ status_code, body });
-const locked = () => fail(401, "Enter this link's password before uploading.");
-
+const fail = (status_code: number, body: string) =>
+  new UploadRefusal({ status_code, body });
 const reservations = Layer.succeed(Reservations, {
   capacity: readCapacity,
   reserve: (upload, options) =>
@@ -61,156 +59,110 @@ const refusals = {
   unavailable: fail(404, "This upload link has expired or been revoked."),
 } satisfies Record<ReservationDenied["reason"], ReturnType<typeof fail>>;
 
-/**
- * Anonymous tus endpoint for file requests. It shares the signed-in upload
- * staging store and publish step; only authorization differs. Each upload is
- * bound to its uploader's browser, and uploaders can never read anything back.
- */
-let server: Server | undefined;
+const limit = Effect.fn("RequestUploads.limit")(function* (
+  request: Request,
+  id: string,
+) {
+  const decisions = yield* check("apply upload limits", () => {
+    const client = uploaderAddress(request);
+    return [
+      FileRequestLimits.uploadsPerClientAndLink.consume(`${client} ${id}`),
+      FileRequestLimits.uploadsPerClient.consume(client),
+      FileRequestLimits.uploadsPerLink.consume(id),
+    ];
+  });
+  for (const decision of decisions)
+    if (!decision.allowed)
+      return yield* fail(
+        429,
+        `Too many uploads right now. Try again in ${RateLimiter.seconds(decision.retryAfterSeconds)}.`,
+      );
+});
+const requests = Layer.succeed(Sessions.RequestUploads, {
+  read: (id) =>
+    io("read upload reservation", () =>
+      httpDriveStore.fileRequests.getUpload(id),
+    ),
+  hash: (request) =>
+    check("identify upload browser", () => Uploader.hash(request)),
+  unlocked: (link, request) =>
+    check("verify upload password cookie", () =>
+      isFileRequestUnlocked(link, request),
+    ),
+  limit,
+  maxActive: FileRequestLimits.maxActiveUploads,
+});
+const live = Layer.merge(requests, linksLayer);
+const creation = Layer.merge(live, reservations);
+const run = runUploadHook(tusFailure);
 
-async function reservedUpload(request: Request, id: string) {
-  if (!/^[a-f0-9]{32}$/.test(id))
-    throw fail(
-      400,
-      "This upload identifier is invalid. Start the upload again.",
-    );
-  const upload = await httpDriveStore.fileRequests.getUpload(id);
-  // Uploads of other browsers are indistinguishable from missing ones.
-  if (!upload || upload.uploaderHash !== Uploader.hash(request))
-    throw fail(404, "This upload expired or was cancelled. Start it again.");
-  const active = await activeFileRequest({ id: upload.requestId });
-  if (!isFileRequestUnlocked(active.request, request)) throw locked();
-  return { upload, ...active };
-}
-
-async function getServer() {
-  if (server) return server;
-  const store = await uploadStaging();
-  const finisher = createUploadFinisher(store);
-  /** Publish upload `id`; the caller holds its lock (see createUploadFinisher). */
-  const publish = async (
+const handle = uploadHandler((store) => {
+  const finisher = Finisher.make(store);
+  const publish = (request: Request, id: string) =>
+    Effect.fn("RequestUploads.publish")(function* (
+      metadata: Finisher.Metadata,
+    ) {
+      const link = yield* Sessions.reserved(request, id);
+      const filename = yield* check("parse stored upload name", () =>
+        fileNameSchema.parse(metadata?.filename),
+      );
+      yield* uploads.commitRequest(store, httpDriveStore, id, filename, link);
+    }, Effect.provide(live));
+  const incoming = Effect.fn("RequestUploads.incoming")(function* (
     request: Request,
     id: string,
-    filename: string | null | undefined,
-  ) => {
-    const { request: fileRequest } = await reservedUpload(request, id);
-    await runDrive(
-      uploads
-        .commitRequest(
-          store,
-          httpDriveStore,
-          id,
-          fileNameSchema.parse(filename),
-          fileRequest,
-        )
-        .pipe(Effect.provide(linksLayer)),
-    );
-  };
-  server = new Server({
+  ) {
+    if (request.method === "POST" || request.method === "OPTIONS") return;
+    yield* Sessions.reserved(request, id);
+    if (request.method === "HEAD")
+      yield* recordPublishedUploadEffect(
+        store,
+        httpDriveStore.fileRequests,
+        id,
+      );
+    yield* finisher.recover(request, id, publish(request, id));
+  });
+  const server = new Server({
     path: "/api/file-request/upload",
     datastore: store,
-    // Shared with every server process, so two never write one upload at once.
     locker: UploadLocks.locker(),
     relativeLocation: true,
     maxSize: fileRequestMaxBytes,
-    async onIncomingRequest(request, id) {
-      if (request.method === "POST" || request.method === "OPTIONS") return;
-      try {
-        await reservedUpload(request, id);
-        if (request.method === "HEAD")
-          await recordPublishedUpload(store, httpDriveStore.fileRequests, id);
-        await finisher.recover(request, id, (metadata) =>
-          publish(request, id, metadata?.filename),
-        );
-      } catch (error) {
-        throw tusFailure(error);
-      }
-    },
-    async onUploadCreate(request, upload) {
-      try {
-        const uploaderHash = Uploader.hash(request);
-        if (!uploaderHash)
-          throw fail(401, "Reload the upload page, then add the file again.");
-        const token = upload.metadata?.request ?? "";
-        const { request: fileRequest } = await activeFileRequest({ token });
-        if (!isFileRequestUnlocked(fileRequest, request)) throw locked();
-        const client = uploaderAddress(request);
-        for (const decision of [
-          FileRequestLimits.uploadsPerClientAndLink.consume(
-            `${client} ${fileRequest.id}`,
-          ),
-          FileRequestLimits.uploadsPerClient.consume(client),
-          FileRequestLimits.uploadsPerLink.consume(fileRequest.id),
-        ])
-          if (!decision.allowed)
-            throw fail(
-              429,
-              `Too many uploads right now. Try again in ${RateLimiter.seconds(decision.retryAfterSeconds)}.`,
-            );
-        const name = fileNameSchema.safeParse(upload.metadata?.filename);
-        if (!name.success)
-          throw fail(
-            400,
-            "Rename the file without slashes or reserved names, then upload it again.",
-          );
-        const root = getDataRoot();
-        await reserve(
-          {
-            id: upload.id,
-            requestId: fileRequest.id,
-            uploaderHash,
-            size: upload.size,
-          },
-          {
-            staging: root,
-            destination: path.join(root, fileRequest.path),
-            maxFileBytes: fileRequest.maxFileBytes,
-            maxActive: FileRequestLimits.maxActiveUploads,
-          },
-        ).pipe(
-          Effect.provide(reservations),
+    onIncomingRequest: (request, id) =>
+      run(incoming(request, id).pipe(Effect.provide(live))),
+    onUploadCreate: (request, upload) =>
+      run(
+        Sessions.createRequest(request, upload).pipe(
+          Effect.provide(creation),
           Effect.catchTags({
-            ReservationDenied: ({ reason }) => Effect.fail(refusals[reason]),
-            DriveFailure: ({ cause }) => Effect.fail(tusFailure(cause)),
+            ReservationDenied: ({ reason }) => refusals[reason],
           }),
-          Effect.runPromise,
-        );
-        return { metadata: { filename: name.data, request: fileRequest.id } };
-      } catch (error) {
-        throw tusFailure(error);
-      }
-    },
-    async onUploadFinish(request, upload) {
-      try {
-        await finisher.finish(upload.id, (metadata) =>
-          publish(request, upload.id, metadata?.filename),
-        );
-      } catch (error) {
-        throw tusFailure(error);
-      }
-      return {};
-    },
+        ),
+      ),
+    onUploadFinish: (request, upload) =>
+      run(
+        finisher
+          .finish(upload.id, publish(request, upload.id))
+          .pipe(Effect.as({})),
+      ),
   });
   server.on(EVENTS.POST_TERMINATE, (_request, _response, id) => {
-    void httpDriveStore.fileRequests
-      .releaseUpload(id)
-      .catch((error: unknown) =>
-        console.error(
-          `Nimbus could not release the quota of cancelled file request upload ${id}. It lapses within a day.`,
-          error,
-        ),
-      );
+    void io("release cancelled upload quota", () =>
+      httpDriveStore.fileRequests.releaseUpload(id),
+    ).pipe(
+      Effect.catchTags({
+        DriveFailure: ({ cause }) =>
+          Effect.logError(
+            `Nimbus could not release the quota of cancelled file request upload ${id}. It lapses within a day.`,
+            cause,
+          ),
+      }),
+      Effect.runPromise,
+    );
   });
   return server;
-}
-
-async function handler(request: Request) {
-  try {
-    return await (await getServer()).handleWeb(request);
-  } catch (error) {
-    return httpError(error);
-  }
-}
+});
+const handler = (request: Request) => serveHttp(handle(request));
 export const POST = handler;
 export const PATCH = handler;
 export const DELETE = handler;

@@ -1,3 +1,6 @@
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import { DriveFailure, check, io } from "@nimbus/api/drive-runtime";
 import { lstat, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { Staging } from "@nimbus/api/staging";
@@ -5,7 +8,7 @@ import type { DriveStore } from "@nimbus/api/drive-store";
 import { recordAudit } from "@nimbus/api/audit";
 import { reservationLifetimeMs } from "@nimbus/api/file-request";
 import { FileVersions } from "@nimbus/api/file-versions";
-import { mutateFiles } from "@nimbus/api/file-mutations";
+import { withMutation } from "@nimbus/api/file-mutations";
 import { PendingChanges } from "@nimbus/api/pending-changes";
 import { isFsError } from "@nimbus/api/safe-path";
 import { getConfigRoot } from "./storage-paths";
@@ -13,25 +16,48 @@ import { UploadLocks } from "./upload-locks";
 
 const day = 24 * 60 * 60 * 1000;
 
-async function cleanFiles(
+const inspect = (file: string) =>
+  io("inspect retention candidate", () => lstat(file));
+
+const remove = (file: string, recursive = false) =>
+  io("remove expired data", () => rm(file, { recursive, force: true }));
+
+const allExpired = Effect.fn("Maintenance.allExpired")(function* (
+  files: readonly string[],
+  cutoff: number,
+) {
+  for (const file of files) {
+    const stats = yield* inspect(file).pipe(
+      Effect.catchIf(
+        ({ cause }) => isFsError(cause, "ENOENT"),
+        () => Effect.succeed(null),
+      ),
+    );
+    if (stats && (!stats.isFile() || stats.mtimeMs >= cutoff)) return false;
+  }
+  return true;
+});
+
+const cleanFiles = Effect.fn("Maintenance.cleanFiles")(function* (
   directory: string,
   cutoff: number,
   groupUploads: boolean,
 ) {
   const groups = new Map<string, string[]>();
-  let entries;
-  try {
-    entries = await readdir(directory, { withFileTypes: true });
-  } catch (error) {
-    if (isFsError(error, "ENOENT")) return;
-    throw error;
-  }
+  const entries = yield* io("list retention candidates", () =>
+    readdir(directory, { withFileTypes: true }),
+  ).pipe(
+    Effect.catchIf(
+      ({ cause }) => isFsError(cause, "ENOENT"),
+      () => Effect.succeed([]),
+    ),
+  );
   for (const entry of entries) {
     if (groupUploads && entry.isDirectory() && entry.name.endsWith(".copy")) {
       // A folder copy's staging tree, left behind if Nimbus stopped while copying.
       const folder = path.join(directory, entry.name);
-      if (!Staging.isHeld(folder) && (await lstat(folder)).mtimeMs < cutoff)
-        await rm(folder, { recursive: true, force: true });
+      if (!Staging.isHeld(folder) && (yield* inspect(folder)).mtimeMs < cutoff)
+        yield* remove(folder, true);
       continue;
     }
     if (!entry.isFile()) continue;
@@ -43,9 +69,9 @@ async function cleanFiles(
     groups.set(key, filenames);
   }
   for (const [key, filenames] of groups) {
-    if (!(await allExpired(filenames, cutoff))) continue;
+    if (!(yield* allExpired(filenames, cutoff))) continue;
     if (!groupUploads) {
-      for (const filename of filenames) await rm(filename, { force: true });
+      for (const filename of filenames) yield* remove(filename);
       continue;
     }
     // A request may resume the upload between listing and deleting, here or on another server
@@ -54,115 +80,132 @@ async function cleanFiles(
     const companions = ["", ".json", ".done", ".done.tmp"].map((suffix) =>
       path.join(directory, key + suffix),
     );
-    await UploadLocks.hold(key, async () => {
-      if (!(await allExpired(companions, cutoff))) return;
-      for (const filename of companions) await rm(filename, { force: true });
-    });
+    yield* UploadLocks.holdEffect(
+      key,
+      Effect.gen(function* () {
+        if (!(yield* allExpired(companions, cutoff))) return;
+        for (const filename of companions) yield* remove(filename);
+      }),
+    );
   }
-}
+});
 
-/**
- * Whether every one of `filenames` that exists is a file untouched since `cutoff`. tus updates
- * the data file during PATCH, while its metadata can be much older, so an upload is retained
- * until every companion file has been inactive for a day.
- */
-async function allExpired(filenames: string[], cutoff: number) {
-  for (const filename of filenames) {
-    try {
-      const details = await lstat(filename);
-      if (!details.isFile() || details.mtimeMs >= cutoff) return false;
-    } catch (error) {
-      if (!isFsError(error, "ENOENT")) throw error;
-    }
-  }
-  return true;
-}
-
-export async function cleanExpiredData(
-  store: Pick<
-    DriveStore,
-    | "listTrash"
-    | "getTrash"
-    | "removeTrash"
-    | "removePendingChange"
-    | "fileRequests"
-    | "versions"
-    | "pruneRevokedShares"
-  >,
-  dataRoot: string,
-  now = Date.now(),
-  configRoot = getConfigRoot(dataRoot),
-) {
-  const internal = path.join(dataRoot, ".nimbus");
-  // Each item and step on its own: one that fails, such as a trashed folder holding another
-  // user's files Nimbus may not delete, must not keep the rest from being cleaned every hour.
-  const failures: string[] = [];
-  const attempt = async (what: string, work: () => Promise<unknown>) => {
-    try {
-      await work();
-    } catch (error) {
-      failures.push(
-        `${what}: ${error instanceof Error ? error.message : String(error)}`,
+export const cleanExpiredDataEffect = Effect.fn("Maintenance.cleanExpiredData")(
+  function* (
+    store: Pick<
+      DriveStore,
+      | "listTrash"
+      | "getTrash"
+      | "removeTrash"
+      | "removePendingChange"
+      | "fileRequests"
+      | "versions"
+      | "pruneRevokedShares"
+    >,
+    dataRoot: string,
+    at?: number,
+    config?: string,
+  ) {
+    const now = at ?? (yield* Clock.currentTimeMillis);
+    const configRoot =
+      config ??
+      (yield* check("locate config root", () => getConfigRoot(dataRoot)));
+    const internal = path.join(dataRoot, ".nimbus");
+    // Each item and step on its own: one that fails, such as a trashed folder holding another
+    // user's files Nimbus may not delete, must not keep the rest from being cleaned every hour.
+    const failures: string[] = [];
+    const attempt = <A>(what: string, work: Effect.Effect<A, DriveFailure>) =>
+      Effect.catch(work, ({ cause }) =>
+        Effect.sync(() => {
+          failures.push(
+            `${what}: ${cause instanceof Error ? cause.message : String(cause)}`,
+          );
+        }),
       );
-    }
-  };
-  for (const listed of await store.listTrash(null)) {
-    if (listed.expiresAt > now) continue;
-    // Each expired item is held and read again, so a restore cannot race its deletion.
-    await attempt(
-      `deleting expired trash item ${listed.id} (${listed.path})`,
-      () =>
-        mutateFiles(
+    for (const listed of yield* io("list trash", () => store.listTrash(null))) {
+      if (listed.expiresAt > now) continue;
+      yield* attempt(
+        `deleting expired trash item ${listed.id} (${listed.path})`,
+        withMutation(
           [],
           { userId: "maintenance" },
-          async () => {
-            const item = await store.getTrash(listed.id);
+          Effect.gen(function* () {
+            const item = yield* io("recheck trash expiry", () =>
+              store.getTrash(listed.id),
+            );
             if (!item || item.expiresAt > now) return;
-            const trashed = path.join(internal, "trash", item.id);
-            await FileVersions.discard(
+            yield* FileVersions.discardEffect(
               store.versions,
               dataRoot,
               FileVersions.trashLocation(item.id),
             );
-            await rm(trashed, { recursive: true, force: true });
-            await store.removeTrash(item.id);
-            await PendingChanges.forgetTrashItem(store, item.id);
-            recordAudit({
-              action: "trash.expired",
-              actor: { type: "system" },
-              target: { type: "path", id: item.path },
-              details: { trashId: item.id, deletedBy: item.deletedBy },
-            });
-          },
+            yield* remove(path.join(internal, "trash", item.id), true);
+            yield* io("drop expired trash record", () =>
+              store.removeTrash(item.id),
+            );
+            yield* PendingChanges.forgetTrashItemEffect(store, item.id);
+            yield* check("audit trash expiry", () =>
+              recordAudit({
+                action: "trash.expired",
+                actor: { type: "system" },
+                target: { type: "path", id: item.path },
+                details: { trashId: item.id, deletedBy: item.deletedBy },
+              }),
+            );
+          }),
           { trash: [listed.id] },
         ),
-    );
-  }
-  // Folders mounted inside the drive stage their own writes; see Staging.
-  await attempt("listing staging folders", async () => {
-    for (const staging of await Staging.directories(dataRoot))
-      await attempt(`cleaning staging folder ${staging}`, () =>
-        cleanFiles(staging, now - day, true),
       );
-  });
-  await attempt("releasing abandoned file request uploads", () =>
-    store.fileRequests.releaseAbandoned(now - reservationLifetimeMs),
-  );
-  await attempt("removing expired revoked-link records", () =>
-    store.pruneRevokedShares(now),
-  );
-  await attempt("removing expired versions", () =>
-    FileVersions.cleanup(store.versions, dataRoot, now),
-  );
-  await attempt("removing old thumbnails", () =>
-    cleanFiles(
-      path.join(configRoot, "cache", "thumbnails"),
-      now - 30 * day,
-      false,
-    ),
-  );
-  if (failures.length)
-    throw new Error(
-      `${failures.length} retention ${failures.length === 1 ? "step" : "steps"} failed, and the rest was cleaned: ${failures.join("; ")}`,
+    }
+    yield* attempt(
+      "listing staging folders",
+      Effect.gen(function* () {
+        const dirs = yield* io("read staging directories", () =>
+          Staging.directories(dataRoot),
+        );
+        for (const dir of dirs)
+          yield* attempt(
+            `cleaning staging folder ${dir}`,
+            cleanFiles(dir, now - day, true),
+          );
+      }),
     );
-}
+    yield* attempt(
+      "releasing abandoned file request uploads",
+      io("release abandoned reservations", () =>
+        store.fileRequests.releaseAbandoned(now - reservationLifetimeMs),
+      ),
+    );
+    yield* attempt(
+      "removing expired revoked-link records",
+      io("prune revoked shares", () => store.pruneRevokedShares(now)),
+    );
+    yield* attempt(
+      "removing expired versions",
+      FileVersions.cleanupEffect(store.versions, dataRoot, now),
+    );
+    yield* attempt(
+      "removing old thumbnails",
+      cleanFiles(
+        path.join(configRoot, "cache", "thumbnails"),
+        now - 30 * day,
+        false,
+      ),
+    );
+    if (failures.length)
+      return yield* new DriveFailure({
+        operation: "retention cleanup",
+        cause: new Error(
+          `${failures.length} retention ${failures.length === 1 ? "step" : "steps"} failed, and the rest was cleaned: ${failures.join("; ")}`,
+        ),
+      });
+  },
+);
+
+export const cleanExpiredData = (
+  ...args: Parameters<typeof cleanExpiredDataEffect>
+) =>
+  cleanExpiredDataEffect(...args).pipe(
+    Effect.mapError((error) => error.cause),
+    Effect.runPromise,
+  );

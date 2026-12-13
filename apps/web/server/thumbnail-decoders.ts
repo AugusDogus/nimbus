@@ -1,6 +1,10 @@
 import { decoderPriority } from "./process-priority";
 import path from "node:path";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { DriveFailure } from "@nimbus/api/drive-runtime";
+import { untilAbort } from "./implementation/preview-jobs";
+import { previewPromise } from "./preview-runtime";
 import * as ProcessPool from "./implementation/process-pool";
 import { retireAfter } from "./process-idle";
 import {
@@ -130,40 +134,37 @@ function create({
     };
   }
 
+  const decodeEffect = Effect.fn("ThumbnailDecoders.decode")(function* (
+    request: DecodeRequest,
+    signal: AbortSignal,
+  ): Effect.fn.Return<DecodeReply, DriveFailure> {
+    const cancelled = () =>
+      new DriveFailure({ operation: "decode image", cause: signal.reason });
+    if (signal.aborted) return yield* cancelled();
+    let started = false;
+    const job = pool
+      .submit(request, timeoutMs, () => {
+        started = true;
+      })
+      .pipe(
+        Effect.catchTags({
+          ProcessStartFailure: ({ message }) =>
+            Effect.succeed({ type: "failed", message } as const),
+        }),
+      );
+    // Once started, the pool owns the bounded job until reply, timeout or pool.close().
+    // The caller can leave immediately without killing a decoder that can be reused.
+    return yield* Effect.acquireUseRelease(
+      Effect.forkDetach(job, { startImmediately: true }),
+      (fiber) =>
+        Effect.raceFirst(Fiber.join(fiber), untilAbort(signal, cancelled)),
+      (fiber) => (started ? Effect.void : Fiber.interrupt(fiber)),
+    );
+  });
+
   return {
-    /** Waiters can leave immediately. A decoder already drawing finishes before reuse. */
-    async decode(
-      request: DecodeRequest,
-      signal: AbortSignal,
-    ): Promise<DecodeReply> {
-      if (signal.aborted) throw signal.reason;
-      const { promise: left, reject } = Promise.withResolvers<never>();
-      const queued = new AbortController();
-      let started = false;
-      const leave = () => {
-        reject(signal.reason);
-        if (!started) queued.abort();
-      };
-      signal.addEventListener("abort", leave, { once: true });
-      try {
-        const job = Effect.runPromise(
-          pool
-            .submit(request, timeoutMs, () => {
-              started = true;
-            })
-            .pipe(
-              Effect.catchTags({
-                ProcessStartFailure: ({ message }) =>
-                  Effect.succeed({ type: "failed", message } as const),
-              }),
-            ),
-          { signal: queued.signal },
-        );
-        return await Promise.race([job, left]);
-      } finally {
-        signal.removeEventListener("abort", leave);
-      }
-    },
+    decodeEffect,
+    decode: previewPromise(decodeEffect),
     close: pool.close,
   };
 }

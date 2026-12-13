@@ -13,7 +13,10 @@ import {
   type OpenedArchive,
 } from "./archive-contents";
 import { FileVersion } from "./file-version";
-import { createLimiter } from "./thumbnails";
+import * as Effect from "effect/Effect";
+import { io } from "@nimbus/api/drive-runtime";
+import { makeLimiter } from "./implementation/preview-jobs";
+import { previewPromise } from "./preview-runtime";
 
 /**
  * A SQLite database's tables and rows, read for its preview by Bun's own SQLite in a child
@@ -33,7 +36,7 @@ const descriptorPaths = existsSync("/proc/self/fd");
 const available = () => Bun.which("prlimit") !== null && descriptorPaths;
 
 // Each read opens its own process; two at once leave the rest of the server room.
-const limit = createLimiter(
+const limit = makeLimiter(
   Math.max(1, Math.min(2, Math.floor(availableParallelism() / 4))),
   16,
   "Nimbus is reading many databases right now. Try again in a moment.",
@@ -112,53 +115,52 @@ async function read(
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-/**
- * The tables of the database `file`, with their row counts; unreadable when it is not a
- * database or the reader fails on it. Callers check access first: a read takes a slot.
- */
-async function tables(
+const unreadable = { type: "unreadable" } as const;
+const query = Effect.fn("SqliteContents.query")(function* <A>(
   file: OpenedArchive,
   signal: AbortSignal,
-): Promise<DatabaseListing> {
-  if (!available() || !(await isDatabase(file))) return { type: "unreadable" };
-  try {
-    return (
-      DatabaseContents.parseListing(
-        await limit(() => read(file, ["tables"], signal), signal),
-      ) ?? { type: "unreadable" }
-    );
-  } catch (error) {
-    if (signal.aborted || error instanceof ArchiveChanged) throw error;
-    console.warn(
-      "Nimbus could not list a database's tables. The file is unchanged; it shows as bytes instead.",
-      error,
-    );
-    return { type: "unreadable" };
-  }
-}
+  args: readonly string[],
+  parse: (output: unknown) => A | null,
+  message: string,
+) {
+  if (
+    !available() ||
+    !(yield* io("check SQLite header", () => isDatabase(file)))
+  )
+    return unreadable;
+  return yield* limit(
+    io("read SQLite preview", () => read(file, args, signal)),
+    signal,
+  ).pipe(
+    Effect.map((output) => parse(output) ?? unreadable),
+    Effect.catch((error) =>
+      signal.aborted || error.cause instanceof ArchiveChanged
+        ? error
+        : Effect.as(Effect.logWarning(message, error.cause), unreadable),
+    ),
+  );
+});
 
-/** The first rows of the table `table` in the database `file`, as `tables` reads it. */
-async function rows(
-  file: OpenedArchive,
-  table: string,
-  signal: AbortSignal,
-): Promise<DatabaseRows> {
-  if (!available() || !(await isDatabase(file))) return { type: "unreadable" };
-  try {
-    return (
-      DatabaseContents.parseRows(
-        await limit(() => read(file, ["rows", table], signal), signal),
-      ) ?? { type: "unreadable" }
-    );
-  } catch (error) {
-    if (signal.aborted || error instanceof ArchiveChanged) throw error;
-    console.warn(
-      "Nimbus could not read a database table's rows. The file is unchanged.",
-      error,
-    );
-    return { type: "unreadable" };
-  }
-}
+const tables = (file: OpenedArchive, signal: AbortSignal) =>
+  query<DatabaseListing>(
+    file,
+    signal,
+    ["tables"],
+    DatabaseContents.parseListing,
+    "Nimbus could not list a database's tables. The file is unchanged. It shows as bytes instead.",
+  );
+const rows = (file: OpenedArchive, table: string, signal: AbortSignal) =>
+  query<DatabaseRows>(
+    file,
+    signal,
+    ["rows", table],
+    DatabaseContents.parseRows,
+    "Nimbus could not read a database table's rows. The file is unchanged.",
+  );
 
-/** SQLite databases read through a bounded child process. Inputs are untrusted user files. */
-export const SqliteContents = { available, tables, rows } as const;
+export const SqliteContentsEffects = { tables, rows } as const;
+export const SqliteContents = {
+  available,
+  tables: previewPromise(tables),
+  rows: previewPromise(rows),
+} as const;

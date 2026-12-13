@@ -1,3 +1,7 @@
+import * as Cache from "effect/Cache";
+import * as Effect from "effect/Effect";
+import { io, type DriveFailure } from "@nimbus/api/drive-runtime";
+import { refused, requireValue } from "../implementation/appearance";
 import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
@@ -88,9 +92,9 @@ async function packageFiles(root: string): Promise<Map<string, Uint8Array>> {
 }
 
 /** Compiles the bundled sets into `root`. The build runs this; so does a development server. */
-async function buildBundled(
+const buildBundledEffect = Effect.fn("Appearance.buildBundled")(function* (
   root: string,
-): Promise<CompileResult<{ bytes: number }>> {
+): Effect.fn.Return<CompileResult<{ bytes: number }>, DriveFailure> {
   const source = sources.material;
   if (source.kind !== "bundled")
     return { ok: false, error: "Material is not bundled." };
@@ -99,43 +103,55 @@ async function buildBundled(
       ok: false,
       error: `The material-icon-theme package is not installed at ${packageRoot}. Run \`bun install\`, then build again.`,
     };
-  const compiled = IconThemeCompiler.compile(await packageFiles(packageRoot), {
+  const files = yield* io("read bundled Material icons", () =>
+    packageFiles(packageRoot),
+  );
+  const compiled = IconThemeCompiler.compile(files, {
     dark: source.themePath,
   });
   if (!compiled.ok) return compiled;
-  await IconThemeFiles.remove(path.join(root, "material"));
-  const written = await IconThemeFiles.write(
-    path.join(root, "material"),
-    compiled.value,
-    0o755,
+  const target = path.join(root, "material");
+  yield* io("remove previous Material icons", () =>
+    IconThemeFiles.remove(target),
+  );
+  const written = yield* io("publish Material icons", () =>
+    IconThemeFiles.write(target, compiled.value, 0o755),
   );
   return { ok: true, value: { bytes: written.bytes } };
-}
+}, Effect.uninterruptible);
 
-let development: Promise<CompileResult<{ bytes: number }>> | null = null;
+const buildBundled = (root: string) =>
+  buildBundledEffect(root).pipe(
+    Effect.mapError((error) => error.cause),
+    Effect.runPromise,
+  );
+const development = buildBundledEffect(developmentRoot).pipe(
+  Effect.cached,
+  Effect.runSync,
+);
+const production = process.env.NODE_ENV === "production";
 
 /** The bundled sets' directory, compiling them first on a development server. */
-async function bundledDirectory(): Promise<string | null> {
-  if (process.env.NODE_ENV === "production")
-    return existsSync(bundledRoot) ? bundledRoot : null;
+const bundledDirectory = Effect.fn("Appearance.bundledDirectory")(function* () {
+  if (production) return existsSync(bundledRoot) ? bundledRoot : null;
   if (existsSync(path.join(developmentRoot, "material")))
     return developmentRoot;
-  development ??= buildBundled(developmentRoot);
-  const built = await development;
+  const built = yield* development;
   return built.ok ? developmentRoot : null;
-}
+});
 
 const downloadedRoot = () =>
   path.join(getConfigRoot(), "icon-themes", "built-in");
-const installing = new Map<ThemedBuiltIn, Promise<CompileResult<string>>>();
 
 /** Fetches, checks and compiles a downloadable built-in set, once per server. */
-async function install(
+const install = Effect.fn("Appearance.installBuiltIn")(function* (
   id: ThemedBuiltIn,
-  source: Extract<Source, { kind: "open-vsx" }>,
 ) {
+  const source = sources[id];
+  if (source.kind !== "open-vsx")
+    return yield* refused("Material is not downloadable.");
   const directory = path.join(downloadedRoot(), `${id}-${source.version}`);
-  const downloaded = await OpenVsxClient.download(
+  const downloaded = yield* OpenVsxClient.downloadEffect(
     source.namespace,
     source.name,
     {
@@ -143,44 +159,55 @@ async function install(
       pinned: { version: source.version, sha256: source.sha256 },
     },
   );
-  if (!downloaded.ok) return downloaded;
-  const archive = IconThemeArchive.read(downloaded.value.bytes);
-  if (!archive.ok) return { ok: false as const, error: archive.error };
-  const listed = IconThemeCompiler.contributions(archive.files);
-  if (!listed.ok) return listed;
+  const archive = IconThemeArchive.read(downloaded.bytes);
+  if (!archive.ok) return yield* refused(archive.error);
+  const listed = yield* requireValue(
+    IconThemeCompiler.contributions(archive.files),
+  );
   const pathOf = (contribution: string) => {
-    const found = listed.value.themes.find(
-      (theme) => theme.id === contribution,
-    );
+    const found = listed.themes.find((theme) => theme.id === contribution);
     return found ? IconThemeCompiler.themePath(found) : null;
   };
   const dark = pathOf(source.dark);
   const light = source.light === undefined ? undefined : pathOf(source.light);
   if (!dark || light === null)
-    return {
-      ok: false as const,
-      error: `The ${source.name} extension no longer contains the expected icon themes.`,
-    };
-  const compiled = IconThemeCompiler.compile(archive.files, {
-    dark,
-    ...(light ? { light } : {}),
-  });
-  if (!compiled.ok) return compiled;
-  await IconThemeFiles.write(directory, compiled.value);
-  return { ok: true as const, value: directory };
-}
+    return yield* refused(
+      `The ${source.name} extension no longer contains the expected icon themes.`,
+    );
+  const compiled = yield* requireValue(
+    IconThemeCompiler.compile(archive.files, {
+      dark,
+      ...(light ? { light } : {}),
+    }),
+  );
+  yield* io("install built-in icon set", () =>
+    IconThemeFiles.write(directory, compiled),
+  ).pipe(Effect.uninterruptible);
+  return directory;
+});
+
+const installing = Effect.runSync(
+  Cache.make({
+    lookup: install,
+    capacity: Object.keys(sources).length,
+    timeToLive: 0,
+  }),
+);
 
 /**
  * The directory holding a built-in set, or why it is unavailable. `install: false` only looks;
  * `install: true` downloads a set that is not on the server yet.
  */
-async function directory(
+const directoryEffect = Effect.fn("Appearance.builtInDirectory")(function* (
   id: ThemedBuiltIn,
   options: { install: boolean },
-): Promise<CompileResult<string> | { ok: false; error: null }> {
+): Effect.fn.Return<
+  CompileResult<string> | { ok: false; error: null },
+  DriveFailure
+> {
   const source = sources[id];
   if (source.kind === "bundled") {
-    const root = await bundledDirectory();
+    const root = yield* bundledDirectory();
     return root
       ? { ok: true, value: path.join(root, id) }
       : {
@@ -192,15 +219,21 @@ async function directory(
   const target = path.join(downloadedRoot(), `${id}-${source.version}`);
   if (existsSync(target)) return { ok: true, value: target };
   if (!options.install) return { ok: false, error: null };
-  let pending = installing.get(id);
-  if (!pending) {
-    pending = install(id, source).finally(() => installing.delete(id));
-    installing.set(id, pending);
-  }
-  return pending;
-}
+  return yield* Cache.get(installing, id).pipe(
+    Effect.map((value) => ({ ok: true, value }) as const),
+    Effect.catchTags({
+      DriveRefusal: ({ message }) =>
+        Effect.succeed({ ok: false, error: message } as const),
+    }),
+  );
+});
 
 export const BuiltInIconThemeSources = {
-  directory,
+  directoryEffect,
+  directory: (...args: Parameters<typeof directoryEffect>) =>
+    directoryEffect(...args).pipe(
+      Effect.mapError((error) => error.cause),
+      Effect.runPromise,
+    ),
   buildBundled,
 } as const;

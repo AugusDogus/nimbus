@@ -55,7 +55,7 @@ export const read = Effect.fn("Drive.readText")(function* (
   return yield* Effect.acquireUseRelease(
     io("open drive file", () => open(target.absolute)),
     (opened) => readRange(opened, target.relative, range),
-    ({ handle }) => Effect.promise(() => handle.close()),
+    ({ handle }) => io("close drive file", () => handle.close()),
   );
 });
 

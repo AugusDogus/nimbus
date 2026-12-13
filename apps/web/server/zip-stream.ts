@@ -1,9 +1,37 @@
 import type { ReadStream } from "node:fs";
 import { PassThrough, Readable } from "node:stream";
+import * as Effect from "effect/Effect";
+import { check, io } from "@nimbus/api/drive-runtime";
+import { previewPromise } from "./preview-runtime";
 import { DriveFile } from "@nimbus/api/drive-file";
 import { ZipFile } from "yazl";
 import type { ArchiveEntry } from "./routes/archive-entries";
 import { streamBody } from "./file-response";
+
+// yazl opens each file long after listing it. Check access again immediately before
+// opening, and keep ownership of the descriptor until its stream takes over.
+const openEntry = previewPromise(
+  Effect.fn("Zip.openEntry")(function* (
+    entry: Extract<ArchiveEntry, { type: "file" }>,
+    stopped: () => boolean,
+  ) {
+    if (stopped()) return null;
+    yield* io("authorize ZIP entry", () => entry.authorize());
+    if (stopped()) return null;
+    const { handle } = yield* io("open ZIP entry", () =>
+      DriveFile.openFile(entry.absolute),
+    );
+    const close = io("close ZIP entry", () => handle.close());
+    if (stopped()) {
+      yield* close;
+      return null;
+    }
+    // 1 MiB reads measured twice the throughput of the 64 KiB default.
+    return yield* check("stream ZIP entry", () =>
+      handle.createReadStream({ highWaterMark: 1 << 20 }),
+    ).pipe(Effect.tapError(() => close));
+  }),
+);
 
 /**
  * Stream a ZIP of `entries` as a response body. Entries are stored without
@@ -27,14 +55,23 @@ export function zipStream(
     zip.outputStream instanceof PassThrough ? zip.outputStream : null;
   if (!output)
     throw new Error("yazl did not provide a Node PassThrough output stream.");
-  let stopped = false;
+  const body = streamBody(output);
+  const stopped = () => output.destroyed;
+  const abort = () =>
+    output.destroy(
+      new DOMException("The ZIP download was cancelled.", "AbortError"),
+    );
   let active: ReadStream | null = null;
   // Client disconnects and cancelled downloads close the output. Stop walking and reading then.
   output.once("close", () => {
-    stopped = true;
+    signal?.removeEventListener("abort", abort);
     active?.destroy();
   });
-  signal?.addEventListener("abort", () => output.destroy(), { once: true });
+  if (signal?.aborted) {
+    abort();
+    return body;
+  }
+  signal?.addEventListener("abort", abort, { once: true });
   // yazl reports a file it could not open, or one whose size changed since it was listed, as
   // an error on the archive, but not a file that fails while it is read; either, unheard,
   // would end the process. Each ends this download instead.
@@ -48,7 +85,7 @@ export function zipStream(
   zip.on("error", fail);
   void (async () => {
     for await (const entry of entries) {
-      if (stopped) return;
+      if (stopped()) return;
       if (entry.type === "dir") {
         zip.addEmptyDirectory(entry.name, { mtime: entry.mtime });
         continue;
@@ -57,33 +94,29 @@ export function zipStream(
         entry.name,
         { size: entry.size, mtime: entry.mtime, compress: false },
         (callback) => {
-          // Access again, as of now: the file was listed long before yazl reached it. Listed as
-          // a plain file, but opened without following a symlink swapped in since.
-          entry
-            .authorize()
-            .then(() => DriveFile.openFile(entry.absolute))
-            .then(
-              ({ handle }) => {
-                // 1 MiB reads: measured twice the throughput of the 64 KiB default.
-                const stream = handle.createReadStream({
-                  highWaterMark: 1 << 20,
-                });
-                active = stream;
-                stream.on("error", fail);
-                stream.once("close", () => {
-                  if (active === stream) active = null;
-                });
-                callback(null, stream);
-              },
-              (error: unknown) =>
-                // yazl fails the whole archive on an error and reads nothing from the stream.
-                callback(
-                  error instanceof Error
-                    ? error
-                    : new Error(`Opening ${entry.name} for the ZIP failed.`),
-                  Readable.from([]),
-                ),
-            );
+          void openEntry(entry, stopped).then(
+            (stream) => {
+              if (!stream) return;
+              if (stopped()) {
+                stream.destroy();
+                return;
+              }
+              active = stream;
+              stream.on("error", fail);
+              stream.once("close", () => {
+                if (active === stream) active = null;
+              });
+              callback(null, stream);
+            },
+            (error: unknown) =>
+              // yazl fails the whole archive on an error and reads nothing from the stream.
+              callback(
+                error instanceof Error
+                  ? error
+                  : new Error(`Opening ${entry.name} for the ZIP failed.`),
+                Readable.from([]),
+              ),
+          );
         },
       );
     }
@@ -97,5 +130,5 @@ export function zipStream(
       error instanceof Error ? error : new Error("ZIP generation failed."),
     );
   });
-  return streamBody(output);
+  return body;
 }

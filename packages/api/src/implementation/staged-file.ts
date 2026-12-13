@@ -9,8 +9,8 @@ import { Staging } from "../staging";
 import { authorize } from "./access";
 import { Drive, check, entry, existing, io, resolve } from "./drive";
 
-export type Credentials = MutationCredentials & {
-  readonly authorize: () => Promise<Access>;
+export type Credentials<E, R> = MutationCredentials & {
+  readonly authorize: () => Effect.Effect<Access, E, R>;
   readonly drive: ContentDrive;
 };
 
@@ -21,17 +21,15 @@ type Publish = (
   ts: number,
 ) => void;
 
-const write = Effect.fn("StagedFile.write")(function* (
-  credentials: Credentials,
+const write = Effect.fn("StagedFile.write")(function* <E, R>(
+  credentials: Credentials<E, R>,
   relative: string,
   staged: StagedFile,
   accepts: (current: FileEntry | null) => boolean,
   publish: Publish,
 ) {
   const drive = yield* Drive;
-  const access = yield* io("reload write permissions", () =>
-    credentials.authorize(),
-  );
+  const access = yield* credentials.authorize();
   yield* authorize(access, relative, "write");
   const target = yield* resolve(relative);
   const current = yield* entry(relative).pipe(
@@ -64,7 +62,7 @@ const write = Effect.fn("StagedFile.write")(function* (
         incoming: incoming.path,
         archivedBy: access.user.id,
       }),
-    (incoming) => Effect.promise(() => incoming.discard()),
+    (incoming) => io("discard staged file", () => incoming.discard()),
   );
   const ts = yield* Clock.currentTimeMillis;
   yield* check("publish file change", () =>
@@ -76,8 +74,8 @@ const write = Effect.fn("StagedFile.write")(function* (
   } as const;
 });
 
-export const commit = Effect.fn("StagedFile.commit")(function* (
-  credentials: Credentials,
+export const commit = Effect.fn("StagedFile.commit")(function* <E, R>(
+  credentials: Credentials<E, R>,
   requested: string,
   staged: StagedFile,
   accepts: (current: FileEntry | null) => boolean,

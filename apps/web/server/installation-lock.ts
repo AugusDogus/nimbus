@@ -1,3 +1,7 @@
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
+import { ServerFailure } from "./contracts/server";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { ExclusiveFile } from "./exclusive-file";
@@ -73,7 +77,59 @@ function heldLeases(
   return { ok: true, pids };
 }
 
-export const InstallationLock = {
+type LeaseOptions = {
+  pollMs?: number;
+  reportMs?: number;
+  log?: (line: string) => void;
+};
+
+const awaitLeasesEffect = Effect.fn("InstallationLock.awaitLeases")(function* (
+  configRoot: string,
+  { pollMs = 500, reportMs = 10_000, log = console.warn }: LeaseOptions = {},
+) {
+  let reported = Number.NEGATIVE_INFINITY;
+  const poll = Effect.fn("InstallationLock.poll")(function* () {
+    const held = heldLeases(configRoot);
+    if (!held.ok) return yield* new ServerFailure(held.error);
+    if (!held.pids.length) return true;
+    const now = yield* Clock.currentTimeMillis;
+    if (now - reported >= reportMs) {
+      reported = now;
+      log(
+        `Nimbus is waiting for server processes ${held.pids.join(", ")} of an earlier start to exit before it starts: they still use this installation (${configRoot}), and two servers on one database would undo each other's changes. They exit once their responses in progress end. If they do not, stop them (kill ${held.pids.join(" ")}).`,
+      );
+    }
+    return false;
+  });
+  yield* poll().pipe(
+    Effect.repeat({ until: (free) => free, schedule: Schedule.spaced(pollMs) }),
+  );
+});
+
+const hold = Effect.fn("InstallationLock.hold")(function* (
+  configRoot: string,
+  processId?: string,
+) {
+  return yield* Effect.acquireRelease(
+    Effect.suspend(() => {
+      const held =
+        processId === undefined
+          ? lockFile.acquire(configRoot)
+          : lockFile.lease(configRoot, processId);
+      if (!held.ok) return Effect.fail(new ServerFailure(held.error));
+      // A forced shutdown exits immediately, bypassing normal scope closure.
+      if (processId !== undefined) process.once("exit", held.value.release);
+      return Effect.succeed(held.value);
+    }),
+    (held) =>
+      Effect.sync(() => {
+        if (processId !== undefined) process.off("exit", held.release);
+        held.release();
+      }),
+  );
+});
+
+const lockFile = {
   file: (configRoot: string) => path.join(configRoot, "server.lock"),
 
   /** Check both draining servers and newly started peers, including a rollback to an older release. */
@@ -129,42 +185,12 @@ export const InstallationLock = {
     };
   },
 
-  /**
-   * Wait until no server process of an earlier start holds a lease, as one left draining by a
-   * supervisor that died, reporting which ones every `reportMs`. Call it holding the lock.
-   */
-  async awaitLeases(
-    configRoot: string,
-    {
-      pollMs = 500,
-      reportMs = 10_000,
-      log = console.warn,
-    }: {
-      pollMs?: number;
-      reportMs?: number;
-      log?: (line: string) => void;
-    } = {},
-  ): Promise<{ ok: true } | { ok: false; error: LeaseError }> {
-    let reported = Number.NEGATIVE_INFINITY;
-    for (;;) {
-      const held = heldLeases(configRoot);
-      if (!held.ok || !held.pids.length) return held.ok ? { ok: true } : held;
-      if (Date.now() - reported >= reportMs) {
-        reported = Date.now();
-        log(
-          `Nimbus is waiting for server processes ${held.pids.join(", ")} of an earlier start to exit before it starts: they still use this installation (${configRoot}), and two servers on one database would undo each other's changes. They exit once their responses in progress end. If they do not, stop them (kill ${held.pids.join(" ")}).`,
-        );
-      }
-      await Bun.sleep(pollMs);
-    }
-  },
-
   acquire(
     configRoot: string,
   ):
     | { ok: true; value: ExclusiveFile }
     | { ok: false; error: InstallationLockError } {
-    const file = InstallationLock.file(configRoot);
+    const file = lockFile.file(configRoot);
     const held = ExclusiveFile.acquire(file);
     if (held.ok) return held;
     return {
@@ -180,5 +206,31 @@ export const InstallationLock = {
               message: `Nimbus could not lock its installation at ${file} (${held.error.reason}), so it did not start. Check that the config root is writable. Nothing was changed.`,
             },
     };
+  },
+} as const;
+
+export const InstallationLock = {
+  ...lockFile,
+  /**
+   * Wait until no server process of an earlier start holds a lease, as one left draining by a
+   * supervisor that died, reporting which ones every `reportMs`. Call it holding the lock.
+   */
+  awaitLeasesEffect,
+  hold,
+  awaitLeases(
+    configRoot: string,
+    options?: LeaseOptions,
+  ): Promise<{ ok: true } | { ok: false; error: LeaseError }> {
+    return Effect.runPromise(
+      awaitLeasesEffect(configRoot, options).pipe(
+        Effect.match({
+          onSuccess: () => ({ ok: true as const }),
+          onFailure: (error) => ({
+            ok: false as const,
+            error: { kind: "unavailable" as const, message: error.message },
+          }),
+        }),
+      ),
+    );
   },
 } as const;

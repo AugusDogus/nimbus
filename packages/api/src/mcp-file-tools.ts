@@ -1,20 +1,29 @@
+import {
+  resolve,
+  entry as entryAt,
+  authorize,
+  io,
+  DriveFailure,
+  DriveRefusal,
+} from "./drive-runtime";
+import * as Effect from "effect/Effect";
 import { TRPCError } from "@trpc/server";
-import path from "node:path";
+
 import { z } from "zod";
 import { permissionFor } from "./access";
-import { entryAt } from "./file-browser";
+
 import {
-  commitStagedFile,
+  commitStagedFileEffect,
   fileTag,
-  readFileText,
-  stageFile,
+  readFileTextEffect,
+  stageFileEffect,
 } from "./file-content";
-import { safePath } from "./file-operations";
+
 import { fileNameSchema } from "./file-name";
 import { McpScope } from "./mcp-scope";
 import {
   additive,
-  defineTool,
+  defineEffectTool,
   destructive,
   entryOutput,
   idempotentChange,
@@ -25,10 +34,9 @@ import {
   pathInput,
   readOnly,
   toEntry,
-  toolFailure,
 } from "./mcp-tool";
 import { FileListing } from "./file-listing";
-import { isApiError } from "./safe-path";
+
 import { UploadDestination } from "./upload-destination";
 
 export const MAX_TEXT_READ_BYTES = 256 * 1024;
@@ -40,7 +48,7 @@ const byFolderThenName = (
 ) =>
   a.type === b.type ? a.name.localeCompare(b.name) : a.type === "dir" ? -1 : 1;
 
-const listFolder = defineTool({
+const listFolder = defineEffectTool({
   name: "list_folder",
   title: "List folder",
   description:
@@ -53,10 +61,12 @@ const listFolder = defineTool({
     entries: z.array(entryOutput),
     ...pageOutput,
   }),
-  async run({ caller }, input) {
-    const target = await safePath(input.path);
+  *run({ caller }, input) {
+    const target = yield* resolve(input.path);
     const entries = FileListing.entries(
-      await caller.files.list({ path: target.relative, includeStats: true }),
+      yield* io("files.list", () =>
+        caller.files.list({ path: target.relative, includeStats: true }),
+      ),
     );
     const page = paginate([...entries].sort(byFolderThenName), input);
     return {
@@ -67,7 +77,7 @@ const listFolder = defineTool({
   },
 });
 
-const stat = defineTool({
+const stat = defineEffectTool({
   name: "get_item",
   title: "Get item details",
   description:
@@ -83,18 +93,21 @@ const stat = defineTool({
     canWrite: z.boolean(),
     canShare: z.boolean(),
   }),
-  async run({ access, caller }, input) {
-    const target = await safePath(input.path);
-    const current = await access();
+  *run({ access, caller }, input) {
+    const target = yield* resolve(input.path);
+    const current = yield* access();
     if (!current.canBrowse(target.relative))
-      throw toolFailure(
-        "FORBIDDEN",
-        "You do not have access to this item. Ask its owner to share it with you.",
-      );
-    const entry = await entryAt(target.relative);
-    const capabilities = await caller.access.capabilities({
-      path: target.relative,
-    });
+      return yield* new DriveRefusal({
+        code: "FORBIDDEN",
+        message:
+          "You do not have access to this item. Ask its owner to share it with you.",
+      });
+    const entry = yield* entryAt(target.relative);
+    const capabilities = yield* io("access.capabilities", () =>
+      caller.access.capabilities({
+        path: target.relative,
+      }),
+    );
     return {
       ...toEntry({ ...entry, permission: permissionFor(current, entry.path) }),
       etag: entry.type === "file" ? fileTag(entry) : null,
@@ -104,7 +117,7 @@ const stat = defineTool({
   },
 });
 
-const search = defineTool({
+const search = defineEffectTool({
   name: "search_files",
   title: "Search files",
   description:
@@ -160,22 +173,24 @@ const search = defineTool({
     complete: z.boolean(),
     ...pageOutput,
   }),
-  async run({ caller }, input) {
+  *run({ caller }, input) {
     if (input.searchIn === "text") {
       // Text pages are numbered from the first match; the cursor is where the next one starts.
       const offset = input.cursor === undefined ? 0 : Number(input.cursor);
       if (!Number.isSafeInteger(offset) || offset > 10_000)
-        throw new TRPCError({
+        return yield* new DriveRefusal({
           code: "BAD_REQUEST",
           message:
             "That cursor is not one search_files returned for searchIn `text`. Search again without a cursor.",
         });
-      const found = await caller.catalog.searchText({
-        query: input.query,
-        path: input.path,
-        limit: Math.min(input.limit, 100),
-        offset,
-      });
+      const found = yield* io("catalog.searchText", () =>
+        caller.catalog.searchText({
+          query: input.query,
+          path: input.path,
+          limit: Math.min(input.limit, 100),
+          offset,
+        }),
+      );
       const next = offset + Math.min(input.limit, 100);
       return {
         entries: found.entries.map((entry) => ({
@@ -189,13 +204,15 @@ const search = defineTool({
         nextCursor: found.more && next <= 10_000 ? String(next) : null,
       };
     }
-    const result = await caller.catalog.search({
-      query: input.query,
-      path: input.path,
-      limit: input.limit,
-      depth: "full",
-      cursor: input.cursor,
-    });
+    const result = yield* io("catalog.search", () =>
+      caller.catalog.search({
+        query: input.query,
+        path: input.path,
+        limit: input.limit,
+        depth: "full",
+        cursor: input.cursor,
+      }),
+    );
     return {
       entries: result.entries.map(toEntry),
       total: result.total,
@@ -207,7 +224,7 @@ const search = defineTool({
   },
 });
 
-const readText = defineTool({
+const readText = defineEffectTool({
   name: "read_text",
   title: "Read text file",
   description: `Read a UTF-8 text file in byte ranges of at most ${MAX_TEXT_READ_BYTES / 1024} KiB. Continue from nextOffset until it is null. Binary files are reported, not decoded; use get_download_link for them.`,
@@ -242,8 +259,8 @@ const readText = defineTool({
       z.object({ kind: z.literal("binary"), hint: z.string() }),
     ]),
   }),
-  async run({ access }, input) {
-    const read = await readFileText(await access(), input.path, {
+  *run({ access }, input) {
+    const read = yield* readFileTextEffect(yield* access(), input.path, {
       offset: input.offset,
       maxBytes: input.maxBytes,
     });
@@ -267,7 +284,7 @@ const readText = defineTool({
   },
 });
 
-const downloadLink = defineTool({
+const downloadLink = defineEffectTool({
   name: "get_download_link",
   title: "Get download link",
   description:
@@ -280,11 +297,13 @@ const downloadLink = defineTool({
     expiresAt: z.string(),
     type: z.enum(["file", "folder"]),
   }),
-  async run({ access, context }, input) {
-    const target = await safePath(input.path);
-    (await access()).require(target.relative, "read");
-    const entry = await entryAt(target.relative);
-    const link = await context.downloadLink(target.relative);
+  *run({ access, context }, input) {
+    const target = yield* resolve(input.path);
+    yield* authorize(yield* access(), target.relative, "read");
+    const entry = yield* entryAt(target.relative);
+    const link = yield* io("downloadLink", () =>
+      context.downloadLink(target.relative),
+    );
     return {
       url: link.url,
       expiresAt: isoTime(link.expiresAt),
@@ -293,17 +312,15 @@ const downloadLink = defineTool({
   },
 });
 
-/** The entry at `relative`, or null when nothing is there. */
-async function entryOrNull(relative: string) {
-  try {
-    return await entryAt(relative);
-  } catch (error) {
-    if (isApiError(error, "NOT_FOUND")) return null;
-    throw error;
-  }
-}
+const entryOrNull = (relative: string) =>
+  entryAt(relative).pipe(
+    Effect.catchTags({
+      DriveRefusal: (error) =>
+        error.code === "NOT_FOUND" ? Effect.succeed(null) : error,
+    }),
+  );
 
-const uploadLink = defineTool({
+const uploadLink = defineEffectTool({
   name: "get_upload_link",
   title: "Get upload link",
   description:
@@ -331,29 +348,32 @@ const uploadLink = defineTool({
     expiresAt: z.string(),
     curl: z.string().describe("A ready-to-run example"),
   }),
-  async run({ access, context }, input) {
+  *run({ access, context }, input) {
     if (
       input.expectedEtag !== undefined &&
       (input.folder || input.onConflict !== "refuse")
     )
-      throw toolFailure(
-        "BAD_REQUEST",
-        "expectedEtag names one version of one file, so it cannot be combined with folder: true or onConflict. Nothing was created. Pass only one of them.",
-      );
-    const target = await safePath(input.path);
-    (await access()).require(target.relative, "write");
-    const current = await entryOrNull(target.relative);
+      return yield* new DriveRefusal({
+        code: "BAD_REQUEST",
+        message:
+          "expectedEtag names one version of one file, so it cannot be combined with folder: true or onConflict. Nothing was created. Pass only one of them.",
+      });
+    const target = yield* resolve(input.path);
+    yield* authorize(yield* access(), target.relative, "write");
+    const current = yield* entryOrNull(target.relative);
     if (input.folder) {
       if (current?.type !== "dir")
-        throw toolFailure(
-          "NOT_FOUND",
-          `${target.relative || "The drive root"} is not a folder. No link was created. Create it with create_folder, or pass a file path without folder: true.`,
-        );
-      const link = await context.uploadLink({
-        kind: "folder",
-        path: target.relative,
-        rule: { kind: input.onConflict },
-      });
+        return yield* new DriveRefusal({
+          code: "NOT_FOUND",
+          message: `${target.relative || "The drive root"} is not a folder. No link was created. Create it with create_folder, or pass a file path without folder: true.`,
+        });
+      const link = yield* io("uploadLink", () =>
+        context.uploadLink({
+          kind: "folder",
+          path: target.relative,
+          rule: { kind: input.onConflict },
+        }),
+      );
       return {
         url: link.url,
         method: "PUT" as const,
@@ -366,15 +386,16 @@ const uploadLink = defineTool({
       target.relative.split("/").pop() ?? "",
     );
     if (!name.success)
-      throw toolFailure(
-        "BAD_REQUEST",
-        "Choose a file name without control characters. The name .nimbus is reserved. No link was created.",
-      );
+      return yield* new DriveRefusal({
+        code: "BAD_REQUEST",
+        message:
+          "Choose a file name without control characters. The name .nimbus is reserved. No link was created.",
+      });
     if (current?.type === "dir")
-      throw toolFailure(
-        "CONFLICT",
-        `${target.relative} is a folder. No link was created. Choose a file path inside it, or pass folder: true.`,
-      );
+      return yield* new DriveRefusal({
+        code: "CONFLICT",
+        message: `${target.relative} is a folder. No link was created. Choose a file path inside it, or pass folder: true.`,
+      });
     const rule =
       input.expectedEtag !== undefined
         ? { kind: "match" as const, etag: input.expectedEtag }
@@ -384,28 +405,35 @@ const uploadLink = defineTool({
       rule.kind !== "keep-both" &&
       !UploadDestination.accepts(rule, current)
     )
-      throw toolFailure(
-        "CONFLICT",
-        rule.kind === "match"
-          ? `${target.relative} changed since you read it (its etag is now ${fileTag(current)}). No link was created. Read it again, then retry with the new etag.`
-          : `${target.relative} already exists. No link was created. Pass its etag as expectedEtag to replace it, onConflict "overwrite", or onConflict "keep-both".`,
-      );
+      return yield* new DriveRefusal({
+        code: "CONFLICT",
+        message:
+          rule.kind === "match"
+            ? `${target.relative} changed since you read it (its etag is now ${fileTag(current)}). No link was created. Read it again, then retry with the new etag.`
+            : `${target.relative} already exists. No link was created. Pass its etag as expectedEtag to replace it, onConflict "overwrite", or onConflict "keep-both".`,
+      });
     if (current === null && rule.kind === "match")
-      throw toolFailure(
-        "CONFLICT",
-        `No file exists at ${target.relative}, so it does not match expectedEtag. No link was created. Omit expectedEtag to create it.`,
-      );
-    const parent = path.posix.dirname(target.relative);
-    if ((await entryOrNull(parent === "." ? "" : parent))?.type !== "dir")
-      throw toolFailure(
-        "NOT_FOUND",
-        "The parent folder does not exist. No link was created. Create it with create_folder first.",
-      );
-    const link = await context.uploadLink({
-      kind: "file",
-      path: target.relative,
-      rule,
-    });
+      return yield* new DriveRefusal({
+        code: "CONFLICT",
+        message: `No file exists at ${target.relative}, so it does not match expectedEtag. No link was created. Omit expectedEtag to create it.`,
+      });
+    const parent = target.relative.slice(
+      0,
+      Math.max(0, target.relative.lastIndexOf("/")),
+    );
+    if ((yield* entryOrNull(parent))?.type !== "dir")
+      return yield* new DriveRefusal({
+        code: "NOT_FOUND",
+        message:
+          "The parent folder does not exist. No link was created. Create it with create_folder first.",
+      });
+    const link = yield* io("uploadLink", () =>
+      context.uploadLink({
+        kind: "file",
+        path: target.relative,
+        rule,
+      }),
+    );
     return {
       url: link.url,
       method: "PUT" as const,
@@ -416,7 +444,7 @@ const uploadLink = defineTool({
   },
 });
 
-const sharedWithMe = defineTool({
+const sharedWithMe = defineEffectTool({
   name: "list_shared_with_me",
   title: "List items shared with me",
   description:
@@ -425,8 +453,11 @@ const sharedWithMe = defineTool({
   annotations: readOnly,
   input: z.object(pageInput(100, 500)),
   output: z.object({ entries: z.array(entryOutput), ...pageOutput }),
-  async run({ caller }, input) {
-    const page = paginate(await caller.catalog.shared(), input);
+  *run({ caller }, input) {
+    const page = paginate(
+      yield* io("catalog.shared", () => caller.catalog.shared()),
+      input,
+    );
     return { entries: page.items.map(toEntry), nextCursor: page.nextCursor };
   },
 });
@@ -451,7 +482,7 @@ const toTrash = (item: {
   expiresAt: isoTime(item.expiresAt),
 });
 
-const listTrash = defineTool({
+const listTrash = defineEffectTool({
   name: "list_trash",
   title: "List trash",
   description:
@@ -460,16 +491,16 @@ const listTrash = defineTool({
   annotations: readOnly,
   input: z.object(pageInput(100, 500)),
   output: z.object({ items: z.array(trashOutput), ...pageOutput }),
-  async run({ caller }, input) {
-    const items = [...(await caller.trash.list())].sort(
-      (a, b) => b.deletedAt - a.deletedAt,
-    );
+  *run({ caller }, input) {
+    const items = [
+      ...(yield* io("trash.list", () => caller.trash.list())),
+    ].sort((a, b) => b.deletedAt - a.deletedAt);
     const page = paginate(items, input);
     return { items: page.items.map(toTrash), nextCursor: page.nextCursor };
   },
 });
 
-const writeText = defineTool({
+const writeText = defineEffectTool({
   name: "write_text",
   title: "Write text file",
   description: `Create a UTF-8 text file, or replace one, with up to ${MAX_TEXT_WRITE_BYTES / 1024 / 1024} MiB of content; for binary or larger files use get_upload_link. By default it refuses to replace an existing file. To replace one safely, pass the etag from get_item or read_text as expectedEtag; the write is refused if the file changed since. overwrite: true replaces whatever is there.`,
@@ -488,78 +519,78 @@ const writeText = defineTool({
     entry: entryOutput,
     etag: z.string(),
   }),
-  async run({ access, context }, input) {
+  *run({ access, context }, input) {
     if (Buffer.byteLength(input.content) > MAX_TEXT_WRITE_BYTES)
-      throw toolFailure(
-        "BAD_REQUEST",
-        `The content is larger than ${MAX_TEXT_WRITE_BYTES / 1024 / 1024} MiB. Nothing was written. Upload it with get_upload_link instead.`,
-      );
-    const target = await safePath(input.path);
+      return yield* new DriveRefusal({
+        code: "BAD_REQUEST",
+        message: `The content is larger than ${MAX_TEXT_WRITE_BYTES / 1024 / 1024} MiB. Nothing was written. Upload it with get_upload_link instead.`,
+      });
+    const target = yield* resolve(input.path);
     const name = fileNameSchema.safeParse(
       target.relative.split("/").pop() ?? "",
     );
     if (!name.success)
-      throw toolFailure(
-        "BAD_REQUEST",
-        "Choose a file name without control characters. The name .nimbus is reserved. Nothing was written.",
-      );
+      return yield* new DriveRefusal({
+        code: "BAD_REQUEST",
+        message:
+          "Choose a file name without control characters. The name .nimbus is reserved. Nothing was written.",
+      });
     // Checked again inside the commit lock; this avoids staging content that cannot be written.
-    (await access()).require(target.relative, "write");
-    const staged = await stageFile(input.content);
-    try {
-      const outcome = await commitStagedFile(
-        {
-          userId: context.userId,
-          authorize: access,
-          drive: context.drive,
-        },
-        target.relative,
-        staged,
-        (current) =>
-          input.expectedEtag !== undefined
-            ? current !== null && fileTag(current) === input.expectedEtag
-            : input.overwrite || current === null,
-      );
-      switch (outcome.kind) {
-        case "created":
-        case "replaced": {
-          const current = await access();
-          return {
-            outcome: outcome.kind,
-            entry: toEntry({
-              ...outcome.entry,
-              permission: permissionFor(current, outcome.entry.path),
-            }),
-            etag: fileTag(outcome.entry),
-          };
-        }
-        case "precondition_failed":
-          throw toolFailure(
-            "CONFLICT",
-            outcome.current === null
-              ? `No file exists at ${target.relative}, so it does not match expectedEtag. Nothing was written. Omit expectedEtag to create it.`
-              : input.expectedEtag !== undefined
-                ? `${target.relative} changed since you read it (its etag is now ${fileTag(outcome.current)}). Nothing was written. Read it again, then retry with the new etag.`
-                : `${target.relative} already exists. Nothing was written. Pass its etag as expectedEtag to replace it, or overwrite: true.`,
-          );
-        case "is_directory":
-          throw toolFailure(
-            "CONFLICT",
-            `${target.relative} is a folder. Nothing was written. Choose a file path inside it.`,
-          );
-        case "missing_parent":
-          throw toolFailure(
-            "NOT_FOUND",
-            "The parent folder does not exist. Nothing was written. Create it with create_folder first.",
-          );
-      }
-    } finally {
-      await staged.discard();
+    yield* authorize(yield* access(), target.relative, "write");
+    const outcome = yield* Effect.acquireUseRelease(
+      stageFileEffect(input.content),
+      (staged) =>
+        commitStagedFileEffect(
+          {
+            userId: context.userId,
+            authorize: access,
+            drive: context.drive,
+          },
+          target.relative,
+          staged,
+          (current) =>
+            input.expectedEtag !== undefined
+              ? current !== null && fileTag(current) === input.expectedEtag
+              : input.overwrite || current === null,
+        ),
+      (staged) => io("discard staged text", staged.discard),
+    );
+    if (outcome.kind === "created" || outcome.kind === "replaced") {
+      const current = yield* access();
+      return {
+        outcome: outcome.kind,
+        entry: toEntry({
+          ...outcome.entry,
+          permission: permissionFor(current, outcome.entry.path),
+        }),
+        etag: fileTag(outcome.entry),
+      };
     }
+    if (outcome.kind === "precondition_failed")
+      return yield* new DriveRefusal({
+        code: "CONFLICT",
+        message:
+          outcome.current === null
+            ? `No file exists at ${target.relative}, so it does not match expectedEtag. Nothing was written. Omit expectedEtag to create it.`
+            : input.expectedEtag !== undefined
+              ? `${target.relative} changed since you read it (its etag is now ${fileTag(outcome.current)}). Nothing was written. Read it again, then retry with the new etag.`
+              : `${target.relative} already exists. Nothing was written. Pass its etag as expectedEtag to replace it, or overwrite: true.`,
+      });
+    if (outcome.kind === "is_directory")
+      return yield* new DriveRefusal({
+        code: "CONFLICT",
+        message: `${target.relative} is a folder. Nothing was written. Choose a file path inside it.`,
+      });
+
+    return yield* new DriveRefusal({
+      code: "NOT_FOUND",
+      message:
+        "The parent folder does not exist. Nothing was written. Create it with create_folder first.",
+    });
   },
 });
 
-const createFolder = defineTool({
+const createFolder = defineEffectTool({
   name: "create_folder",
   title: "Create folder",
   description: "Create a folder inside an existing folder.",
@@ -570,19 +601,19 @@ const createFolder = defineTool({
     name: z.string().max(255),
   }),
   output: z.object({ path: z.string() }),
-  async run({ caller }, input) {
+  *run({ caller }, input) {
     return {
-      path: (
-        await caller.files.createFolder({
+      path: (yield* io("files.createFolder", () =>
+        caller.files.createFolder({
           path: input.parentPath,
           name: input.name,
-        })
-      ).path,
+        }),
+      )).path,
     };
   },
 });
 
-const rename = defineTool({
+const rename = defineEffectTool({
   name: "rename_item",
   title: "Rename item",
   description:
@@ -591,16 +622,16 @@ const rename = defineTool({
   annotations: destructive,
   input: z.object({ path: pathInput, newName: z.string().max(255) }),
   output: z.object({ path: z.string() }),
-  async run({ caller }, input) {
+  *run({ caller }, input) {
     return {
-      path: (
-        await caller.files.rename({ path: input.path, newName: input.newName })
-      ).path,
+      path: (yield* io("files.rename", () =>
+        caller.files.rename({ path: input.path, newName: input.newName }),
+      )).path,
     };
   },
 });
 
-const move = defineTool({
+const move = defineEffectTool({
   name: "move_item",
   title: "Move item",
   description:
@@ -609,34 +640,42 @@ const move = defineTool({
   annotations: destructive,
   input: z.object({ path: pathInput, destinationFolder: pathInput }),
   output: z.object({ path: z.string() }),
-  async run({ caller }, input) {
-    const outcome = await caller.files.move({
-      sourcePath: input.path,
-      destinationPath: input.destinationFolder,
-    });
+  *run({ caller }, input) {
+    const outcome = yield* io("files.move", () =>
+      caller.files.move({
+        sourcePath: input.path,
+        destinationPath: input.destinationFolder,
+      }),
+    );
     if (outcome.kind === "clash")
-      throw new TRPCError({
+      return yield* new DriveRefusal({
         code: "CONFLICT",
         message: `The destination folder already has an item named “${outcome.name}”. Nothing was moved. Rename or remove that item, or choose another folder.`,
       });
     // It changed on disk, but what carried over is not known: never claim either way.
     if (outcome.kind === "unknown")
-      throw new TRPCError({
-        code: "INTERNAL_SERVER_ERROR",
-        message: outcome.message,
+      return yield* new DriveFailure({
+        operation: "MCP tool",
+        cause: new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: outcome.message,
+        }),
       });
     // Only a request naming a transfer can be cancelled, and these name none.
     if (outcome.kind === "cancelled")
-      throw new TRPCError({
-        code: "CLIENT_CLOSED_REQUEST",
-        message:
-          "The transfer was cancelled before the item changed. Nothing was moved.",
+      return yield* new DriveFailure({
+        operation: "MCP tool",
+        cause: new TRPCError({
+          code: "CLIENT_CLOSED_REQUEST",
+          message:
+            "The transfer was cancelled before the item changed. Nothing was moved.",
+        }),
       });
     return { path: outcome.path };
   },
 });
 
-const copy = defineTool({
+const copy = defineEffectTool({
   name: "copy_item",
   title: "Copy item",
   description:
@@ -645,36 +684,44 @@ const copy = defineTool({
   annotations: additive,
   input: z.object({ path: pathInput, destinationFolder: pathInput }),
   output: z.object({ path: z.string() }),
-  async run({ caller }, input) {
+  *run({ caller }, input) {
     // Copies keep both on a clash, so the name is always free.
-    const outcome = await caller.files.copy({
-      sourcePath: input.path,
-      destinationPath: input.destinationFolder,
-      clash: "keep-both",
-    });
+    const outcome = yield* io("files.copy", () =>
+      caller.files.copy({
+        sourcePath: input.path,
+        destinationPath: input.destinationFolder,
+        clash: "keep-both",
+      }),
+    );
     if (outcome.kind === "clash")
-      throw new TRPCError({
+      return yield* new DriveRefusal({
         code: "CONFLICT",
         message: `The destination folder already has an item named “${outcome.name}”. Nothing was copied. Choose another folder.`,
       });
     // It changed on disk, but what carried over is not known: never claim either way.
     if (outcome.kind === "unknown")
-      throw new TRPCError({
-        code: "INTERNAL_SERVER_ERROR",
-        message: outcome.message,
+      return yield* new DriveFailure({
+        operation: "MCP tool",
+        cause: new TRPCError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: outcome.message,
+        }),
       });
     // Only a request naming a transfer can be cancelled, and these name none.
     if (outcome.kind === "cancelled")
-      throw new TRPCError({
-        code: "CLIENT_CLOSED_REQUEST",
-        message:
-          "The transfer was cancelled before the item changed. Nothing was copied.",
+      return yield* new DriveFailure({
+        operation: "MCP tool",
+        cause: new TRPCError({
+          code: "CLIENT_CLOSED_REQUEST",
+          message:
+            "The transfer was cancelled before the item changed. Nothing was copied.",
+        }),
       });
     return { path: outcome.path };
   },
 });
 
-const listVersions = defineTool({
+const listVersions = defineEffectTool({
   name: "list_versions",
   title: "List file versions",
   description:
@@ -693,8 +740,10 @@ const listVersions = defineTool({
       }),
     ),
   }),
-  async run({ caller }, input) {
-    const versions = await caller.versions.list({ path: input.path });
+  *run({ caller }, input) {
+    const versions = yield* io("versions.list", () =>
+      caller.versions.list({ path: input.path }),
+    );
     return {
       versions: versions.map((version) => ({
         versionId: version.id,
@@ -707,7 +756,7 @@ const listVersions = defineTool({
   },
 });
 
-const restoreVersion = defineTool({
+const restoreVersion = defineEffectTool({
   name: "restore_version",
   title: "Restore a file version",
   description:
@@ -716,17 +765,19 @@ const restoreVersion = defineTool({
   annotations: destructive,
   input: z.object({ path: pathInput, versionId: z.uuid() }),
   output: z.object({ path: z.string() }),
-  async run({ caller }, input) {
-    const target = await safePath(input.path);
-    await caller.versions.restore({
-      path: target.relative,
-      id: input.versionId,
-    });
+  *run({ caller }, input) {
+    const target = yield* resolve(input.path);
+    yield* io("versions.restore", () =>
+      caller.versions.restore({
+        path: target.relative,
+        id: input.versionId,
+      }),
+    );
     return { path: target.relative };
   },
 });
 
-const trash = defineTool({
+const trash = defineEffectTool({
   name: "move_to_trash",
   title: "Move to trash",
   description:
@@ -735,13 +786,15 @@ const trash = defineTool({
   annotations: destructive,
   input: z.object({ path: pathInput }),
   output: z.object({ trashId: z.string(), originalPath: z.string() }),
-  async run({ caller }, input) {
-    const { path, trashId } = await caller.files.delete({ path: input.path });
+  *run({ caller }, input) {
+    const { path, trashId } = yield* io("files.delete", () =>
+      caller.files.delete({ path: input.path }),
+    );
     return { trashId, originalPath: path };
   },
 });
 
-const restore = defineTool({
+const restore = defineEffectTool({
   name: "restore_from_trash",
   title: "Restore from trash",
   description:
@@ -750,12 +803,16 @@ const restore = defineTool({
   annotations: additive,
   input: z.object({ trashId: z.uuid() }),
   output: z.object({ path: z.string() }),
-  async run({ caller }, input) {
-    return { path: (await caller.trash.restore({ id: input.trashId })).path };
+  *run({ caller }, input) {
+    return {
+      path: (yield* io("trash.restore", () =>
+        caller.trash.restore({ id: input.trashId }),
+      )).path,
+    };
   },
 });
 
-const star = defineTool({
+const star = defineEffectTool({
   name: "set_starred",
   title: "Star or unstar",
   description:
@@ -764,12 +821,14 @@ const star = defineTool({
   annotations: idempotentChange,
   input: z.object({ path: pathInput, starred: z.boolean() }),
   output: z.object({ path: z.string(), starred: z.boolean() }),
-  async run({ caller }, input) {
-    const target = await safePath(input.path);
-    await caller.catalog.bookmark({
-      path: target.relative,
-      starred: input.starred,
-    });
+  *run({ caller }, input) {
+    const target = yield* resolve(input.path);
+    yield* io("catalog.bookmark", () =>
+      caller.catalog.bookmark({
+        path: target.relative,
+        starred: input.starred,
+      }),
+    );
     return { path: target.relative, starred: input.starred };
   },
 });

@@ -1,4 +1,4 @@
-import { CallbackUrl } from "@/lib/callback-url";
+import { CallbackUrl } from "../lib/callback-url";
 
 /**
  * The sign-in page that returns to `target`, a path on this site, once signed in. The bare `/`

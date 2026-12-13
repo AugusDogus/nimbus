@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createEventQueue } from "./event-queue";
 import { z } from "zod";
 
 /**
@@ -125,14 +126,14 @@ export type AuditRequest = {
 export const runWithAuditRequest = <T>(
   request: AuditRequest,
   handler: () => T,
-) => state.requests.run(request, handler);
+) => requests.run(request, handler);
 
 /**
  * Marks the rest of the current request as an administrator acting in someone else's
  * session, so every event it records names who really acted.
  */
 export const markAuditImpersonator = (impersonator: AuditImpersonator) => {
-  const request = state.requests.getStore();
+  const request = requests.getStore();
   if (request) request.impersonator = impersonator;
 };
 
@@ -158,47 +159,15 @@ export const anonymousActor = (claimed: string | undefined): AuditActor => {
 export type RecordedAuditEvent = AuditEvent & { at: number };
 export type AuditSink = (events: RecordedAuditEvent[]) => Promise<void>;
 
-type AuditState = {
-  requests: AsyncLocalStorage<AuditRequest>;
-  sink: AuditSink | null;
-  queue: RecordedAuditEvent[];
-  timer: ReturnType<typeof setTimeout> | null;
-  flushing: Promise<void> | null;
-};
-
-const state: AuditState = {
-  requests: new AsyncLocalStorage<AuditRequest>(),
-  sink: null,
-  queue: [],
-  timer: null,
-  flushing: null,
-};
-
-const flushDelayMs = 250;
-const retryDelayMs = 5_000;
-const maxBatch = 200;
+const requests = new AsyncLocalStorage<AuditRequest>();
 const maxQueued = 10_000;
-
-function schedule(delay = flushDelayMs) {
-  if (state.timer || !state.sink) return;
-  state.timer = setTimeout(() => {
-    state.timer = null;
-    void flushAudit();
-  }, delay);
-  state.timer.unref?.();
-}
+const queue = createEventQueue<RecordedAuditEvent>("audit", maxQueued, 200);
 
 /** Queues an audit event. Safe to call from any request path. */
 export function recordAudit(event: AuditEvent) {
-  if (state.queue.length >= maxQueued) {
-    console.error(
-      `Nimbus audit queue is full (${maxQueued} events). Dropping "${event.action}". Check that the database is writable; earlier events remain queued.`,
-    );
-    return;
-  }
-  const request = state.requests.getStore();
+  const request = requests.getStore();
   const impersonator = request?.impersonator;
-  state.queue.push({
+  const queued = queue.append({
     ...(request && { ip: request.ip, userAgent: request.userAgent }),
     ...event,
     ...(impersonator && {
@@ -210,43 +179,13 @@ export function recordAudit(event: AuditEvent) {
     }),
     at: Date.now(),
   });
-  schedule();
+  if (!queued)
+    console.error(
+      `Nimbus audit queue is full (${maxQueued} events). Dropping "${event.action}". Check that the database is writable; earlier events remain queued.`,
+    );
 }
 
-/** Writes every queued event now. Used at shutdown and by tests. */
-export async function flushAudit(): Promise<void> {
-  if (state.flushing) await state.flushing;
-  const sink = state.sink;
-  if (!sink || state.queue.length === 0) return;
-  const batch = state.queue.splice(0, maxBatch);
-  let failed = false;
-  state.flushing = sink(batch)
-    .catch((error: unknown) => {
-      failed = true;
-      state.queue.unshift(...batch);
-      console.error(
-        `Nimbus could not write ${batch.length} audit events. They stay queued and will be retried in ${retryDelayMs / 1000} seconds.`,
-        error,
-      );
-    })
-    .finally(() => {
-      state.flushing = null;
-    });
-  await state.flushing;
-  if (failed) schedule(retryDelayMs);
-  else if (state.queue.length > 0) await flushAudit();
-}
-
-/** Installs the persistent writer. Events recorded before installation are kept. */
-export function setAuditSink(sink: AuditSink | null) {
-  state.sink = sink;
-  if (sink && state.queue.length > 0) schedule();
-}
-
-/** Clears queued events and the installed sink. Tests only. */
-export function resetAuditForTest() {
-  if (state.timer) clearTimeout(state.timer);
-  state.timer = null;
-  state.queue.length = 0;
-  state.sink = null;
-}
+export const flushAuditEffect = queue.flushEffect;
+export const flushAudit = queue.flush;
+export const setAuditSink = queue.install;
+export const resetAuditForTest = queue.reset;

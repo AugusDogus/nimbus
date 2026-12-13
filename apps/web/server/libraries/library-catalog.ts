@@ -1,3 +1,8 @@
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { check, io } from "@nimbus/api/drive-runtime";
+import { makeCatalog, CatalogStore } from "../implementation/library-catalog";
+import { runLibrary } from "./library-run";
 import { EventLoopStalls } from "../event-loop-stalls";
 import { createHmac, hkdfSync } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync } from "node:fs";
@@ -360,11 +365,11 @@ function gone(scanned: Extract<CatalogScan, { kind: "ok" }>, relative: string) {
  * CatalogIdentity), mark the folders the scan found as scanned, and prune old tombstones.
  * Writes nothing when nothing changed. Returns the live items.
  */
-async function reconcile(
+function reconcile(
   ctx: Pick<LibraryContext, "db" | "now">,
   libraryId: string,
   scanned: Extract<CatalogScan, { kind: "ok" }>,
-): Promise<LibraryItem[]> {
+): LibraryItem[] {
   const now = ctx.now();
   const unscanned = new Set(
     ctx.db
@@ -508,103 +513,79 @@ async function reconcile(
   return liveRows(ctx, libraryId);
 }
 
-type Cached = {
-  /** The target scanned, as a key: a change of folders makes the entry stale. */
-  folders: string;
-  scannedAt: number;
-  dirty: boolean;
-  result:
-    | { kind: "ok"; items: LibraryItem[] }
-    | Exclude<CatalogScan, { kind: "ok" }>;
-};
+type CatalogContext = Pick<LibraryContext, "db" | "now" | "drive" | "secret">;
 
-const cache = new Map<string, Cached>();
-/** Scans under way, by library and the exact folders scanned: one never stands in for another. */
-const inFlight = new Map<string, Promise<Cached>>();
-/** The folder keys being scanned for each library, so a change during a scan is noticed. */
-const scanning = new Map<string, Set<string>>();
-/** Changes reported for each library, counted: a scan a change overtook is not kept as current. */
-const changes = new Map<string, number>();
+// A scan is shared only for the same ordered folders. Changes during a pass mark it dirty
+// and a different scope at completion discards it before the synchronous transaction.
+const catalog = makeCatalog();
 let settleTimer: ReturnType<typeof setTimeout> | null = null;
 
-const keyOf = (target: CatalogTarget) => target.folders.join("\0");
-
-async function refresh(
-  ctx: Pick<LibraryContext, "db" | "now" | "drive" | "secret">,
-  libraryId: string,
-  target: CatalogTarget,
-): Promise<Cached> {
-  const key = keyOf(target);
-  const flight = `${libraryId}\0\0${key}`;
-  const running = inFlight.get(flight);
-  if (running) return running;
-  const work = (async (): Promise<Cached> => {
-    const before = changes.get(libraryId) ?? 0;
-    const scanned = await scan(target.folders, { secret: ctx.secret });
-    // The folders offered may have changed while the scan ran: one withdrawn must not lend
-    // its rows to files found elsewhere, and one added was not read, so committing would
-    // tombstone its rows over a fuller scan's. Such a scan is discarded, and the next look
-    // scans again. Checked just before reconciling, which commits without waiting on anything.
-    if (
-      scanned.kind === "ok" &&
-      keyOf(await LibraryAccess.targetOf(ctx, libraryId)) !== key
-    )
-      return {
-        folders: key,
-        scannedAt: ctx.now(),
-        dirty: true,
-        result: { kind: "ok", items: liveRows(ctx, libraryId) },
-      };
-    const entry: Cached = {
-      folders: key,
-      scannedAt: ctx.now(),
-      dirty: (changes.get(libraryId) ?? 0) !== before,
-      result:
-        scanned.kind === "ok"
-          ? { kind: "ok", items: await reconcile(ctx, libraryId, scanned) }
-          : scanned,
-    };
-    cache.set(libraryId, entry);
-    return entry;
-  })();
-  inFlight.set(flight, work);
-  const keys = scanning.get(libraryId) ?? new Set<string>();
-  keys.add(key);
-  scanning.set(libraryId, keys);
-  try {
-    return await work;
-  } finally {
-    inFlight.delete(flight);
-    keys.delete(key);
-    if (!keys.size) scanning.delete(libraryId);
-  }
+function stopUpdates() {
+  if (settleTimer) clearTimeout(settleTimer);
+  settleTimer = null;
 }
 
+const catalogLayer = (ctx: CatalogContext) =>
+  Layer.succeed(CatalogStore, {
+    now: ctx.now,
+    interval: reconcileIntervalMs,
+    all: () =>
+      check("list library ids", () =>
+        ctx.db.select({ id: libraries.id }).from(libraries).all(),
+      ),
+    target: (id) => LibraryAccess.target(ctx, id),
+    scan: (folders) =>
+      io("scan library folders", () => scan(folders, { secret: ctx.secret })),
+    current: (id) => check("read library items", () => liveRows(ctx, id)),
+    reconcile: (id, scanned) =>
+      check("commit library catalog", () => reconcile(ctx, id, scanned)),
+  });
+
+const readItems = (ctx: CatalogContext, id: string, target: CatalogTarget) =>
+  catalog.items(id, target).pipe(Effect.provide(catalogLayer(ctx)));
+const refresh = (ctx: CatalogContext, id: string) =>
+  catalog.refreshLibrary(id).pipe(Effect.provide(catalogLayer(ctx)));
+
+function invalidate(changed: string) {
+  const relative = path
+    .relative(getDataRoot(), path.resolve(getDataRoot(), changed))
+    .split(path.sep)
+    .join("/");
+  if (relative.startsWith("..")) return false;
+  const touches = (key: string) =>
+    key
+      .split("\0")
+      .some(
+        (folder) =>
+          isWithinPath(folder, relative) || isWithinPath(relative, folder),
+      );
+
+  return catalog.invalidate(touches);
+}
+
+const dirty = (ctx: CatalogContext) =>
+  catalog.reconcileDirty().pipe(Effect.provide(catalogLayer(ctx)));
+const all = (ctx: CatalogContext) =>
+  catalog.reconcileAll().pipe(Effect.provide(catalogLayer(ctx)));
+
 export const LibraryCatalog = {
+  invalidate,
+  dirty,
+  all,
+  settleMs,
   scan,
-  reconcile,
+  reconcile: async (
+    ctx: Pick<LibraryContext, "db" | "now">,
+    id: string,
+    scanned: Extract<CatalogScan, { kind: "ok" }>,
+  ) => reconcile(ctx, id, scanned),
   versionOf,
   sourceOf,
   names,
-
-  /**
-   * The catalog of library `libraryId` over `target`, reconciled first when the disk may have
-   * changed since the last look. Files outside the target are tombstones: never listed,
-   * counted or dated into the library's change time.
-   */
-  async items(
-    ctx: Pick<LibraryContext, "db" | "now" | "drive" | "secret">,
-    libraryId: string,
-    target: CatalogTarget,
-  ) {
-    const cached = cache.get(libraryId);
-    const fresh =
-      cached &&
-      !cached.dirty &&
-      cached.folders === keyOf(target) &&
-      ctx.now() - cached.scannedAt < reconcileIntervalMs();
-    return (fresh ? cached : await refresh(ctx, libraryId, target)).result;
-  },
+  readItems,
+  refresh,
+  items: (ctx: CatalogContext, id: string, target: CatalogTarget) =>
+    runLibrary(readItems(ctx, id, target)),
 
   /**
    * A file or folder at `changed` (absolute, or relative to the data root) changed: libraries
@@ -614,31 +595,7 @@ export const LibraryCatalog = {
     ctx: Pick<LibraryContext, "db" | "now" | "drive" | "secret">,
     changed: string,
   ) {
-    const relative = path
-      .relative(getDataRoot(), path.resolve(getDataRoot(), changed))
-      .split(path.sep)
-      .join("/");
-    if (relative.startsWith("..")) return;
-    const touches = (key: string) =>
-      key
-        .split("\0")
-        .some(
-          (folder) =>
-            isWithinPath(folder, relative) || isWithinPath(relative, folder),
-        );
-    let marked = false;
-    const libraryIds = new Set([...cache.keys(), ...scanning.keys()]);
-    for (const libraryId of libraryIds) {
-      const entry = cache.get(libraryId);
-      const hit =
-        (entry !== undefined && touches(entry.folders)) ||
-        [...(scanning.get(libraryId) ?? [])].some(touches);
-      if (!hit) continue;
-      changes.set(libraryId, (changes.get(libraryId) ?? 0) + 1);
-      if (entry) entry.dirty = true;
-      marked = true;
-    }
-    if (!marked || settleTimer) return;
+    if (!invalidate(changed) || settleTimer) return;
     settleTimer = setTimeout(() => {
       settleTimer = null;
       void EventLoopStalls.track("library catalog update", () =>
@@ -652,44 +609,14 @@ export const LibraryCatalog = {
     settleTimer.unref?.();
   },
 
-  /** Reconcile library `libraryId` now, such as after its folders changed. */
-  async refreshLibrary(
-    ctx: Pick<LibraryContext, "db" | "now" | "drive" | "secret">,
-    libraryId: string,
-  ) {
-    return refresh(
-      ctx,
-      libraryId,
-      await LibraryAccess.targetOf(ctx, libraryId),
-    );
+  refreshLibrary: (ctx: CatalogContext, id: string) =>
+    runLibrary(refresh(ctx, id)),
+  forget(id: string) {
+    catalog.forget(id);
   },
-
-  /** Forget library `libraryId`'s cached scan, once it is deleted. */
-  forget(libraryId: string) {
-    cache.delete(libraryId);
-  },
-
-  /** Reconcile every library marked changed. */
-  async reconcileDirty(
-    ctx: Pick<LibraryContext, "db" | "now" | "drive" | "secret">,
-  ) {
-    for (const [libraryId, entry] of cache)
-      if (entry.dirty) await LibraryCatalog.refreshLibrary(ctx, libraryId);
-  },
-
-  /** Reconcile every library, as at startup and on the search index's reconcile interval. */
-  async reconcileAll(
-    ctx: Pick<LibraryContext, "db" | "now" | "drive" | "secret">,
-  ) {
-    const all = ctx.db.select({ id: libraries.id }).from(libraries).all();
-    for (const library of all)
-      await LibraryCatalog.refreshLibrary(ctx, library.id);
-  },
-
-  /** Wait for every reconcile under way. */
-  async whenIdle() {
-    await Promise.all([...inFlight.values()]);
-  },
+  reconcileDirty: (ctx: CatalogContext) => runLibrary(dirty(ctx)),
+  reconcileAll: (ctx: CatalogContext) => runLibrary(all(ctx)),
+  whenIdle: () => runLibrary(catalog.whenIdle()),
 
   /** Tests only: run `hooks` in every scan until the returned function restores the defaults. */
   useScanHooksForTest(hooks: Partial<ScanHooks>) {
@@ -702,9 +629,7 @@ export const LibraryCatalog = {
 
   /** Forget every cached scan, as a restart would. */
   resetForTest() {
-    cache.clear();
-    changes.clear();
-    if (settleTimer) clearTimeout(settleTimer);
-    settleTimer = null;
+    catalog.reset();
+    stopUpdates();
   },
 } as const;

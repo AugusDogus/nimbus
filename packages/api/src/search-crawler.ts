@@ -1,3 +1,12 @@
+import * as Effect from "effect/Effect";
+import type * as Semaphore from "effect/Semaphore";
+import type { DriveFailure } from "./contracts/drive";
+import type {
+  ReconcileReport,
+  UnreadableFolder,
+} from "./contracts/search-crawler";
+import { check, io } from "./implementation/drive";
+import * as Crawler from "./implementation/search-crawler";
 import {
   closeSync,
   constants,
@@ -12,6 +21,11 @@ import path from "node:path";
 import { DescriptorPath } from "./descriptor-path";
 import { isFsError } from "./safe-path";
 import type { SearchIndex } from "./search-index";
+
+export type {
+  ReconcileReport,
+  UnreadableFolder,
+} from "./contracts/search-crawler";
 
 /**
  * Names browsing hides because `safePath` refuses them (file-browser.ts):
@@ -46,9 +60,6 @@ type OpenFolder =
   | { type: "gone" }
   /** Unreadable for another reason (permissions, I/O): keep what was seen. */
   | { type: "unreadable"; code: string | null };
-
-/** A folder a crawl or pass could not read, relative to the root, and the error code why. */
-export type UnreadableFolder = { path: string; code: string | null };
 
 const errorCode = (error: unknown) =>
   error instanceof Error && "code" in error && typeof error.code === "string"
@@ -219,18 +230,6 @@ async function crawlInto(
 /** Runs one unit of index work so nothing else mutates the index meanwhile. */
 export type Serialize = <T>(work: () => Promise<T>) => Promise<T>;
 
-export type ReconcileReport = {
-  folders: number;
-  /** Folders listed in full; the others were unchanged, so only their files were stated. */
-  listed: number;
-  /** Folders that could not be read, so their previous contents were kept. */
-  unreadable: number;
-  /** Which folders could not be listed at all. */
-  unreadableFolders: UnreadableFolder[];
-  /** The longest time one folder held the index, a bound on the pause it caused. */
-  longestSliceMs: number;
-};
-
 /**
  * Bring a live index in line with the disk in place, folder by folder, as a
  * fresh crawl would build it: entries that appeared are added, ones that
@@ -248,102 +247,78 @@ export type ReconcileReport = {
  * a change queued meanwhile re-checks its path afterwards. A folder that cannot
  * be read for a reason other than having vanished keeps its previous contents.
  */
+export const reconcileEffect = (
+  index: SearchIndex,
+  root: string,
+  gate: Semaphore.Semaphore,
+  pass: number,
+) =>
+  Crawler.walk("", 0, pass, (report, directory, id, mode) =>
+    gate.withPermit(
+      Effect.uninterruptible(
+        io("reconcile indexed folder", () =>
+          visit(index, root, report, directory, id, mode),
+        ),
+      ),
+    ),
+  );
+
+export const fullListingEvery = Crawler.fullListingEvery;
+let passes = 0;
+
+const run = <A>(effect: Effect.Effect<A, DriveFailure>) =>
+  effect.pipe(
+    Effect.mapError(({ cause }) => cause),
+    Effect.runPromise,
+  );
+
 export const reconcile = (
   index: SearchIndex,
   root: string,
   serialize: Serialize,
-): Promise<ReconcileReport> => {
-  const turn = passes++ % fullListingEvery;
-  return reconcileFrom(
-    index,
-    root,
-    "",
-    0,
-    serialize,
-    false,
-    (id) => id % fullListingEvery === turn,
+) =>
+  run(
+    Crawler.walk("", 0, passes++, (report, directory, id, mode) =>
+      io("reconcile indexed folder", () =>
+        serialize(() => visit(index, root, report, directory, id, mode)),
+      ),
+    ),
   );
-};
 
-/**
- * Each pass lists one in this many unchanged folders in full anyway, taking turns by index id,
- * so every folder is listed again within this many passes. A recorded identity can mislead:
- * storage whose clock runs behind Nimbus's makes a fresh change look settled, and an entry
- * added in the same coarse timestamp tick leaves the change time as recorded. This bounds how
- * long such an entry can stay missing, for about 6% more listing per pass.
- */
-export const fullListingEvery = 16;
-let passes = 0;
-
-/**
- * `reconcile`, from the folder `relative` (index id `id`) down. With
- * `changedOnly`, a folder whose identity is the one recorded when it was
- * last listed is not listed again, though the folders in it are still
- * checked: it holds the same entries, while theirs may have changed.
- */
-async function reconcileFrom(
+/** The native listing and stat batch must finish before closing the descriptor. */
+async function visit(
   index: SearchIndex,
   root: string,
-  relative: string,
-  id: number,
-  serialize: Serialize,
-  changedOnly: boolean,
-  /** Unchanged folders to list in full anyway. */
-  listAnyway: (id: number) => boolean = () => false,
-): Promise<ReconcileReport> {
-  const report: ReconcileReport = {
-    folders: 0,
-    listed: 0,
-    unreadable: 0,
-    unreadableFolders: [],
-    longestSliceMs: 0,
-  };
-  const pending: [string, number][] = [[relative, id]];
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    const [directory, folderId] = next;
-    const subfolders = await serialize(async () => {
-      // Removed by a watcher change since it was queued.
-      if (!index.isFolder(folderId)) return [];
-      const folder = openFolder(root, directory);
-      if (folder.type === "gone") forget(index, folderId);
-      if (folder.type === "unreadable") {
-        report.unreadable++;
-        noteUnreadable(report.unreadableFolders, directory, folder.code);
-      }
-      if (folder.type !== "open") return [];
-      try {
-        const unchanged =
-          index.identityOf(folderId) === folder.identity &&
-          !listAnyway(folderId);
-        if (unchanged && changedOnly)
-          return index
-            .foldersIn(folderId)
-            .map((child): [string, number] => [
-              childPath(directory, child.name),
-              child.id,
-            ]);
-        if (unchanged)
-          return await restateFolder(
-            index,
-            report,
-            folder,
-            directory,
-            folderId,
-          );
-        return await reconcileFolder(
-          index,
-          report,
-          folder,
-          directory,
-          folderId,
-        );
-      } finally {
-        folder.close();
-      }
-    });
-    for (const subfolder of subfolders) pending.push(subfolder);
+  report: ReconcileReport,
+  directory: string,
+  folderId: number,
+  mode: "changed" | "full" | "stat",
+): Promise<[string, number][]> {
+  // Removed by a watcher change since it was queued.
+  if (!index.isFolder(folderId)) return [];
+  const folder = openFolder(root, directory);
+  if (folder.type === "gone") forget(index, folderId);
+  if (folder.type === "unreadable") {
+    report.unreadable++;
+    noteUnreadable(report.unreadableFolders, directory, folder.code);
   }
-  return report;
+  if (folder.type !== "open") return [];
+  try {
+    const unchanged =
+      index.identityOf(folderId) === folder.identity && mode !== "full";
+    if (unchanged && mode === "changed")
+      return index
+        .foldersIn(folderId)
+        .map((child): [string, number] => [
+          childPath(directory, child.name),
+          child.id,
+        ]);
+    if (unchanged)
+      return await restateFolder(index, report, folder, directory, folderId);
+    return await reconcileFolder(index, report, folder, directory, folderId);
+  } finally {
+    folder.close();
+  }
 }
 
 /**
@@ -506,16 +481,24 @@ export function indexedPath(root: string, absolute: string) {
 }
 
 /** Fill `index` from the disk; folders that could not be read are named in the result. */
-export async function crawl(
+export const crawlEffect = Effect.fn("SearchCrawler.crawl")(function* (
   index: SearchIndex,
   root: string,
   shouldStop: () => boolean = () => false,
 ) {
   const unreadableFolders: UnreadableFolder[] = [];
-  await crawlInto(index, root, "", 0, shouldStop, unreadableFolders);
-  index.compact();
+  yield* io("crawl drive", () =>
+    crawlInto(index, root, "", 0, shouldStop, unreadableFolders),
+  ).pipe(Effect.uninterruptible);
+  yield* check("compact search index", () => index.compact());
   return { unreadableFolders };
-}
+});
+
+export const crawl = (
+  index: SearchIndex,
+  root: string,
+  shouldStop?: () => boolean,
+) => run(crawlEffect(index, root, shouldStop));
 
 /**
  * Bring one path in line with the disk after a watcher event. A folder that
@@ -525,13 +508,45 @@ export async function crawl(
  * events were lost (moved out and back); folders whose identity shows no
  * change since they were last listed are not listed again.
  */
-export async function applyChange(
+export const applyChangeEffect = Effect.fn("SearchCrawler.change")(function* (
   index: SearchIndex,
   root: string,
   absolute: string,
 ) {
   const relative = indexedPath(root, absolute);
   if (relative === null) return;
+  const stats = yield* io("inspect changed path", () =>
+    changedEntry(index, root, relative),
+  );
+  if (!stats) return;
+  if (stats.isDirectory()) {
+    const id = index.add(relative, "dir");
+    if (id >= 0)
+      yield* Crawler.walk(
+        relative,
+        id,
+        "changed",
+        (report, directory, folder, mode) =>
+          io("index changed folder", () =>
+            visit(index, root, report, directory, folder, mode),
+          ),
+      );
+  } else if (stats.isFile()) index.add(relative, "file", stats.size);
+  else index.remove(relative);
+  index.maybeCompact();
+});
+
+export const applyChange = (
+  index: SearchIndex,
+  root: string,
+  absolute: string,
+) => run(applyChangeEffect(index, root, absolute));
+
+async function changedEntry(
+  index: SearchIndex,
+  root: string,
+  relative: string,
+) {
   // The path is stated through its folder, so a symlink above it is never followed.
   const slash = relative.lastIndexOf("/");
   const parent = openFolder(root, relative.slice(0, Math.max(0, slash)));
@@ -540,9 +555,8 @@ export async function applyChange(
     index.remove(relative);
     return;
   }
-  let stats;
   try {
-    stats = await lstat(path.join(parent.path, relative.slice(slash + 1)));
+    return await lstat(path.join(parent.path, relative.slice(slash + 1)));
   } catch (error) {
     // Kept as last seen when it exists but cannot be stated.
     if (isFsError(error, "ENOENT") || isFsError(error, "ENOTDIR"))
@@ -551,14 +565,4 @@ export async function applyChange(
   } finally {
     parent.close();
   }
-  if (stats.isDirectory()) {
-    // New, replaced, only known from changes inside it, or changed while
-    // events were lost: its folders are compared with the disk, and each
-    // one listed again unless it is unchanged since it was last listed.
-    const id = index.add(relative, "dir");
-    if (id >= 0)
-      await reconcileFrom(index, root, relative, id, (work) => work(), true);
-  } else if (stats.isFile()) index.add(relative, "file", stats.size);
-  else index.remove(relative);
-  index.maybeCompact();
 }

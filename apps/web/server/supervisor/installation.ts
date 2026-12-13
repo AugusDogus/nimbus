@@ -7,28 +7,56 @@
  * standard error and exits 1.
  */
 import { mkdir } from "node:fs/promises";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import { ServerFailure } from "../contracts/server";
 import { InstallationLock } from "../installation-lock";
 import { getConfigRoot } from "../storage-paths";
 
 const configRoot = getConfigRoot();
-await mkdir(configRoot, { recursive: true });
-const held = InstallationLock.acquire(configRoot);
-if (!held.ok) {
-  console.error(held.error.message);
+const log = (line: string) => console.warn(`[supervisor] ${line}`);
+const ready = () => {
+  console.info(JSON.stringify({ held: true }));
+  // A container stop signals the supervisor, which drains, exits and so closes this input.
+  process.on("SIGTERM", () => undefined);
+  process.on("SIGINT", () => undefined);
+};
+
+const hold = Effect.fn("Supervisor.holdInstallation")(function* () {
+  yield* Effect.tryPromise({
+    try: () => mkdir(configRoot, { recursive: true }),
+    catch: (cause) =>
+      new ServerFailure({
+        message: `Nimbus could not create the installation folder ${configRoot}. Check that the server user can write there.`,
+        cause,
+      }),
+  });
+  yield* InstallationLock.hold(configRoot);
+  yield* InstallationLock.awaitLeasesEffect(configRoot, { log }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ServerFailure({
+          message: `Nimbus did not start: ${cause.message}`,
+          cause,
+        }),
+    ),
+  );
+  ready();
+  // Nothing is ever sent. The end of the stream releases the lock.
+  yield* Effect.tryPromise({
+    try: () => new Response(Bun.stdin.stream()).arrayBuffer(),
+    catch: (cause) =>
+      new ServerFailure({
+        message:
+          "The installation helper lost its connection to the supervisor.",
+        cause,
+      }),
+  });
+}, Effect.scoped);
+
+const result = await Effect.runPromise(hold().pipe(Effect.result));
+if (Result.isFailure(result)) {
+  console.error(result.failure.message);
   process.exit(1);
 }
-const earlier = await InstallationLock.awaitLeases(configRoot, {
-  log: (line) => console.warn(`[supervisor] ${line}`),
-});
-if (!earlier.ok) {
-  console.error(`Nimbus did not start: ${earlier.error.message}`);
-  process.exit(1);
-}
-console.info(JSON.stringify({ held: true }));
-// A container stop signals the supervisor, which drains, exits and so closes this input.
-process.on("SIGTERM", () => undefined);
-process.on("SIGINT", () => undefined);
-// Nothing is ever sent; only the end matters.
-await new Response(Bun.stdin.stream()).arrayBuffer();
-held.value.release();
 process.exit(0);

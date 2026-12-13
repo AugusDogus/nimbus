@@ -1,14 +1,15 @@
 import { TRPCError } from "@trpc/server";
 import { getDataRoot } from "@nimbus/api/data-root";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { SearchFailure } from "./contracts/search";
 import * as SearchRequests from "./implementation/search-requests";
 import {
-  provideContentSearch,
+  provideContentIndex,
   type ContentSearchService,
 } from "@nimbus/api/content-search";
 import {
-  provideSearchService,
+  provideNameIndex,
   type SearchService,
 } from "@nimbus/api/search-service";
 import { contentIndexFile, contentVectorsFile } from "./content-index-bridge";
@@ -63,7 +64,8 @@ export function createSearchBridge(options: SearchBridgeOptions) {
     total: options.total ?? 64,
     rate: options.rate ?? { limit: 600, windowMs: 60_000 },
   });
-  const firstIndex = Promise.withResolvers<void>();
+  const firstIndex = Deferred.makeUnsafe<void>();
+  const indexedEffect = Deferred.await(firstIndex);
   let running: SearchWorkerPort | null = null;
   let stopped = false;
 
@@ -83,7 +85,7 @@ export function createSearchBridge(options: SearchBridgeOptions) {
       if (running !== worker) return;
       switch (message.type) {
         case "indexed":
-          firstIndex.resolve();
+          Deferred.doneUnsafe(firstIndex, Effect.void);
           console.info(
             `Nimbus search indexed ${message.entries} items in ${message.elapsedMs} ms (${message.reason})${message.longestPauseMs === null ? "" : `, longest pause ${message.longestPauseMs} ms`}.`,
           );
@@ -150,80 +152,84 @@ export function createSearchBridge(options: SearchBridgeOptions) {
         }),
   );
 
-  const service: SearchService = {
+  const names = {
     search: (request, { caller, signal }) =>
-      run(
-        requests.submit(port, {
+      requests.submit(port, {
+        caller,
+        signal,
+        duration,
+        timeout:
+          "Search took too long to answer. The index may still be starting; try again shortly.",
+        message: (id, deadline) => ({
+          type: "search",
+          id,
           caller,
-          signal,
-          duration,
-          timeout:
-            "Search took too long to answer. The index may still be starting; try again shortly.",
-          message: (id, deadline) => ({
-            type: "search",
-            id,
-            caller,
-            request: { ...request, deadline },
-          }),
-          read: (reply) => (reply.type === "result" ? reply.answer : undefined),
+          request: { ...request, deadline },
         }),
-      ),
-    usage: () =>
-      run(
-        requests.submit(port, {
-          duration: options.usageTimeoutMs ?? 120_000,
-          timeout:
-            "Storage usage is not available yet: the drive is still being indexed after startup. Try again in a minute.",
-          message: (id) => ({ type: "usage", id }),
-          read: (reply) => (reply.type === "usage" ? reply.bytes : undefined),
-        }),
-      ),
-  };
+        read: (reply) => (reply.type === "result" ? reply.answer : undefined),
+      }),
+    usage: requests.submit(port, {
+      duration: options.usageTimeoutMs ?? 120_000,
+      timeout:
+        "Storage usage is not available yet: the drive is still being indexed after startup. Try again in a minute.",
+      message: (id) => ({ type: "usage", id }),
+      read: (reply) => (reply.type === "usage" ? reply.bytes : undefined),
+    }),
+  } satisfies Parameters<typeof provideNameIndex>[0];
 
-  const contentService: ContentSearchService = {
+  const contents = {
     search: (request, { caller, signal }) =>
-      run(
-        requests.submit(port, {
+      requests.submit(port, {
+        caller,
+        signal,
+        duration,
+        timeout:
+          "Searching inside files took too long to answer. Try again shortly.",
+        message: (id, deadline) => ({
+          type: "content",
+          id,
           caller,
-          signal,
-          duration,
-          timeout:
-            "Searching inside files took too long to answer. Try again shortly.",
-          message: (id, deadline) => ({
-            type: "content",
-            id,
-            caller,
-            request: { ...request, deadline },
-          }),
-          read: (reply) =>
-            reply.type === "content" ? reply.answer : undefined,
+          request: { ...request, deadline },
         }),
-      ),
+        read: (reply) => (reply.type === "content" ? reply.answer : undefined),
+      }),
     snippets: (query, hits) =>
       hits.length === 0
-        ? Promise.resolve([])
-        : run(
-            requests.submit(port, {
-              duration,
-              timeout:
-                "Showing the text that matched took too long. Try again shortly.",
-              message: (id) => ({
-                type: "snippets",
-                id,
-                query,
-                hits: [...hits],
-              }),
-              read: (reply) =>
-                reply.type === "snippets" ? reply.snippets : undefined,
+        ? Effect.succeed([])
+        : requests.submit(port, {
+            duration,
+            timeout:
+              "Showing the text that matched took too long. Try again shortly.",
+            message: (id) => ({
+              type: "snippets",
+              id,
+              query,
+              hits: [...hits],
             }),
-          ),
-  };
+            read: (reply) =>
+              reply.type === "snippets" ? reply.snippets : undefined,
+          }),
+  } satisfies Parameters<typeof provideContentIndex>[0];
 
+  const service: SearchService = {
+    search: (request, options) => run(names.search(request, options)),
+    usage: () => run(names.usage),
+  };
+  const contentService: ContentSearchService = {
+    search: (request, options) => run(contents.search(request, options)),
+    snippets: (query, hits) => run(contents.snippets(query, hits)),
+  };
   return {
+    names,
+    contents,
     service,
     contentService,
+    startEffect: Effect.asVoid(port),
     start: () => void Effect.runSync(port),
-    indexed: firstIndex.promise,
+    indexedEffect,
+    get indexed() {
+      return Effect.runPromise(indexedEffect);
+    },
     stop() {
       stopped = true;
       if (running) close(running, unavailable);
@@ -252,16 +258,21 @@ const server = createSearchBridge({
  * Start the index and register it as the API's search service. `onUnreadable` hears of
  * folders it could not read.
  */
-export function ensureSearchIndex(
+export const startSearchIndex = Effect.fn("SearchBridge.start")(function* (
   onUnreadable: NonNullable<SearchBridgeOptions["unreadable"]> = () => {},
 ) {
   unreadableListener = onUnreadable;
-  server.start();
-  provideSearchService(server.service);
-  provideContentSearch(server.contentService);
-}
+  yield* server.startEffect;
+  provideNameIndex(server.names);
+  provideContentIndex(server.contents);
+});
+
+export const ensureSearchIndex = (
+  onUnreadable?: SearchBridgeOptions["unreadable"],
+) => Effect.runSync(startSearchIndex(onUnreadable));
 
 /** Resolves once the drive index has been built for the first time since startup. */
+export const searchIndexedEffect = server.indexedEffect;
 export const searchIndexed = () => server.indexed;
 
 /** End the drive index for good, as a draining server does. */

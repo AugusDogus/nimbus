@@ -1,36 +1,20 @@
 import { and, eq } from "drizzle-orm";
-import * as Schema from "effect/Schema";
-import { FileKind } from "@/lib/file-kind";
-import { bookmarks, type ListeningUpdate } from "./contracts/listening";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { check, driveError } from "@nimbus/api/drive-runtime";
+import {
+  Listening,
+  book,
+  progress,
+  update,
+  type Book,
+} from "./implementation/listening";
+import type { ListeningUpdate } from "./contracts/listening";
 import type { Database } from "./db";
 import { listening, fileIdentities } from "./db/schema";
-import { TRPCError } from "@trpc/server";
-import type { readableFile } from "@nimbus/api/versions-router";
 
-const decodeBookmarks = Schema.decodeUnknownSync(
-  Schema.fromJsonString(bookmarks),
-);
-
-/** Moves keep the identity but change ctime. Replacing the audio starts a fresh timeline. */
-function book(
-  target: Awaited<ReturnType<typeof readableFile>>,
-  userId: string,
-) {
-  if (FileKind.of(target.relative).type !== "audio")
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "Choose an audio file to save a listening position.",
-    });
-  return {
-    path: target.relative,
-    userId,
-    version: `${target.stats.size}:${target.stats.mtimeMs}`,
-  };
-}
-type Book = ReturnType<typeof book>;
-
-function load(db: Database, item: Book) {
-  const row = db
+function read(db: Database, item: Book) {
+  return db
     .select({ state: listening })
     .from(listening)
     .innerJoin(fileIdentities, eq(fileIdentities.id, listening.fileId))
@@ -41,26 +25,10 @@ function load(db: Database, item: Book) {
       ),
     )
     .get()?.state;
-  if (!row || row.version !== item.version)
-    return {
-      version: item.version,
-      revision: row?.revision ?? 0,
-      positionMs: 0,
-      speed: 100,
-      bookmarks: [],
-    };
-  return {
-    version: item.version,
-    revision: row.revision,
-    positionMs: row.positionMs,
-    speed: row.speed,
-    bookmarks: decodeBookmarks(row.bookmarks),
-  };
 }
 
 /** A tab left open on another device cannot silently overwrite newer progress or bookmarks. */
-function save(db: Database, item: Book, input: ListeningUpdate) {
-  if (input.version !== item.version) return null;
+function write(db: Database, item: Book, input: ListeningUpdate) {
   return db.transaction(
     (tx) => {
       tx.insert(fileIdentities)
@@ -105,4 +73,29 @@ function save(db: Database, item: Book, input: ListeningUpdate) {
     { behavior: "immediate" },
   );
 }
-export const ListeningStore = { book, load, save } as const;
+const store = (db: Database) =>
+  Listening.of({
+    read: (item) => check("load listening progress", () => read(db, item)),
+    write: (item, input) =>
+      check("save listening progress", () => write(db, item, input)),
+  });
+
+export const listeningLayer = (db: Database) =>
+  Layer.succeed(Listening, store(db));
+
+export const ListeningStore = {
+  book: (...args: Parameters<typeof book>) =>
+    book(...args).pipe(Effect.mapError(driveError), Effect.runSync),
+  load: (db: Database, item: Book) =>
+    progress(item).pipe(
+      Effect.provideService(Listening, store(db)),
+      Effect.mapError(driveError),
+      Effect.runSync,
+    ),
+  save: (db: Database, item: Book, input: ListeningUpdate) =>
+    update(item, input).pipe(
+      Effect.provideService(Listening, store(db)),
+      Effect.mapError(driveError),
+      Effect.runSync,
+    ),
+} as const;

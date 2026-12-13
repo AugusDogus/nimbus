@@ -10,9 +10,18 @@ import { VersionConflict } from "./contracts/versions";
 import type { Drive } from "./implementation/drive";
 import { driveLayer } from "./safe-path";
 
-export { DriveFailure, DriveRefusal } from "./contracts/drive";
-export { authorize } from "./implementation/access";
-export { io, check, existing, resolve } from "./implementation/drive";
+export { DriveFailure, DriveRefusal, PathError } from "./contracts/drive";
+export { authorize, authorizeAdmin } from "./implementation/access";
+export { driveLayer };
+export { readableFile } from "./implementation/versions";
+export {
+  Drive,
+  io,
+  check,
+  existing,
+  resolve,
+  entry,
+} from "./implementation/drive";
 
 const isDriveFailure = Schema.is(DriveFailure);
 const isVersionConflict = Schema.is(VersionConflict);

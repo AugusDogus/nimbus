@@ -1,7 +1,10 @@
 import path from "node:path";
-import type { DriveStore, ShareMode } from "@nimbus/api/drive-store";
-import { DriveFile } from "@nimbus/api/drive-file";
-import { safePath } from "@nimbus/api/file-operations";
+import * as Effect from "effect/Effect";
+import type { ShareMode } from "@nimbus/api/drive-store";
+import type { OpenedDriveFile } from "@nimbus/api/drive-file";
+import { DriveFailure, io } from "@nimbus/api/drive-runtime";
+import { view, type Authorization } from "./implementation/preview-views";
+import { previewRoute } from "./preview-route";
 import { ContentDisposition } from "@/server/content-disposition";
 import { EditLimits } from "@/lib/edit-limits";
 import { FileInspection } from "@/lib/file-inspection";
@@ -9,17 +12,14 @@ import { FileKind } from "@/lib/file-kind";
 import { FileSignature } from "@/lib/file-signature";
 import {
   ArchiveChanged,
-  ArchiveContents,
+  ArchiveContentsEffects,
   ArchiveEntryRefused,
   ArchiveReadFailed,
   ArchiveToolUnavailable,
 } from "@/server/archive-contents";
-import { DeadShareMessage } from "@/server/dead-share-message";
 import { FileVersion } from "@/server/file-version";
 import { httpError } from "@/server/http-error";
-import type { Authorized } from "@/server/pdf-pages-route";
-import { SharePolicy } from "@/server/share-policy";
-import { SqliteContents } from "@/server/sqlite-contents";
+import { SqliteContentsEffects } from "@/server/sqlite-contents";
 
 /**
  * What the inspect endpoints answer: `?path=` alone an archive's entries, `&bytes=<n>` a file's
@@ -116,18 +116,6 @@ function failure(request: Request, error: unknown) {
   return httpError(error);
 }
 
-/** Close the file's descriptor; a failure loses nothing of the visitor's, so it is logged. */
-async function release(handle: { close(): Promise<void> }) {
-  try {
-    await handle.close();
-  } catch (error) {
-    console.warn(
-      "Nimbus could not close a file it inspected. The file is unchanged; the descriptor is released when the process ends.",
-      error,
-    );
-  }
-}
-
 /**
  * Like a PDF's rendered pages, an inspection on a public link is a counted view: the first
  * one claims a download and proves it with the same cookie pages do, so more of it (more
@@ -135,45 +123,39 @@ async function release(handle: { close(): Promise<void> }) {
  * An entry is only ever served as part of a counted view, never as a free copy, and a
  * preview-only link never downloads one.
  */
-async function serve(
+const inspect = Effect.fn("InspectRoute.inspect")(function* (
   request: Request,
-  authorize: (url: URL) => Promise<Authorized | Response>,
-  store: Pick<DriveStore, "claimDownload" | "refundDownload">,
+  authorize: Authorization,
 ) {
-  try {
-    const url = new URL(request.url);
-    const wanted = target(url);
-    if (!wanted)
-      return json(
-        400,
-        `Ask for an archive's entries or a database's tables, one entry or table by name, or the first ${FileInspection.headSizes.join(" or ")} bytes.`,
-      );
-    const authorized = await authorize(url);
-    if (authorized instanceof Response) return authorized;
-    const { access, relative, share } = authorized;
-    access.require(relative, "read");
-    const name = path.basename(relative);
-    const kind = FileKind.of(name);
-    if (!reads(wanted, kind))
-      return json(415, "Only archives and databases have contents to list.");
-    if (wanted.type === "entry" && wanted.download && share?.mode === "view")
-      return json(
-        403,
-        "This link allows previews only. Ask the owner for a download link.",
-      );
-    const file = await DriveFile.openFile((await safePath(relative)).absolute);
-    // Null once the request left: it gets no answer, and a view claimed for it is given back.
-    let answer: Response | null;
-    let claimed = false;
-    try {
-      const version = FileVersion.of(file.stats);
-      const viewed =
-        share !== null &&
-        SharePolicy.continuesTransfer(request, share, relative, version);
+  const url = new URL(request.url);
+  const wanted = target(url);
+  if (!wanted)
+    return json(
+      400,
+      `Ask for an archive's entries or a database's tables, one entry or table by name, or the first ${FileInspection.headSizes.join(" or ")} bytes.`,
+    );
+  const authorized = yield* authorize(url);
+  if (authorized instanceof Response) return authorized;
+  const { relative, share } = authorized;
+  const name = path.basename(relative);
+  const kind = FileKind.of(name);
+  return yield* view(
+    request,
+    authorized,
+    () => {
+      if (!reads(wanted, kind))
+        return json(415, "Only archives and databases have contents to list.");
+      if (wanted.type === "entry" && wanted.download && share?.mode === "view")
+        return json(
+          403,
+          "This link allows previews only. Ask the owner for a download link.",
+        );
+      return null;
+    },
+    ({ file, charge }) => {
       if (
-        (wanted.type === "entry" || wanted.type === "table") &&
-        share !== null &&
-        !viewed
+        charge !== "none" &&
+        (wanted.type === "entry" || wanted.type === "table")
       )
         return json(
           403,
@@ -181,48 +163,22 @@ async function serve(
             ? "Reload the page to open files in this archive."
             : "Reload the page to open tables in this database.",
         );
-      if (share !== null && !viewed) {
-        if (SharePolicy.availability(share, Date.now()).kind === "exhausted")
-          return json(404, DeadShareMessage.exhausted);
-        // Atomic, like a download: of two views for the last one, only one claims it.
-        if (!(await store.claimDownload(share.id)))
-          return json(404, DeadShareMessage.exhausted);
-        claimed = true;
-      }
-      try {
-        answer = await respond(request, wanted, file, name, kind, share?.mode);
-      } catch (error) {
-        answer = aborted(error) ? null : failure(request, error);
-      }
-    } finally {
-      await release(file.handle);
-    }
-    if (answer === null || request.signal.aborted) {
-      if (claimed && share !== null) await store.refundDownload(share.id);
-      return new Response(null, { status: 499 });
-    }
-    if (claimed && share !== null) {
-      if (answer.ok)
-        SharePolicy.allowPagesView(
-          request,
-          answer,
-          share,
-          relative,
-          FileVersion.of(file.stats),
-        );
-      else await store.refundDownload(share.id);
-    }
-    return answer;
-  } catch (error) {
-    if (aborted(error)) return new Response(null, { status: 499 });
-    return httpError(error);
-  }
-}
+      return respond(request, wanted, file, name, kind, share?.mode).pipe(
+        Effect.catch((error) =>
+          aborted(error.cause)
+            ? error
+            : Effect.sync(() => failure(request, error.cause)),
+        ),
+      );
+    },
+    json,
+  );
+});
 
-async function respond(
+const respond = Effect.fn("InspectRoute.respond")(function* (
   request: Request,
   wanted: Target,
-  file: Awaited<ReturnType<typeof DriveFile.openFile>>,
+  file: OpenedDriveFile,
   name: string,
   kind: FileKind,
   mode: ShareMode | undefined,
@@ -236,11 +192,21 @@ async function respond(
         file.stats.size,
       ),
     );
-    const { bytesRead } = await file.handle.read(buffer, 0, buffer.length, 0);
-    if (FileVersion.of(file.stats) !== FileVersion.of(await file.handle.stat()))
-      throw new ArchiveChanged(
-        "The file changed while it was read. Reload to see the current version.",
-      );
+    const { bytesRead } = yield* io("read file header", () =>
+      file.handle.read(buffer, 0, buffer.length, 0),
+    );
+    if (
+      FileVersion.of(file.stats) !==
+      FileVersion.of(
+        yield* io("verify inspected file", () => file.handle.stat()),
+      )
+    )
+      return yield* new DriveFailure({
+        operation: "verify inspected file",
+        cause: new ArchiveChanged(
+          "The file changed while it was read. Reload to see the current version.",
+        ),
+      });
     return Response.json(
       {
         type: "bytes",
@@ -264,11 +230,15 @@ async function respond(
       wanted.type === "table"
         ? ({
             type: "table",
-            rows: await SqliteContents.rows(file, wanted.name, request.signal),
+            rows: yield* SqliteContentsEffects.rows(
+              file,
+              wanted.name,
+              request.signal,
+            ),
           } satisfies FileInspection)
         : ({
             type: "database",
-            listing: await SqliteContents.tables(file, request.signal),
+            listing: yield* SqliteContentsEffects.tables(file, request.signal),
           } satisfies FileInspection),
       { headers },
     );
@@ -278,7 +248,7 @@ async function respond(
     return Response.json(
       {
         type: "archive",
-        listing: await ArchiveContents.list(
+        listing: yield* ArchiveContentsEffects.list(
           file,
           name,
           kind.format,
@@ -288,7 +258,7 @@ async function respond(
       } satisfies FileInspection,
       { headers },
     );
-  const compressed = await ArchiveContents.single(
+  const compressed = yield* ArchiveContentsEffects.single(
     file,
     name,
     kind.format,
@@ -306,13 +276,17 @@ async function respond(
       : null;
   const { bytes, complete } =
     compressed === null
-      ? await ArchiveContents.entry(
+      ? yield* ArchiveContentsEffects.entry(
           file,
           wanted.name,
           request.signal,
           firstBytes,
         )
-      : await ArchiveContents.decompress(file, request.signal, firstBytes);
+      : yield* ArchiveContentsEffects.decompress(
+          file,
+          request.signal,
+          firstBytes,
+        );
   if (
     inline !== null &&
     FileKind.sniff(FileKind.of(entryName), bytes) === FileKind.notText
@@ -336,10 +310,10 @@ async function respond(
       ),
     },
   });
-}
+});
 
 /**
  * The inspect routes, apart from how a request is authorized and which store counts a public
  * link's downloads, so they run in tests without the server's database.
  */
-export const InspectRoute = { serve } as const;
+export const InspectRoute = previewRoute(inspect);

@@ -1,3 +1,6 @@
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+
 /**
  * Stalls of this process's event loop: while it is blocked, every request and every stream this
  * server sends waits, a film included. A timer that should fire every `intervalMs` notices when
@@ -74,7 +77,32 @@ function causeOf(from: number, to: number): StallCause {
 
 const iso = (epoch: number) => new Date(epoch).toISOString();
 
+// Fork immediately to time the synchronous work before the first suspension, as track does
+// for a Promise. Keep the label until the child settles, including on interruption.
+const trackEffect = Effect.fn("EventLoopStalls.track")(function* <A, E, R>(
+  label: string,
+  work: Effect.Effect<A, E, R>,
+) {
+  const id = nextJob++;
+  return yield* Effect.acquireUseRelease(
+    Effect.sync(() => {
+      inProgress.set(id, label);
+      return clock.now();
+    }),
+    Effect.fnUntraced(function* (startedAt) {
+      const fiber = yield* Effect.forkChild(work, {
+        startImmediately: true,
+        uninterruptible: "inherit",
+      });
+      remember({ label, startedAt, endedAt: clock.now() });
+      return yield* Fiber.join(fiber);
+    }),
+    () => Effect.sync(() => inProgress.delete(id)),
+  );
+});
+
 export const EventLoopStalls = {
+  trackEffect,
   /**
    * Run background job `label`. Its synchronous part is timed, and the job counts as in
    * progress until it returns or, for a promise, settles.

@@ -12,6 +12,10 @@
  * once every worker has let go of it, so the workers can share one scratch
  * space instead of each keeping its own.
  */
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import type { DriveFailure } from "./contracts/drive";
+import { check } from "./implementation/drive";
 import type { SearchIndex, SearchRequest, SearchResult } from "./search-index";
 import {
   ScanCounts,
@@ -76,10 +80,9 @@ type Running = {
   limit: number;
   plan: ScanPlan;
   scratch: ScanScratch;
-  /** Null once the caller has its outcome; the workers may still be finishing. */
-  resolve: ((outcome: ScanOutcome) => void) | null;
-  /** Called when the last worker reports. */
-  drained: () => void;
+  /** The caller may already have its outcome while workers are still finishing. */
+  result: Deferred.Deferred<ScanOutcome>;
+  drained: Deferred.Deferred<void>;
 };
 
 /** Merge the workers' best ranks into one sorted list of at most `limit`. */
@@ -102,7 +105,14 @@ function merge(parts: CompactRanks[], limit: number): CompactRanks {
   return { best: best.subarray(0, limit), total, counts };
 }
 
-export function createScanPool(spawn: () => Worker, size: number) {
+export type ScanWorkerPort = {
+  postMessage(message: ScanWorkerInbound): void;
+  terminate(): void;
+  onmessage: ((event: MessageEvent<ScanWorkerOutbound>) => void) | null;
+  onerror: ((event: ErrorEvent) => void) | null;
+};
+
+export function createScanPool(spawn: () => ScanWorkerPort, size: number) {
   const workers = Array.from({ length: size }, spawn);
   const control = new Int32Array(new SharedArrayBuffer(4));
   let published: {
@@ -113,26 +123,23 @@ export function createScanPool(spawn: () => Worker, size: number) {
   let nextGeneration = 1;
   let nextJob = 1;
   let running: Running | null = null;
-  /** Resolves when the running job's workers have all reported. */
-  let idle = Promise.resolve();
   let broken: string | null = null;
 
-  const post = (worker: Worker, message: ScanWorkerInbound) =>
+  const post = (worker: ScanWorkerPort, message: ScanWorkerInbound) =>
     worker.postMessage(message);
 
   /** Give the caller its outcome now; the job stays until its workers drain. */
   const settle = (job: Running, outcome: ScanOutcome) => {
-    const resolve = job.resolve;
-    job.resolve = null;
-    resolve?.(outcome);
+    Deferred.doneUnsafe(job.result, Effect.succeed(outcome));
   };
 
   const reported = (job: Running) => {
     if (--job.waiting > 0) return;
     ScanScratch.clearBoosts(job.scratch, job.plan);
     if (running === job) running = null;
-    settle(job, { ok: true, ranks: merge(job.parts, job.limit) });
-    job.drained();
+    if (!Deferred.isDoneUnsafe(job.result))
+      settle(job, { ok: true, ranks: merge(job.parts, job.limit) });
+    Deferred.doneUnsafe(job.drained, Effect.void);
   };
 
   for (const worker of workers) {
@@ -147,16 +154,18 @@ export function createScanPool(spawn: () => Worker, size: number) {
       else job.parts.push(message.ranks);
       reported(job);
     };
-    worker.onerror = (event) => {
-      broken = `A search scan worker stopped: ${event.message}`;
-      const job = running;
-      if (!job) return;
-      // A dead worker never reports; release the job without it.
-      settle(job, { ok: false, reason: "failed", message: broken });
-      ScanScratch.clearBoosts(job.scratch, job.plan);
-      running = null;
-      job.drained();
-    };
+    worker.onerror = (event) =>
+      failPool(`A search scan worker stopped: ${event.message}`);
+  }
+
+  function failPool(message: string) {
+    broken = message;
+    Atomics.store(control, 0, 0);
+    const job = running;
+    if (!job) return;
+    running = null;
+    settle(job, { ok: false, reason: "failed", message });
+    Deferred.doneUnsafe(job.drained, Effect.void);
   }
 
   /** `layout` as the workers know it, sending it to them first if needed. */
@@ -183,83 +192,109 @@ export function createScanPool(spawn: () => Worker, size: number) {
     if (running) settle(running, { ok: false, reason: "stopped" });
   };
 
+  function dispatch(
+    job: number,
+    layout: SearchLayout,
+    plan: ScanPlan,
+    limit: number,
+  ) {
+    const { generation, scratch } = publish(layout);
+    const groups = splitRanges(layout, plan.ranges, workers.length);
+    if (groups.length === 0)
+      return Effect.succeed<ScanOutcome>({
+        ok: true,
+        ranks: {
+          best: new Float64Array(0),
+          total: 0,
+          counts: ScanCounts.none(plan.terms.length),
+        },
+      });
+    ScanScratch.setBoosts(scratch, plan);
+    Atomics.store(control, 0, job);
+    const result = Deferred.makeUnsafe<ScanOutcome>();
+    running = {
+      job,
+      waiting: groups.length,
+      parts: [],
+      limit,
+      plan,
+      scratch,
+      result,
+      drained: Deferred.makeUnsafe<void>(),
+    };
+    groups.forEach((ranges, index) => {
+      const worker = workers[index];
+      if (worker)
+        post(worker, {
+          type: "scan",
+          job,
+          generation,
+          plan: { ...plan, ranges },
+          limit,
+          control,
+        });
+    });
+    return Deferred.await(result);
+  }
+
+  const scanEffect = Effect.fn("SearchPool.scan")(function* (
+    layout: SearchLayout,
+    plan: ScanPlan,
+    limit: number,
+  ): Effect.fn.Return<ScanOutcome, DriveFailure> {
+    if (!isShared(layout))
+      return {
+        ok: false,
+        reason: "failed",
+        message:
+          "The index layout is not on shared memory, so scan workers cannot read it.",
+      };
+    stopRunning();
+    const job = nextJob++;
+    while (running) {
+      yield* Deferred.await(running.drained);
+      if (nextJob !== job + 1) return { ok: false, reason: "stopped" };
+    }
+    if (broken !== null)
+      return { ok: false, reason: "failed", message: broken };
+    const wait = yield* check("dispatch search scan", () =>
+      dispatch(job, layout, plan, limit),
+    ).pipe(
+      Effect.tapError(() =>
+        Effect.sync(() =>
+          failPool("A scan worker could not receive its request."),
+        ),
+      ),
+    );
+    return yield* wait.pipe(
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          if (running?.job === job) stopRunning();
+        }),
+      ),
+    );
+  });
+
+  const stop = () => {
+    nextJob++;
+    stopRunning();
+  };
+
   return {
     size,
-
-    /**
-     * Scan `plan` over `layout` across the workers, keeping the best `limit`
-     * ranks. Stops a scan still running and waits for its workers. Fails, as
-     * a value, if a worker died; the caller scans on its own thread instead.
-     */
-    async scan(
-      layout: SearchLayout,
-      plan: ScanPlan,
-      limit: number,
-    ): Promise<ScanOutcome> {
-      if (!isShared(layout))
-        return {
-          ok: false,
-          reason: "failed",
-          message:
-            "The index layout is not on shared memory, so scan workers cannot read it.",
-        };
-      stopRunning();
-      const job = nextJob++;
-      // Later scans queue here; only the newest proceeds.
-      while (running) {
-        await idle;
-        if (nextJob !== job + 1) return { ok: false, reason: "stopped" };
-      }
-      if (broken !== null)
-        return { ok: false, reason: "failed", message: broken };
-      const { generation, scratch } = publish(layout);
-      const groups = splitRanges(layout, plan.ranges, workers.length);
-      if (groups.length === 0)
-        return {
-          ok: true,
-          ranks: {
-            best: new Float64Array(0),
-            total: 0,
-            counts: ScanCounts.none(plan.terms.length),
-          },
-        };
-      ScanScratch.setBoosts(scratch, plan);
-      Atomics.store(control, 0, job);
-      let drained = () => {};
-      idle = new Promise<void>((resolve) => {
-        drained = resolve;
-      });
-      return new Promise<ScanOutcome>((resolve) => {
-        running = {
-          job,
-          waiting: groups.length,
-          parts: [],
-          limit,
-          plan,
-          scratch,
-          resolve,
-          drained,
-        };
-        groups.forEach((ranges, index) => {
-          const worker = workers[index];
-          if (worker)
-            post(worker, {
-              type: "scan",
-              job,
-              generation,
-              plan: { ...plan, ranges },
-              limit,
-              control,
-            });
-        });
-      });
-    },
+    scanEffect,
+    scan: (layout: SearchLayout, plan: ScanPlan, limit: number) =>
+      scanEffect(layout, plan, limit).pipe(
+        Effect.mapError(({ cause }) => cause),
+        Effect.runPromise,
+      ),
 
     /** End the running scan, if any; its promise resolves as stopped. */
-    stop: stopRunning,
+    stop,
 
     close() {
-      stopRunning();
+      stop();
+      failPool("The search scan pool has closed.");
       for (const worker of workers) worker.terminate();
     },
   };
@@ -279,18 +314,20 @@ export const POOL_MIN_BYTES = 4 * 1024 * 1024;
  * answer is computed again here from its current state, so results never mix
  * two versions of the tree. Null when the scan was stopped for a newer one.
  */
-export async function searchWithPool(
+export const searchWithPoolEffect = Effect.fn("SearchPool.search")(function* (
   /** The index to search; read again after the scan, as a rebuild may replace it. */
   current: () => SearchIndex,
   request: SearchRequest,
   pool: ScanPool | null,
   minBytes = POOL_MIN_BYTES,
-): Promise<SearchResult | null> {
+) {
   const index = current();
   const before = index.changes;
-  let prepared = index.prepareSearch(request);
+  let prepared = yield* check("plan search", () =>
+    index.prepareSearch(request),
+  );
   while (!prepared.done) {
-    const { layout, plan, limit, translate, stopped } = prepared;
+    const { layout, plan, limit, translate, stopped, finish } = prepared;
     // A cursor from the previous layout filters in a way workers cannot.
     if (
       !pool ||
@@ -298,17 +335,30 @@ export async function searchWithPool(
       scanBytes(layout, plan) < minBytes ||
       !isShared(layout)
     ) {
-      prepared = prepared.finish(
-        index.scanHere(layout, plan, limit, translate, stopped),
+      prepared = yield* check("scan index", () =>
+        finish(index.scanHere(layout, plan, limit, translate, stopped)),
       );
       continue;
     }
-    const outcome = await pool.scan(layout, plan, limit);
+    const outcome = yield* pool.scanEffect(layout, plan, limit);
     if (!outcome.ok && outcome.reason === "stopped") return null;
     const now = current();
     if (!outcome.ok || now !== index || index.changes !== before)
-      return now.search(request);
-    prepared = prepared.finish(outcome.ranks);
+      return yield* check("repeat search after index change", () =>
+        now.search(request),
+      );
+    prepared = yield* check("rank matching names", () => finish(outcome.ranks));
   }
   return prepared.done;
-}
+});
+
+export const searchWithPool = (
+  current: () => SearchIndex,
+  request: SearchRequest,
+  pool: ScanPool | null,
+  minBytes = POOL_MIN_BYTES,
+): Promise<SearchResult | null> =>
+  searchWithPoolEffect(current, request, pool, minBytes).pipe(
+    Effect.mapError(({ cause }) => cause),
+    Effect.runPromise,
+  );

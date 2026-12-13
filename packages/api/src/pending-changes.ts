@@ -1,12 +1,13 @@
+import type { DriveFailure } from "./contracts/drive";
 import * as Effect from "effect/Effect";
 import * as Changes from "./implementation/changes";
-import { io } from "./implementation/drive";
+import { check, io } from "./implementation/drive";
 import type { BigIntStats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import type { DriveStore, PendingChange } from "./drive-store";
 import { isFsError } from "./safe-path";
-import { FileMutations } from "./file-mutations";
+import { FileMutations, withScopes } from "./file-mutations";
 import { covers, type HeldScope } from "./path-locks";
 
 /**
@@ -94,10 +95,7 @@ function recoverOne(
   return Changes.recover(store, change, {
     identity: (relative) => read(path.join(dataRoot, relative)),
     trashIdentity: (id) => read(trashedAt(dataRoot, id)),
-  }).pipe(
-    Effect.mapError((error) => error.cause),
-    Effect.runPromise,
-  );
+  });
 }
 
 /**
@@ -105,36 +103,41 @@ function recoverOne(
  * running on the installation (see InstallationLock), so every change belongs to a process that
  * has died. Run before serving any request.
  */
-async function recover(
+const pending = (store: DriveStore) =>
+  io("read recovery journal", () => store.listPendingChanges());
+
+const recoverEffect = Effect.fn("Recovery.recover")(function* (
   store: DriveStore,
   dataRoot: string,
   stat: StatAt = statAt,
-): Promise<Recovery[]> {
+) {
   const recovered: Recovery[] = [];
-  for (const change of await store.listPendingChanges())
+  for (const change of yield* pending(store))
     recovered.push({
       change,
-      outcome: await recoverOne(store, dataRoot, change, stat),
+      outcome: yield* recoverOne(store, dataRoot, change, stat),
     });
   return recovered;
-}
+});
 
-/** The scopes the change held while it ran, and recovering it holds again. */
-async function scopesOf(
+const trashRecord = (store: DriveStore, id: string) =>
+  io("read trash recovery record", () => store.getTrash(id));
+
+const scopesOf = Effect.fn("Recovery.scopesOf")(function* (
   store: DriveStore,
   change: PendingChange,
-): Promise<[HeldScope, ...HeldScope[]]> {
+): Effect.fn.Return<[HeldScope, ...HeldScope[]], DriveFailure> {
   if (change.kind === "move")
     return [
       FileMutations.driveScope(change.from),
       FileMutations.driveScope(change.to),
     ];
-  const item = await store.getTrash(change.trashId);
+  const item = yield* trashRecord(store, change.trashId);
   return [
     FileMutations.trashScope(change.trashId),
     ...(item ? [FileMutations.driveScope(item.path)] : []),
   ];
-}
+});
 
 /** One grant of what a dead server process held, as the supervisor fences it. */
 export type FenceGrant = { grant: number; scopes: HeldScope[] };
@@ -147,13 +150,16 @@ export type RecoveryFailure = {
 };
 
 /** The path a change is about, for an operator to check. */
-async function pathOf(store: DriveStore, change: PendingChange) {
+const pathOfEffect = Effect.fn("Recovery.pathOf")(function* (
+  store: DriveStore,
+  change: PendingChange,
+) {
   if (change.kind === "move") return change.from;
   return (
-    (await store.getTrash(change.trashId))?.path ??
+    (yield* trashRecord(store, change.trashId))?.path ??
     `.nimbus/trash/${change.trashId}`
   );
-}
+});
 
 /**
  * Finish or undo the changes server process `owner` left when it died, while other servers keep
@@ -166,38 +172,44 @@ async function pathOf(store: DriveStore, change: PendingChange) {
  * skipped if it was settled meanwhile. A change that fails is reported, not thrown, and its
  * grant stays fenced; the caller tries again.
  */
-async function recoverOwned(
+const recoverOwnedEffect = Effect.fn("Recovery.recoverOwned")(function* (
   store: DriveStore,
   dataRoot: string,
   owner: string,
   fence: readonly FenceGrant[],
   release: (grant: number) => void,
   stat: StatAt = statAt,
-): Promise<{ recovered: Recovery[]; failed: RecoveryFailure[] }> {
+) {
   const recovered: Recovery[] = [];
   const failed: RecoveryFailure[] = [];
   /** Settle change `id` if it is still this owner's; false when it failed. */
-  const settle = async (id: string) => {
-    const change = await store.getPendingChange(id);
+  const settle = Effect.fn("Recovery.settle")(function* (id: string) {
+    const change = yield* io("reread pending change", () =>
+      store.getPendingChange(id),
+    );
     if (change?.owner !== owner) return true;
-    try {
-      recovered.push({
-        change,
-        outcome: await recoverOne(store, dataRoot, change, stat),
-      });
-      return true;
-    } catch (error) {
-      failed.push({ change, path: await pathOf(store, change), error });
-      return false;
-    }
-  };
+    return yield* recoverOne(store, dataRoot, change, stat).pipe(
+      Effect.matchEffect({
+        onSuccess: (outcome) =>
+          Effect.sync(() => {
+            recovered.push({ change, outcome });
+            return true;
+          }),
+        onFailure: (error) =>
+          Effect.map(pathOfEffect(store, change), (path) => {
+            failed.push({ change, path, error: error.cause });
+            return false;
+          }),
+      }),
+    );
+  });
   const byGrant = new Map<number, PendingChange[]>(
     fence.map((held) => [held.grant, []]),
   );
   const outside: PendingChange[] = [];
-  for (const change of await store.listPendingChanges()) {
+  for (const change of yield* pending(store)) {
     if (change.owner !== owner) continue;
-    const needed = await scopesOf(store, change);
+    const needed = yield* scopesOf(store, change);
     const holder = fence.find((held) =>
       needed.every((scope) => held.scopes.some((one) => covers(one, scope))),
     );
@@ -207,34 +219,42 @@ async function recoverOwned(
   for (const [grant, changes] of byGrant) {
     let settled = true;
     for (const change of changes)
-      settled = (await settle(change.id)) && settled;
+      settled = (yield* settle(change.id)) && settled;
     // Only once everything inside it is settled: a failure keeps this grant up.
-    if (settled) release(grant);
+    if (settled) yield* check("release recovered grant", () => release(grant));
   }
   for (const change of outside)
-    await FileMutations.holdScopes(await scopesOf(store, change), () =>
-      settle(change.id),
-    );
+    yield* withScopes(yield* scopesOf(store, change), settle(change.id));
   return { recovered, failed };
-}
+});
 
-/** Whether a change to trash item `trashId` was interrupted and could not be settled. */
-async function blocksRestore(store: DriveStore, trashId: string) {
-  return (await store.listPendingChanges()).some(
-    (change) => change.kind !== "move" && change.trashId === trashId,
+const blocksRestoreEffect = (store: DriveStore, trashId: string) =>
+  Effect.map(pending(store), (changes) =>
+    changes.some(
+      (change) => change.kind !== "move" && change.trashId === trashId,
+    ),
   );
-}
 
-/** Forget the unsettled changes of a trash item that is being deleted for good. */
-async function forgetTrashItem(
+const forgetTrashItemEffect = (
   store: Pick<DriveStore, "removePendingChange">,
   trashId: string,
-) {
-  await Promise.all([
-    store.removePendingChange(trashMarker(trashId)),
-    store.removePendingChange(restoreMarker(trashId)),
-  ]);
-}
+) =>
+  Effect.forEach(
+    [trashMarker(trashId), restoreMarker(trashId)],
+    (id) =>
+      io("remove trash journal entry", () => store.removePendingChange(id)),
+    { concurrency: 2, discard: true },
+  );
+
+const adapter =
+  <T extends unknown[], A>(
+    operation: (...args: T) => Effect.Effect<A, DriveFailure>,
+  ) =>
+  (...args: T) =>
+    operation(...args).pipe(
+      Effect.mapError((error) => error.cause),
+      Effect.runPromise,
+    );
 
 /** One line per recovered change, for the server log. */
 function describe({ change, outcome }: Recovery) {
@@ -254,12 +274,17 @@ function describe({ change, outcome }: Recovery) {
 
 export const PendingChanges = {
   identityAt,
-  blocksRestore,
-  forgetTrashItem,
+  blocksRestoreEffect,
+  blocksRestore: adapter(blocksRestoreEffect),
+  forgetTrashItemEffect,
+  forgetTrashItem: adapter(forgetTrashItemEffect),
   trashMarker,
   restoreMarker,
-  recover,
-  recoverOwned,
-  pathOf,
+  recoverEffect,
+  recover: adapter(recoverEffect),
+  recoverOwnedEffect,
+  recoverOwned: adapter(recoverOwnedEffect),
+  pathOfEffect,
+  pathOf: adapter(pathOfEffect),
   describe,
 } as const;
