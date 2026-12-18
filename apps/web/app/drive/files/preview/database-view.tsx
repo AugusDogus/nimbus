@@ -189,10 +189,10 @@ export default function DatabaseView({ url }: { url: string }) {
   const endpoint = FileInspection.endpoint(url);
   const contents = useQuery({
     queryKey: ["inspect", "database", endpoint],
-    queryFn: ({ signal }) =>
+    queryFn: () =>
       endpoint === null
         ? Promise.reject(new Error("This database cannot be read here."))
-        : FileInspection.archive(endpoint, signal),
+        : FileInspection.archive(endpoint),
     staleTime: 0,
     gcTime: 0,
   });

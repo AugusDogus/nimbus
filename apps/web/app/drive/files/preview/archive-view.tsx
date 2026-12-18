@@ -448,10 +448,10 @@ export default function ArchiveView({ url }: { url: string }) {
   const endpoint = FileInspection.endpoint(url);
   const contents = useQuery({
     queryKey: ["inspect", "archive", endpoint],
-    queryFn: ({ signal }) =>
+    queryFn: () =>
       endpoint === null
         ? Promise.reject(new Error("This archive cannot be read here."))
-        : FileInspection.archive(endpoint, signal),
+        : FileInspection.archive(endpoint),
     staleTime: 0,
     gcTime: 0,
   });

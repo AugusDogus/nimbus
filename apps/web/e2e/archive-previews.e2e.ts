@@ -171,9 +171,17 @@ test("public links list archives and show bytes, preview-only links without down
       expiresAt: null,
       maxDownloads: 1,
     });
+    // The page asks once for the link's one counted view: a second ask, even after the first
+    // was cancelled, could find it used up.
+    const asked: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes(`/api/share/${program.token}/inspect`))
+        asked.push(request.url());
+    });
     await page.goto(`/s/${program.token}`);
     await expect(page.getByText("Windows executable")).toBeVisible();
     await expect(page.getByLabel("Hex view")).toContainText("4d 5a");
+    expect(asked).toHaveLength(1);
     // The hex view was the link's one counted view; the file itself continues it.
     const [download] = await Promise.all([
       page.waitForEvent("download"),

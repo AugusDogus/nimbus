@@ -209,14 +209,19 @@ export const FileInspection = {
   endpoint,
   /** An inspect endpoint's answer, checked. */
   parse,
-  /** An archive's entries or a database's tables, from the inspect endpoint `url`. */
-  archive: (url: string, signal?: AbortSignal) => load(url, signal),
+  /**
+   * An archive's entries or a database's tables, from the inspect endpoint `url`. On a public
+   * link this request is the counted view, so it takes no abort signal: a query that does not
+   * read one keeps its request going when its view unmounts, and a view mounted again, as
+   * React's StrictMode does in development, waits for that request instead of sending another
+   * that could find the link's views used up.
+   */
+  archive: (url: string) => load(url),
   /** The first rows of a database's table `table`, from the inspect endpoint `url`. */
   table: (url: string, table: string, signal?: AbortSignal) =>
     load(`${url}&${new URLSearchParams({ table })}`, signal),
-  /** The first `bytes` of a file, from the inspect endpoint `url`. */
-  head: (url: string, bytes: HeadSize, signal?: AbortSignal) =>
-    load(`${url}&bytes=${bytes}`, signal),
+  /** The first `bytes` of a file, from the inspect endpoint `url`; a counted view, as `archive`. */
+  head: (url: string, bytes: HeadSize) => load(`${url}&bytes=${bytes}`),
   /** One entry of an archive, shown inline, or as a download with `download`. */
   entryUrl: (url: string, entry: string, download = false) =>
     `${url}&${new URLSearchParams({ entry, ...(download ? { download: "1" } : {}) })}`,

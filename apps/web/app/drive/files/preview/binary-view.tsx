@@ -57,10 +57,10 @@ export default function BinaryView({
   const narrow = Device.useNarrow();
   const head = useQuery({
     queryKey: ["inspect", "head", endpoint, bytes],
-    queryFn: ({ signal }) =>
+    queryFn: () =>
       endpoint === null
         ? Promise.reject(new Error("This file cannot be read here."))
-        : FileInspection.head(endpoint, bytes, signal),
+        : FileInspection.head(endpoint, bytes),
     staleTime: 0,
     gcTime: 0,
     // Showing more keeps the bytes already shown until the rest arrives.
