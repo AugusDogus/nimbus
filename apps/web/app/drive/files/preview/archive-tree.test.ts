@@ -33,21 +33,23 @@ describe("ArchiveTree", () => {
     expect(tree[0]?.size).toBe(2);
   });
 
-  it("shows rows of open folders only, and opens a lone top folder", () => {
+  it("enters a lone top folder, and lists what the folder entered holds", () => {
     const tree = ArchiveTree.build([
       file("Design/a.txt"),
       file("Design/Sub/b.txt"),
     ]);
-    const open = ArchiveTree.initiallyOpen(tree);
-    expect(
-      ArchiveTree.rows(tree, open).map(({ node, depth }) => [node.name, depth]),
-    ).toEqual([
-      ["Design", 0],
-      ["Sub", 1],
-      ["a.txt", 1],
+    const trail = ArchiveTree.start(tree);
+    expect(trail.map((node) => node.name)).toEqual(["Design"]);
+    expect(ArchiveTree.inside(tree, trail).map((node) => node.name)).toEqual([
+      "Sub",
+      "a.txt",
     ]);
+    expect(ArchiveTree.inside(tree, []).map((node) => node.name)).toEqual([
+      "Design",
+    ]);
+    expect(ArchiveTree.total(tree)).toEqual({ files: 2, bytes: 2 });
     expect(
-      ArchiveTree.initiallyOpen(ArchiveTree.build([file("a"), file("b")])).size,
-    ).toBe(0);
+      ArchiveTree.start(ArchiveTree.build([file("a"), file("b")])),
+    ).toEqual([]);
   });
 });

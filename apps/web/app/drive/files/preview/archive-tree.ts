@@ -12,9 +12,6 @@ export type ArchiveNode = {
   children: ArchiveNode[];
 };
 
-/** A node shown in the list: what it is and how deep it sits. */
-export type ArchiveRow = { node: ArchiveNode; depth: number };
-
 const collator = new Intl.Collator(undefined, { numeric: true });
 
 const sort = (nodes: ArchiveNode[]) => {
@@ -80,24 +77,37 @@ function build(items: readonly ArchiveItem[]): ArchiveNode[] {
   return sort(root);
 }
 
-/** The rows shown: every node whose folders are all open. */
-function rows(
-  nodes: readonly ArchiveNode[],
-  open: ReadonlySet<string>,
-  depth = 0,
-): ArchiveRow[] {
-  return nodes.flatMap((node) => [
-    { node, depth },
-    ...(node.type === "dir" && open.has(node.path)
-      ? rows(node.children, open, depth + 1)
-      : []),
-  ]);
-}
-
-/** Folders open at first: a lone top folder, which most archives wrap everything in. */
-function initiallyOpen(nodes: readonly ArchiveNode[]) {
+/**
+ * The folders entered at first, outermost first: a lone top folder, which most archives wrap
+ * everything in, so the list opens on what it holds.
+ */
+function start(nodes: readonly ArchiveNode[]): ArchiveNode[] {
   const [only] = nodes;
-  return new Set(nodes.length === 1 && only?.type === "dir" ? [only.path] : []);
+  return nodes.length === 1 && only?.type === "dir" ? [only] : [];
 }
 
-export const ArchiveTree = { build, rows, initiallyOpen } as const;
+/** What the innermost of the folders entered holds, or the archive's top level. */
+const inside = (tree: ArchiveNode[], trail: readonly ArchiveNode[]) =>
+  trail.at(-1)?.children ?? tree;
+
+/** How many files the archive holds, and their size unpacked, of those whose size it records. */
+function total(nodes: readonly ArchiveNode[]): {
+  files: number;
+  bytes: number;
+} {
+  let files = 0;
+  let bytes = 0;
+  const walk = (level: readonly ArchiveNode[]) => {
+    for (const node of level) {
+      if (node.type === "dir") walk(node.children);
+      else {
+        files += 1;
+        bytes += node.size ?? 0;
+      }
+    }
+  };
+  walk(nodes);
+  return { files, bytes };
+}
+
+export const ArchiveTree = { build, start, inside, total } as const;

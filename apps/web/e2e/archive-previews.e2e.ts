@@ -56,34 +56,38 @@ test("lists an archive's contents and downloads one entry", async ({
   const { folder } = await files(context);
   const preview = await open(page, folder, "Design.zip");
   const contents = preview.getByRole("list", { name: "Archive contents" });
-  // The lone top folder starts open.
-  await expect(
-    contents.getByRole("button", { name: "Design" }),
-  ).toHaveAttribute("aria-expanded", "true");
+  const folders = preview.getByRole("navigation", {
+    name: "Folders in the archive",
+  });
+  // The lone top folder opens straight away.
+  await expect(folders).toContainText("Design");
   await expect(contents.getByText("notes.txt")).toBeVisible();
   await expect(contents.getByText("13 B")).toBeVisible();
-  const photos = contents.getByRole("button", { name: "Photos" });
-  await expect(contents.getByText("raw.bin")).toBeHidden();
-  await photos.click();
+  await expect(contents.getByText("raw.bin")).toHaveCount(0);
+  await contents.getByRole("button", { name: "Photos" }).click();
   await expect(contents.getByText("raw.bin")).toBeVisible();
+  await expect(contents.getByText("notes.txt")).toHaveCount(0);
   // A row focused while the dialog still opens leaves the list where it was.
   await expect
     .poll(async () => (await contents.boundingBox())?.x ?? -1)
     .toBeGreaterThanOrEqual(0);
   await expect(preview.getByRole("button", { name: "Close" })).toBeInViewport();
   await expect(contents.getByText("4.9 KB")).toBeVisible();
+  await folders.getByRole("button", { name: "Design" }).click();
+  await expect(contents.getByRole("button", { name: "Photos" })).toBeFocused();
+
+  // A file opens on its own, with its download.
+  await contents.getByRole("button", { name: "notes.txt" }).click();
+  await expect(preview.getByText("Budget notes")).toBeVisible();
   const [download] = await Promise.all([
     page.waitForEvent("download"),
-    contents.getByRole("link", { name: "Download notes.txt" }).click(),
+    preview.getByRole("link", { name: "Download notes.txt" }).click(),
   ]);
   expect(download.suggestedFilename()).toBe("notes.txt");
   expect(await downloadText(download)).toBe("Budget notes\n");
-
-  await contents.getByRole("button", { name: "notes.txt" }).click();
-  await expect(preview.getByText("Budget notes")).toBeVisible();
   await preview.getByRole("button", { name: "Back" }).click();
-  // The list comes back as it was left, Photos still open.
-  await expect(contents.getByText("raw.bin")).toBeVisible();
+  // The list comes back in the folder it was left in.
+  await expect(contents.getByText("notes.txt")).toBeVisible();
 });
 
 test("shows the file a compressed file holds and downloads it decompressed", async ({
@@ -137,6 +141,9 @@ test("public links list archives and show bytes, preview-only links without down
     ).toHaveCount(0);
     await contents.getByRole("button", { name: "notes.txt" }).click();
     await expect(page.getByText("Budget notes")).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Download notes.txt" }),
+    ).toHaveCount(0);
 
     const compressed = await rpc.shares.create.mutate({
       path: `${folder}/Budget.csv.gz`,
