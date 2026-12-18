@@ -8,6 +8,7 @@ import { NimbusLogo } from "@/components/nimbus-logo";
 import { NimbusWordmark } from "@/components/nimbus-wordmark";
 import { FileName } from "@/components/file-name";
 import { Button } from "@/components/ui/button";
+import { ByteSize } from "@/lib/byte-size";
 import { Input } from "@/components/ui/input";
 import { FieldLabel } from "@/components/ui/field";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -155,13 +156,21 @@ export function PublicShare({ token }: { token: string }) {
         <main className="flex flex-1 flex-col gap-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="text-balance break-all text-2xl font-semibold">
+              <h1 className="text-balance text-2xl font-semibold [overflow-wrap:anywhere]">
                 {share.data.entry.name}
               </h1>
-              <p className="text-pretty mt-1 text-sm text-muted-foreground">
-                {share.data.mode === "view"
-                  ? "Preview only"
-                  : "Shared read-only"}
+              <p className="text-pretty mt-1 text-sm tabular-nums text-muted-foreground">
+                {share.data.entry.type === "file"
+                  ? ByteSize.format(share.data.entry.size)
+                  : share.data.entries.length === 1
+                    ? "1 item"
+                    : `${share.data.entries.length.toLocaleString()} items`}
+                {share.data.mode === "view" && (
+                  <>
+                    {" · "}
+                    <span>Preview only</span>
+                  </>
+                )}
                 {share.data.expiresAt !== null && (
                   <Expiry time={share.data.expiresAt} />
                 )}
@@ -182,9 +191,11 @@ export function PublicShare({ token }: { token: string }) {
             </Button>
           )}
           {share.data.entry.type === "file" ? (
-            // A file shows as tall as the window allows: it fills the rest of the page.
-            <div className="relative min-h-[28rem] flex-1">
-              <div className="absolute inset-0 overflow-hidden">
+            // A file shows as tall as the window allows: it fills the rest of the page. An
+            // archive's list is as tall as what it holds (`data-fits-content`), and the page
+            // scrolls.
+            <div className="relative min-h-[28rem] flex-1 has-data-fits-content:min-h-0 has-data-fits-content:flex-none">
+              <div className="absolute inset-0 overflow-hidden has-data-fits-content:static has-data-fits-content:overflow-visible">
                 <FilePreview
                   name={share.data.entry.name}
                   url={`${url}&preview=1`}
