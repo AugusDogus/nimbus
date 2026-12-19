@@ -139,6 +139,16 @@ test("a public link's PDF shows page images to a visitor without a PDF viewer", 
       if (message.text().includes("Content Security Policy"))
         violations.push(message.text());
     });
+    // The pages are asked for once: on a link with one download, a second ask could find it used.
+    const asked: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (
+        url.pathname === `/api/share/${token}/pdf` &&
+        !url.searchParams.has("page")
+      )
+        asked.push(request.url());
+    });
     await page.goto(`/s/${token}`);
     const pages = page.getByRole("region", { name: "Pages of page.pdf" });
     const first = pages.getByRole("img", { name: "Page 1 of 2", exact: true });
@@ -160,6 +170,7 @@ test("a public link's PDF shows page images to a visitor without a PDF viewer", 
     );
     expect((link?.y ?? 0) + (link?.height ?? 0)).toBeLessThanOrEqual(height);
     expect(violations).toEqual([]);
+    expect(asked).toHaveLength(1);
   } finally {
     await visitor.close();
   }

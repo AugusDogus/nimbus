@@ -51,9 +51,14 @@ export const PdfPages = {
       ? null
       : `${base}?${new URLSearchParams({ path })}`;
   },
-  /** The pages endpoint's answer, or an error naming why the pages cannot be shown. */
-  async load(url: string, signal?: AbortSignal): Promise<PdfPages> {
-    const response = await fetch(url, { cache: "no-store", signal });
+  /**
+   * The pages endpoint's answer, or an error naming why the pages cannot be shown. On a public
+   * link this request is the counted view, so it takes no abort signal: a view mounted again
+   * while it loads, as React's StrictMode does in development, waits for the same request
+   * instead of sending another that could find the link's views used up.
+   */
+  async load(url: string): Promise<PdfPages> {
+    const response = await fetch(url, { cache: "no-store" });
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) {
       const error = z.object({ error: z.string() }).safeParse(body);

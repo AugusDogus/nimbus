@@ -29,7 +29,7 @@ export default function PdfPagesView({
 function Pages({ name, pagesUrl }: { name: string; pagesUrl: string }) {
   const pages = useQuery({
     queryKey: ["pdf-pages", pagesUrl],
-    queryFn: ({ signal }) => PdfPages.load(pagesUrl, signal),
+    queryFn: () => PdfPages.load(pagesUrl),
     // A public link counts the first view; another try after a refusal would only fail again.
     retry: false,
     // The pages stay as loaded while open; the file's version is in each page's address.
