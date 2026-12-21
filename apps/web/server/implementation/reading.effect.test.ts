@@ -1,5 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { ReadingUpdate } from "../contracts/reading";
 import { book, progress, update, Reading } from "./reading";
 
 it.effect(
@@ -63,4 +65,32 @@ it.effect(
         ),
       ).toBeNull();
     }),
+);
+
+const decodeUpdate = Schema.decodeEffect(ReadingUpdate);
+
+it.effect("saves only locations that are EPUB CFIs", () =>
+  Effect.gen(function* () {
+    const saved = (location: string) =>
+      Effect.isSuccess(
+        decodeUpdate({
+          path: "a.epub",
+          version: "12:5",
+          revision: 0,
+          location,
+          fraction: 0.5,
+          chapter: null,
+        }),
+      );
+    expect(yield* saved("epubcfi(/6/2!/4)")).toBe(true);
+    expect(yield* saved("epubcfi(/6/4[ch^(1^)]!/4/2,/1:0,/1:12)")).toBe(true);
+    for (const location of [
+      "",
+      "not a place",
+      "https://example.test/",
+      "epubcfi()",
+      "epubcfi(/6/2!/4)\nsecond line",
+    ])
+      expect(yield* saved(location)).toBe(false);
+  }),
 );
