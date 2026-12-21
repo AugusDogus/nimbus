@@ -40,6 +40,7 @@ export const auditActions = [
   "share.created",
   "share.updated",
   "share.revoked",
+  "share.items_removed",
   "share.password_failed",
   "file_request.created",
   "file_request.updated",

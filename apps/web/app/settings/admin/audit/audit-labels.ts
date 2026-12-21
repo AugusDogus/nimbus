@@ -33,6 +33,7 @@ export const auditLabels: Record<AuditAction, string> = {
   "share.created": "Created public link",
   "share.updated": "Changed public link",
   "share.revoked": "Revoked public link",
+  "share.items_removed": "Removed items from public link",
   "share.password_failed": "Wrong public link password",
   "file_request.created": "Created file request",
   "file_request.updated": "Changed file request",

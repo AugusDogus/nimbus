@@ -448,6 +448,31 @@ describe("MCP tools", () => {
     );
   });
 
+  it("lists a link without its URL or other items once its creator no longer manages them all", async () => {
+    for (const [index, target] of ["docs", "private.txt"].entries())
+      await memory.store.saveGrant({
+        id: `reader-admin-${index}`,
+        subject: { type: "user", id: "reader" },
+        path: target,
+        permission: "admin",
+      });
+    const reader = context("reader");
+    const link = await value("create_public_link", { path: "docs" }, reader);
+    const { token } = await memory.store
+      .shareById(String(link.id))
+      .then((share) => ({ token: share?.token ?? "" }));
+    expect(token).not.toBe("");
+    await memory.store.removeGrant("reader-admin-0");
+    const listed = await value("list_public_links", {}, reader);
+    expect(listed).toMatchObject({
+      links: [{ id: link.id, path: null, paths: [], otherItems: 1, url: null }],
+    });
+    expect(JSON.stringify(listed)).not.toContain(token);
+    expect(
+      await value("revoke_public_link", { linkId: link.id }, reader),
+    ).toEqual({ revoked: true });
+  });
+
   it("lists and revokes grants by name for administrators of the path", async () => {
     await value("grant_permission", {
       path: "docs",

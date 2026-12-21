@@ -22,6 +22,7 @@
     "./file-activity": "./src/file-activity.ts",
     "./drive-runtime": "./src/drive-runtime.ts",
     "./drive-store": "./src/drive-store.ts",
+    "./link-authority": "./src/link-authority.ts",
     "./link-targets": "./src/link-targets.ts",
     "./link-targets-testing": "./src/link-targets-testing.ts",
     "./file-name": "./src/file-name.ts",

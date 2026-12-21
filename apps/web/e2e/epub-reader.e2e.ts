@@ -255,8 +255,9 @@ test("a range of a book replaced with the same size and time fails before spendi
     mode: "view",
   });
   const views = async () =>
-    (await rpc.shares.list.query()).find((share) => share.token === token)
-      ?.downloadCount;
+    (await rpc.shares.list.query()).find(
+      (share) => share.kind === "managed" && share.token === token,
+    )?.downloadCount;
   const visitor = await visitorOf(browser);
   try {
     const book = `/api/share/${token}?path=&preview=1`;

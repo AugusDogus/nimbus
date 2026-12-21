@@ -657,7 +657,7 @@ describe("drive workflows", () => {
       expect([...(link?.targets ?? [])]).toEqual(["docs", "private.txt"]);
       expect(link).toMatchObject({ mode: "view", maxDownloads: null });
       const [listed] = await caller().shares.forItem({ path: "private.txt" });
-      expect(listed?.targets).toEqual(["docs", "private.txt"]);
+      expect(listed).toMatchObject({ targets: ["docs", "private.txt"] });
       const [again] = await caller().shares.forItem({ path: "docs" });
       expect(again?.id).toBe(listed?.id);
     });
@@ -715,9 +715,108 @@ describe("drive workflows", () => {
           password: { kind: "keep" },
         }),
       ).rejects.toMatchObject({ code: "NOT_FOUND" });
-      await caller("reader").shares.revoke({ id: link.id });
+      await expect(
+        caller("reader").shares.revoke({ id: link.id }),
+      ).rejects.toThrow("The link is unchanged.");
       expect(await memory.store.getShare(token)).not.toBeNull();
       await caller().shares.revoke({ id: link.id });
+      expect(await memory.store.getShare(token)).toBeNull();
+    });
+    const shareDocsWithReader = async () => {
+      const { token } = await caller().shares.createForItems({
+        paths: ["docs", "private.txt"],
+        expiresAt: null,
+      });
+      await caller().access.grant({
+        path: "docs",
+        subject: { type: "user", id: "reader" },
+        permission: "admin",
+      });
+      const link = await memory.store.getShare(token);
+      if (!link) throw new Error("Expected the link to several items");
+      return { token, id: link.id };
+    };
+    it("someone who manages only some of a link's items sees how many others it opens, not its address or their names", async () => {
+      const { token } = await shareDocsWithReader();
+      const links = await caller("reader").shares.forItem({ path: "docs" });
+      expect(links).toMatchObject([
+        { kind: "partial", others: 1, creator: { kind: "person" } },
+      ]);
+      expect(JSON.stringify(links)).not.toContain(token);
+      expect(JSON.stringify(links)).not.toContain("private");
+      const [own] = await caller().shares.forItem({ path: "docs" });
+      expect(own).toMatchObject({
+        kind: "managed",
+        token,
+        targets: ["docs", "private.txt"],
+      });
+    });
+    it("someone who manages only some of a link's items can remove those items from it, and nothing else", async () => {
+      const { token, id } = await shareDocsWithReader();
+      await caller("reader").shares.removeItems({ id });
+      expect([
+        ...((await memory.store.getShare(token))?.targets ?? []),
+      ]).toEqual(["private.txt"]);
+      await expect(caller("reader").shares.removeItems({ id })).rejects.toThrow(
+        "The link is unchanged.",
+      );
+      await caller().shares.removeItems({ id });
+      // Its last item removed, the link is deleted.
+      expect(await memory.store.getShare(token)).toBeNull();
+      expect(await memory.store.wasShareRevoked(token)).toBe(false);
+    });
+    it("an item of a link in trash still counts, so managing the others does not let anyone change the link", async () => {
+      const { token, id } = await shareDocsWithReader();
+      await caller().files.delete({ path: "private.txt" });
+      expect([
+        ...((await memory.store.getShare(token))?.targets ?? []),
+      ]).toEqual(["docs"]);
+      expect(
+        await caller("reader").shares.forItem({ path: "docs" }),
+      ).toMatchObject([{ kind: "partial", others: 1 }]);
+      await expect(
+        caller("reader").shares.update({
+          id,
+          expiresAt: null,
+          maxDownloads: 1,
+          mode: "view",
+          password: { kind: "keep" },
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(caller("reader").shares.revoke({ id })).rejects.toThrow(
+        "The link is unchanged.",
+      );
+      const [item] = await caller().trash.list();
+      if (!item) throw new Error("Expected the trashed item");
+      await caller().trash.restore({ id: item.id });
+      expect(await memory.store.getShare(token)).toMatchObject({
+        targets: ["docs", "private.txt"],
+        maxDownloads: null,
+        mode: "download",
+      });
+    });
+    it("a link's creator sees only the items they can still open, and can still turn it off", async () => {
+      for (const path of ["docs", "private.txt"])
+        await caller().access.grant({
+          path,
+          subject: { type: "user", id: "reader" },
+          permission: "admin",
+        });
+      const { token } = await caller("reader").shares.createForItems({
+        paths: ["docs", "private.txt"],
+        expiresAt: null,
+      });
+      for (const grant of await memory.store.grantsForPath("private.txt"))
+        await memory.store.removeGrant(grant.id);
+      const links = await caller("reader").shares.list();
+      expect(links).toMatchObject([
+        { kind: "partial", managed: ["docs"], others: 0, unreadable: 1 },
+      ]);
+      expect(JSON.stringify(links)).not.toContain(token);
+      expect(JSON.stringify(links)).not.toContain("private");
+      const [link] = links;
+      if (!link) throw new Error("Expected the reader's link");
+      await caller("reader").shares.revoke({ id: link.id });
       expect(await memory.store.getShare(token)).toBeNull();
     });
   });
@@ -805,7 +904,9 @@ describe("drive workflows", () => {
       await expect(
         caller("reader").shares.update({ id: link.id, ...settings }),
       ).rejects.toMatchObject({ code: "NOT_FOUND" });
-      await caller("reader").shares.revoke({ id: link.id });
+      await expect(
+        caller("reader").shares.revoke({ id: link.id }),
+      ).rejects.toThrow("The link is unchanged.");
       expect(await memory.store.getShare(token)).toMatchObject({
         maxDownloads: null,
         mode: "download",
@@ -845,7 +946,9 @@ describe("drive workflows", () => {
         losingAdmin().shares.update({ id: link.id, ...settings }),
       ).rejects.toMatchObject({ code: "NOT_FOUND" });
       await makeManager();
-      await losingAdmin().shares.revoke({ id: link.id });
+      await expect(
+        losingAdmin().shares.revoke({ id: link.id }),
+      ).rejects.toThrow("The link is unchanged.");
       expect(await memory.store.getShare(token)).toMatchObject({
         maxDownloads: null,
         mode: "download",

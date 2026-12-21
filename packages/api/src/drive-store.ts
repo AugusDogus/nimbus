@@ -148,6 +148,15 @@ export type DriveStore = {
   /** Change a link's settings, or return null if it is gone or its targets changed. */
   updateShare(link: ShareRef, settings: ShareSettings): Promise<Share | null>;
   /**
+   * Remove `paths`, among its live targets, from a link, and delete the link if that leaves it no
+   * target, live or in trash: "detached" or "deleted". Null, changing nothing, when the link is
+   * gone, its targets changed or none of `paths` is one.
+   */
+  detachShareTargets(
+    link: ShareRef,
+    paths: readonly string[],
+  ): Promise<"detached" | "deleted" | null>;
+  /**
    * Delete a link and remember that its owner turned it off, unless it is gone or its targets
    * changed.
    */

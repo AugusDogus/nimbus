@@ -588,7 +588,9 @@ function SharingSection({
                 title={name.charAt(0).toUpperCase() + name.slice(1)}
                 detail={FileFacts.linkFacts(link, now).join(" · ")}
                 end={
-                  !expired && (
+                  // Only who manages every item a link opens may copy it.
+                  !expired &&
+                  link.kind === "managed" && (
                     <Tooltip content="Copy link">
                       <Button
                         variant="ghost"
@@ -639,6 +641,7 @@ const eventIcon = (event: ActivityEntry["event"]) => {
     case "link_created":
     case "link_updated":
     case "link_removed":
+    case "link_item_removed":
       return Link2;
     case "sharing_changed":
       return Share2;

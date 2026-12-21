@@ -180,6 +180,29 @@ export const ShareRecords = {
       ? found
       : null;
   },
+  /**
+   * Remove `paths`, live targets of the link `id`, from it, and the link when it has no target
+   * left, live or in trash. Null when none of them was a target.
+   */
+  detachTargets(
+    tx: Transaction,
+    id: string,
+    paths: readonly string[],
+  ): "detached" | "deleted" | null {
+    if (paths.length === 0) return null;
+    const removed = tx
+      .delete(shareTargets)
+      .where(
+        and(
+          eq(shareTargets.shareId, id),
+          inArray(shareTargets.path, [...paths]),
+        ),
+      )
+      .returning()
+      .all();
+    if (removed.length === 0) return null;
+    return dropEmptied(tx, [id]).length > 0 ? "deleted" : "detached";
+  },
   /** Links with a target exactly at one of `paths`, with all their targets. */
   at(reader: Reader, paths: readonly string[]): Share[] {
     const ids = new Set<string>();

@@ -88,12 +88,12 @@ export async function openTestDrive() {
       await store.saveGrant(grant);
       return grant;
     },
-    async share(relative: string) {
+    async share(...relative: [string, ...string[]]) {
       const id = randomUUID();
       await store.createShare({
         id,
         token: id,
-        targets: linkTargets(relative),
+        targets: linkTargets(...relative),
         createdBy: "owner",
         createdAt: Date.now(),
         expiresAt: null,

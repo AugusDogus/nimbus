@@ -276,6 +276,8 @@ function activityText(event: ActivityEntry["event"]) {
       return `changed ${aLink(event.mode)}${LinkReach.fromItem(event.others)}`;
     case "link_removed":
       return `turned off ${aLink(event.mode)}${LinkReach.fromItem(event.others)}`;
+    case "link_item_removed":
+      return `removed it from ${aLink(event.mode)}`;
   }
 }
 

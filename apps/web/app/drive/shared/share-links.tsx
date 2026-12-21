@@ -10,6 +10,7 @@ import {
   PencilIcon,
   PlusIcon,
   PowerIcon,
+  UnlinkIcon,
 } from "lucide-react";
 import type { HomesExposure } from "@nimbus/api/home-container-sharing";
 import { Button } from "@/components/ui/button";
@@ -42,11 +43,28 @@ type LinkRow =
   | { kind: "share"; link: ItemShareLink }
   | { kind: "upload"; link: UploadLink };
 
+/** A row whose address its viewer may copy: not a link to items they do not all manage. */
+type CopyableRow =
+  | { kind: "share"; link: Extract<ItemShareLink, { kind: "managed" }> }
+  | { kind: "upload"; link: UploadLink };
+
+/** What a row's question asks before it changes the link. */
+type Confirming = { key: string; action: "turnOff" | "removeItem" };
+
 const keyOf = (row: LinkRow) => `${row.kind}:${row.link.id}`;
 const kindOf = (row: LinkRow) =>
   row.kind === "share" ? row.link.mode : "upload";
-const urlOf = (row: LinkRow) =>
+const urlOf = (row: CopyableRow) =>
   `${window.location.origin}/${row.kind === "share" ? "s" : "r"}/${row.link.token}`;
+const copyable = (row: LinkRow): CopyableRow | null =>
+  row.kind === "upload"
+    ? row
+    : row.link.kind === "managed"
+      ? { kind: "share", link: row.link }
+      : null;
+/** How many items a public link opens besides this one. */
+const othersOf = (link: ItemShareLink) =>
+  link.kind === "managed" ? link.targets.length - 1 : link.others;
 
 const hour = 60 * 60 * 1000;
 const day = 24 * hour;
@@ -80,8 +98,8 @@ function LinkFacts({ row, now }: { row: LinkRow; now: number }) {
   const limits = row.kind === "upload" ? uploadLimits(row.link) : null;
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
-      {row.kind === "share" && row.link.targets.length > 1 && (
-        <span>Link{LinkReach.fromItem(row.link.targets.length - 1)}</span>
+      {row.kind === "share" && othersOf(row.link) > 0 && (
+        <span>Link{LinkReach.fromItem(othersOf(row.link))}</span>
       )}
       {row.kind === "share" && row.link.creator.kind === "person" && (
         <span className="max-w-full truncate">By {row.link.creator.name}</span>
@@ -118,7 +136,7 @@ function LinkFacts({ row, now }: { row: LinkRow; now: number }) {
 }
 
 /** Copies `row`'s address; `label` names its kind, as a dialog may list several links. */
-function CopyButton({ row, label }: { row: LinkRow; label: string }) {
+function CopyButton({ row, label }: { row: CopyableRow; label: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -154,29 +172,42 @@ function CopyButton({ row, label }: { row: LinkRow; label: string }) {
   );
 }
 
-/** Asks before a link stops working, in the row's place. */
-function TurnOffConfirm({
+/** Asks before a link stops working, or stops opening this item, in the row's place. */
+function ChangeConfirm({
   row,
+  action,
   busy,
   onCancel,
   onConfirm,
 }: {
   row: LinkRow;
+  action: Confirming["action"];
   busy: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => cancel.current?.focus(), []);
+  const items = row.kind === "share" ? othersOf(row.link) + 1 : 1;
   return (
     <li className="my-0.5 flex flex-wrap items-center gap-2 rounded-lg bg-destructive/10 px-2.5 py-2">
       <p className="min-w-44 flex-1 text-pretty text-sm">
-        <span className="font-medium">Turn off this link?</span>{" "}
-        {row.kind === "upload"
-          ? "Files already received stay."
-          : row.link.targets.length > 1
-            ? `Its address stops working for good, for all ${row.link.targets.length} items.`
-            : "Its address stops working for good."}
+        {action === "removeItem" ? (
+          <>
+            <span className="font-medium">Remove this item from the link?</span>{" "}
+            The link stops opening the items you manage. Its other items stay
+            shared.
+          </>
+        ) : (
+          <>
+            <span className="font-medium">Turn off this link?</span>{" "}
+            {row.kind === "upload"
+              ? "Files already received stay."
+              : items > 1
+                ? `Its address stops working for good, for all ${items} items.`
+                : "Its address stops working for good."}
+          </>
+        )}
       </p>
       <Button
         ref={cancel}
@@ -197,7 +228,7 @@ function TurnOffConfirm({
         onClick={onConfirm}
         className="pointer-coarse:h-9"
       >
-        Turn off
+        {action === "removeItem" ? "Remove" : "Turn off"}
       </Button>
     </li>
   );
@@ -241,7 +272,7 @@ export function ShareLinks({
   const [editing, setEditing] = useState<
     (LinkEditing & { key: string }) | null
   >(null);
-  const [confirming, setConfirming] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<Confirming | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Where focus goes once an editor or a question closes: New link, or a row's options.
@@ -261,25 +292,31 @@ export function ShareLinks({
     setConfirming(null);
     focusAfter.current = key;
   };
-  const turnOff = async (row: LinkRow) => {
+  const change = async (row: LinkRow, action: Confirming["action"]) => {
     setBusy(true);
     setError(null);
     try {
-      if (row.kind === "share")
-        await trpcClient.shares.revoke.mutate({ id: row.link.id });
-      else await trpcClient.fileRequests.revoke.mutate({ id: row.link.id });
+      if (row.kind === "upload")
+        await trpcClient.fileRequests.revoke.mutate({ id: row.link.id });
+      else if (action === "removeItem")
+        await trpcClient.shares.removeItems.mutate({ id: row.link.id });
+      else await trpcClient.shares.revoke.mutate({ id: row.link.id });
       await queryClient.invalidateQueries({
         queryKey: [row.kind === "share" ? "shares" : "file-requests"],
       });
       close("new");
       toast.success(
-        row.kind === "upload" ? "Upload link turned off" : "Link turned off",
+        row.kind === "upload"
+          ? "Upload link turned off"
+          : action === "removeItem"
+            ? "Removed from the link"
+            : "Link turned off",
       );
     } catch (error) {
       setError(
         error instanceof Error
           ? error.message
-          : "The link could not be turned off. It still works. Try again.",
+          : "The link could not be changed. It is unchanged. Try again.",
       );
     } finally {
       setBusy(false);
@@ -340,17 +377,26 @@ export function ShareLinks({
               const key = keyOf(row);
               if (editing?.key === key)
                 return <li key={key}>{editor(editing)}</li>;
-              if (confirming === key)
+              if (confirming?.key === key)
                 return (
-                  <TurnOffConfirm
+                  <ChangeConfirm
                     key={key}
                     row={row}
+                    action={confirming.action}
                     busy={busy}
                     onCancel={() => close(key)}
-                    onConfirm={() => void turnOff(row)}
+                    onConfirm={() => void change(row, confirming.action)}
                   />
                 );
               const kind = kindOf(row);
+              const copy = copyable(row);
+              // Who manages only some of a link's items may only take theirs out of it, and turn
+              // it off when they made it.
+              const partial =
+                row.kind === "share" && row.link.kind === "partial";
+              const canTurnOff =
+                !partial ||
+                (row.kind === "share" && row.link.creator.kind === "you");
               const Icon = LinkKind.icon(kind);
               return (
                 <li
@@ -368,7 +414,9 @@ export function ShareLinks({
                     </span>
                     <LinkFacts row={row} now={now} />
                   </span>
-                  <CopyButton row={row} label={LinkKind.label(kind)} />
+                  {copy && (
+                    <CopyButton row={copy} label={LinkKind.label(kind)} />
+                  )}
                   <DropdownMenu>
                     <DropdownTrigger
                       render={
@@ -383,32 +431,52 @@ export function ShareLinks({
                     >
                       <EllipsisVerticalIcon aria-hidden="true" />
                     </DropdownTrigger>
-                    <DropdownContent align="end" className="w-44">
-                      <MenuItem
-                        index={0}
-                        icon={PencilIcon}
-                        label="Edit"
-                        closeOnClick
-                        onSelect={() => {
-                          setConfirming(null);
-                          setEditing(
-                            row.kind === "share"
-                              ? { kind: "share", link: row.link, key }
-                              : { kind: "upload", link: row.link, key },
-                          );
-                        }}
-                      />
-                      <MenuItem
-                        index={1}
-                        icon={PowerIcon}
-                        label="Turn off"
-                        destructive
-                        closeOnClick
-                        onSelect={() => {
-                          setEditing(null);
-                          setConfirming(key);
-                        }}
-                      />
+                    <DropdownContent
+                      align="end"
+                      className={partial ? "w-64" : "w-44"}
+                    >
+                      {copy && (
+                        <MenuItem
+                          index={0}
+                          icon={PencilIcon}
+                          label="Edit"
+                          closeOnClick
+                          onSelect={() => {
+                            setConfirming(null);
+                            setEditing(
+                              copy.kind === "share"
+                                ? { kind: "share", link: copy.link, key }
+                                : { kind: "upload", link: copy.link, key },
+                            );
+                          }}
+                        />
+                      )}
+                      {partial && (
+                        <MenuItem
+                          index={0}
+                          icon={UnlinkIcon}
+                          label="Remove this item from the link"
+                          destructive
+                          closeOnClick
+                          onSelect={() => {
+                            setEditing(null);
+                            setConfirming({ key, action: "removeItem" });
+                          }}
+                        />
+                      )}
+                      {canTurnOff && (
+                        <MenuItem
+                          index={1}
+                          icon={PowerIcon}
+                          label="Turn off"
+                          destructive
+                          closeOnClick
+                          onSelect={() => {
+                            setEditing(null);
+                            setConfirming({ key, action: "turnOff" });
+                          }}
+                        />
+                      )}
                     </DropdownContent>
                   </DropdownMenu>
                 </li>

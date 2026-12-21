@@ -288,7 +288,9 @@ test("WebDAV MKCOL and LOCK never revive the public links of content removed out
     ).status(),
   ).toBe(204);
   expect(locked.status()).toBe(201);
-  const live = (await rpc.shares.list.query()).map((share) => share.token);
+  const live = (await rpc.shares.list.query()).map((share) =>
+    share.kind === "managed" ? share.token : share.id,
+  );
   expect(live).not.toContain(linked.token);
   expect(live).not.toContain(lockedLink.token);
 });

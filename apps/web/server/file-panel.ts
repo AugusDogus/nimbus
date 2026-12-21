@@ -18,6 +18,8 @@ export const panelLayer = (store: DriveStore) =>
     grants: (path) => io("list grants", () => store.grantsForPath(path)),
     sharing: (path) =>
       io("look up shared links", () => store.sharingAt([path])),
+    trashedLinkTargets: (ids) =>
+      io("look up link items in trash", () => store.trashedLinkTargets(ids)),
     bookmarks: (id) => io("list bookmarks", () => store.listBookmarks(id)),
     versions: (path) =>
       FileVersions.historyEffect(store.versions, path).pipe(

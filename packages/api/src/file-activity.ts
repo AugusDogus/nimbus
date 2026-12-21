@@ -59,6 +59,11 @@ export const fileActivitySchema = z.discriminatedUnion("action", [
     mode: shareModeSchema.nullable(),
     others: linkOthers,
   }),
+  /** This item was taken out of a link that still opens, or opened, other items. */
+  z.object({
+    action: z.literal("link_item_removed"),
+    mode: shareModeSchema,
+  }),
 ]);
 export type FileActivity = z.infer<typeof fileActivitySchema>;
 

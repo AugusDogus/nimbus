@@ -67,9 +67,11 @@ test("public folder links require passwords, confine downloads and honor revocat
   await expect(
     sharing.getByRole("button", { name: "Close", exact: true }),
   ).toBeInViewport();
-  const token = (await rpc.shares.list.query()).find(
-    (share) => share.targets[0] === folder,
-  )?.token;
+  const [token] = (await rpc.shares.list.query()).flatMap((share) =>
+    share.kind === "managed" && share.targets[0] === folder
+      ? [share.token]
+      : [],
+  );
   if (!token) throw new Error("The share UI created no link to the folder.");
   const publicURL = `${origin}/s/${token}`;
   await page.evaluate(async () => {
@@ -298,7 +300,7 @@ test("a dead link says why it stopped, without naming what it shared", async ({
       expiresAt: null,
     });
     const id = (await rpc.shares.list.query()).find(
-      (share) => share.token === revoked.token,
+      (share) => share.kind === "managed" && share.token === revoked.token,
     )?.id;
     expect(id).toBeDefined();
     await rpc.shares.revoke.mutate({ id: id ?? "" });

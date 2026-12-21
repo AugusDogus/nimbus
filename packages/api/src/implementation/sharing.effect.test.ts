@@ -71,8 +71,9 @@ it.effect("keeps passwords out of both link listings", () =>
             mode: "view",
           },
         ],
+        trashedLinkTargets: async () => new Map(),
       },
-      owner.user.id,
+      owner,
     );
     const store = createTestFileRequestStore();
     yield* Effect.promise(() => store.create({ ...stored, ...limits }));

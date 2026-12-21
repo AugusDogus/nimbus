@@ -58,8 +58,8 @@ test("a link's row edits it in place, keeping its address, and asks before turni
   await expect(
     dialog.getByRole("button", { name: "Options for View and download link" }),
   ).toBeFocused();
-  const [saved] = (await rpc.shares.list.query()).filter(
-    (share) => share.targets[0] === folder,
+  const [saved] = (await rpc.shares.list.query()).flatMap((share) =>
+    share.kind === "managed" && share.targets[0] === folder ? [share] : [],
   );
   expect(saved?.token).toBe(token);
   expect(saved?.mode).toBe("download");
@@ -82,7 +82,7 @@ test("a link's row edits it in place, keeping its address, and asks before turni
   await expect(dialog.getByText("No links yet.")).toBeVisible();
   expect(
     (await rpc.shares.list.query()).some(
-      (share) => share.targets[0] === folder,
+      (share) => share.kind === "managed" && share.targets[0] === folder,
     ),
   ).toBe(false);
   await expect(
@@ -192,7 +192,9 @@ test("someone with Admin on an item sees a link another account made to it, by w
     await dialog.getByRole("button", { name: "Turn off", exact: true }).click();
     await expect(dialog.getByText("No links yet.")).toBeVisible();
     expect(
-      (await rpc.shares.list.query()).some((share) => share.token === token),
+      (await rpc.shares.list.query()).some(
+        (share) => share.kind === "managed" && share.token === token,
+      ),
     ).toBe(false);
   } finally {
     await memberContext.close();
@@ -273,7 +275,7 @@ test("on a phone the share sheet swipes down to close, scrolls without closing, 
   await expect(sheet).toBeHidden();
   expect(
     (await rpc.shares.list.query()).filter(
-      (share) => share.targets[0] === folder,
+      (share) => share.kind === "managed" && share.targets[0] === folder,
     ),
   ).toHaveLength(12);
 });

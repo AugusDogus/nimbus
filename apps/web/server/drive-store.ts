@@ -413,6 +413,12 @@ export function createDriveStore(database: Database): DriveStore {
         return row ? { ...row, targets: found.targets } : null;
       });
     },
+    async detachShareTargets(link, paths) {
+      return database.transaction((tx) => {
+        const found = ShareRecords.matching(tx, link);
+        return found ? ShareRecords.detachTargets(tx, found.id, paths) : null;
+      });
+    },
     async revokeShare(link) {
       const now = Date.now();
       const userId = link.createdBy;

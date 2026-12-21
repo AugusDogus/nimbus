@@ -138,6 +138,34 @@ describe("file panel access", () => {
     expect(own.links.map((entry) => entry.madeBy)).toEqual([null]);
   });
 
+  test("a link's address shows only to who manages every item it opens, in trash too", async () => {
+    await drive.write("team/plan.txt");
+    await drive.write("private/notes.txt");
+    await drive.grant("team", "carol", "admin");
+    const link = await drive.share("private/notes.txt", "team/plan.txt");
+    const seen = await sharing("carol", "team/plan.txt");
+    if (seen.kind !== "manager") throw new Error("expected a manager view");
+    expect(seen.links).toMatchObject([
+      { id: link, kind: "partial", others: 1 },
+    ]);
+    expect(JSON.stringify(seen)).not.toContain("private");
+    expect(seen.links[0]).not.toHaveProperty("token");
+    const own = await sharing("owner", "team/plan.txt");
+    if (own.kind !== "manager") throw new Error("expected a manager view");
+    expect(own.links).toMatchObject([{ kind: "managed", token: link }]);
+    // With its other item in trash, managing this one is still not enough.
+    await drive.grant("private", "carol", "admin");
+    expect(
+      await sharing("carol", "team/plan.txt").then((view) =>
+        view.kind === "manager" ? view.links[0]?.kind : view.kind,
+      ),
+    ).toBe("managed");
+    await drive.caller("owner").files.delete({ path: "private" });
+    const trashed = await sharing("carol", "team/plan.txt");
+    if (trashed.kind !== "manager") throw new Error("expected a manager view");
+    expect(trashed.links).toMatchObject([{ kind: "partial", others: 1 }]);
+  });
+
   test("a folder manager sees grants from the folders they manage, not from those above", async () => {
     await drive.write("team/sub/x.txt");
     await drive.grant("team", "alice", "read");

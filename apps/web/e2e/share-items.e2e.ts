@@ -75,7 +75,7 @@ async function shareSelection(page: Page, count: number, mobile: boolean) {
 
 const opens = async (page: Page, token: string) =>
   (await (await client(page.context())).shares.list.query()).find(
-    (link) => link.token === token,
+    (link) => link.kind === "managed" && link.token === token,
   )?.downloadCount;
 
 /** The items the page lists, not the steps of its breadcrumbs. */
@@ -126,8 +126,10 @@ test("one public link opens several selected items, lists them at its top and st
   await expect(dialog).toBeHidden();
 
   const rpc = await client(context);
-  const link = (await rpc.shares.list.query()).find((share) =>
-    share.targets.includes(`${folder}/album`),
+  const [link] = (await rpc.shares.list.query()).flatMap((share) =>
+    share.kind === "managed" && share.targets.includes(`${folder}/album`)
+      ? [share]
+      : [],
   );
   expect(link?.targets).toEqual([
     `${folder}/album`,
@@ -317,7 +319,8 @@ test("the share dialog names the selected items a member cannot share, and share
       .click();
     await expect(dialog).toBeHidden();
     const [created] = await (await client(memberContext)).shares.list.query();
-    expect(created?.targets).toEqual([
+    expect(created).toMatchObject({ kind: "managed" });
+    expect(created?.kind === "managed" && created.targets).toEqual([
       `${folder}/album`,
       `${folder}/report.txt`,
     ]);
@@ -328,6 +331,72 @@ test("the share dialog names the selected items a member cannot share, and share
         expiresAt: null,
       }),
     ).rejects.toThrow();
+  } finally {
+    await memberContext.close();
+  }
+});
+
+test("someone who manages one item of a link sees no address or other names, and can only take that item out", async ({
+  page,
+  context,
+  browser,
+  isMobile,
+}) => {
+  const folder = await itemsFolder("partial");
+  const rpc = await client(context);
+  const { token } = await rpc.shares.createForItems.mutate({
+    paths: [`${folder}/album`, `${folder}/report.txt`],
+    expiresAt: null,
+  });
+  const { member, memberContext } = await asMember(
+    browser,
+    context,
+    page,
+    isMobile,
+    [
+      { path: folder, permission: "read" },
+      { path: `${folder}/album`, permission: "admin" },
+    ],
+  );
+  try {
+    await member.goto(`/browse/${folder}`);
+    await action(member, "album", "Share", isMobile);
+    const dialog = member.getByRole("dialog", {
+      name: "Share album",
+      exact: true,
+    });
+    const row = dialog
+      .getByRole("list", { name: "Links", exact: true })
+      .getByRole("listitem")
+      .first();
+    await expect(row).toContainText("Link to this and 1 other item");
+    await expect(dialog).not.toContainText("report.txt");
+    await expect(row.getByRole("button", { name: /^Copy/ })).toHaveCount(0);
+    const forItem = await (
+      await client(memberContext)
+    ).shares.forItem.query({ path: `${folder}/album` });
+    expect(JSON.stringify(forItem)).not.toContain(token);
+    expect(JSON.stringify(forItem)).not.toContain("report.txt");
+
+    await row.getByRole("button", { name: /^Options for/ }).click();
+    await expect(
+      member.getByRole("menuitem", { name: "Edit", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      member.getByRole("menuitem", { name: "Turn off", exact: true }),
+    ).toHaveCount(0);
+    await member
+      .getByRole("menuitem", {
+        name: "Remove this item from the link",
+        exact: true,
+      })
+      .click();
+    await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(dialog.getByText("No links yet.")).toBeVisible();
+    const [link] = (await rpc.shares.list.query()).flatMap((share) =>
+      share.kind === "managed" && share.token === token ? [share] : [],
+    );
+    expect(link?.targets).toEqual([`${folder}/report.txt`]);
   } finally {
     await memberContext.close();
   }

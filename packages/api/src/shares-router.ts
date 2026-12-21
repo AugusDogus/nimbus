@@ -6,7 +6,7 @@ import { runSharing } from "./sharing-runtime";
 
 export const sharesRouter = router({
   list: protectedProcedure.query(({ ctx }) =>
-    runSharing(Shares.list(ctx.drive, ctx.access.user.id)),
+    runSharing(Shares.list(ctx.drive, ctx.access)),
   ),
   forItem: protectedProcedure
     .input(Contract.path)
@@ -32,5 +32,10 @@ export const sharesRouter = router({
     .input(Contract.revoke)
     .mutation(({ ctx, input }) =>
       runSharing(Shares.revoke(ctx.drive, ctx.access.user.id, input.id)),
+    ),
+  removeItems: protectedProcedure
+    .input(Contract.revoke)
+    .mutation(({ ctx, input }) =>
+      runSharing(Shares.removeItems(ctx.drive, ctx.access.user.id, input.id)),
     ),
 });

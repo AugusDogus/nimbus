@@ -121,6 +121,9 @@ test("describes events without naming what the reader may not see", () => {
       others: 2,
     }),
   ).toBe("created a download link to this and 2 other items");
+  expect(
+    FileFacts.activityText({ kind: "link_item_removed", mode: "view" }),
+  ).toBe("removed it from a view-only link");
 });
 
 test("states a link's expiry, password and use", () => {
@@ -128,6 +131,7 @@ test("states a link's expiry, password and use", () => {
   expect(
     FileFacts.linkFacts(
       {
+        kind: "managed",
         id: "1",
         token: "t",
         mode: "view",
@@ -144,6 +148,7 @@ test("states a link's expiry, password and use", () => {
   expect(
     FileFacts.linkFacts(
       {
+        kind: "managed",
         id: "2",
         token: "t",
         mode: "download",

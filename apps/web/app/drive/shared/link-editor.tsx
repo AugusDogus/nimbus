@@ -11,7 +11,11 @@ import { LinkSettingsDraft, LinkSettingsFields } from "./link-settings";
 import { UploadLinkDraft, UploadLinkFields } from "./upload-link-settings";
 
 type Outputs = inferRouterOutputs<WebRouter>;
-export type ShareLink = Outputs["shares"]["list"][number];
+/** A link whose every item the editor's user manages, the only kind they may change. */
+export type ShareLink = Extract<
+  Outputs["shares"]["list"][number],
+  { kind: "managed" }
+>;
 export type UploadLink = Outputs["fileRequests"]["list"][number];
 
 /** What the editor works on: a link it creates, or a saved one it changes in place. */

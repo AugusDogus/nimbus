@@ -182,6 +182,22 @@ export function createTestDriveStore() {
       }
       return found;
     },
+    async detachShareTargets(link, paths) {
+      for (const [token, share] of shares)
+        if (matchesShare(share, link)) {
+          const kept = share.targets.filter(
+            (target) => !paths.includes(target),
+          );
+          if (kept.length === share.targets.length) return null;
+          if (kept.length === 0) {
+            shares.delete(token);
+            return "deleted";
+          }
+          share.targets = kept;
+          return "detached";
+        }
+      return null;
+    },
     async revokeShare(link) {
       for (const [token, share] of shares)
         if (matchesShare(share, link)) {

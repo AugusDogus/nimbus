@@ -22,11 +22,26 @@ const linkOutput = z.object({
   id: z.string().describe("Pass to revoke_public_link"),
   path: z
     .string()
-    .describe("The item the link opens; the first, when it opens several"),
-  paths: z.array(z.string()).describe("Every item the link opens"),
+    .nullable()
+    .describe(
+      "The item the link opens; the first, when it opens several. Null when you manage none of them now",
+    ),
+  paths: z
+    .array(z.string())
+    .describe(
+      "Every item the link opens, or only those you still manage when you no longer manage all of them",
+    ),
+  otherItems: z
+    .number()
+    .describe(
+      "Items the link also opens that you no longer manage, so they are not listed",
+    ),
   url: z
     .string()
-    .describe("Anyone with this URL can view and download the items"),
+    .nullable()
+    .describe(
+      "Anyone with this URL can view and download the items. Null when you no longer manage every item, so you cannot copy or change the link, only revoke it",
+    ),
   createdAt: z.string(),
   expiresAt: z.string().nullable(),
   passwordProtected: z.boolean(),
@@ -35,23 +50,33 @@ const linkOutput = z.object({
 
 type Link = {
   id: string;
-  targets: readonly [string, ...string[]];
-  token: string;
   createdAt: number;
   expiresAt: number | null;
   passwordProtected: boolean;
   downloadCount: number;
+} & (
+  | { kind: "managed"; targets: readonly [string, ...string[]]; token: string }
+  | {
+      kind: "partial";
+      managed: readonly string[];
+      others: number;
+      unreadable: number;
+    }
+);
+const toLink = (origin: string, link: Link): z.input<typeof linkOutput> => {
+  const paths = link.kind === "managed" ? link.targets : link.managed;
+  return {
+    id: link.id,
+    path: paths[0] ?? null,
+    paths: [...paths],
+    otherItems: link.kind === "managed" ? 0 : link.others + link.unreadable,
+    url: link.kind === "managed" ? `${origin}/s/${link.token}` : null,
+    createdAt: isoTime(link.createdAt),
+    expiresAt: link.expiresAt === null ? null : isoTime(link.expiresAt),
+    passwordProtected: link.passwordProtected,
+    downloadCount: link.downloadCount,
+  };
 };
-const toLink = (origin: string, link: Link): z.input<typeof linkOutput> => ({
-  id: link.id,
-  path: link.targets[0],
-  paths: [...link.targets],
-  url: `${origin}/s/${link.token}`,
-  createdAt: isoTime(link.createdAt),
-  expiresAt: link.expiresAt === null ? null : isoTime(link.expiresAt),
-  passwordProtected: link.passwordProtected,
-  downloadCount: link.downloadCount,
-});
 
 const listLinks = defineEffectTool({
   name: "list_public_links",
@@ -108,7 +133,7 @@ const createLink = defineEffectTool({
       }),
     );
     const link = (yield* io("shares.list", () => caller.shares.list())).find(
-      (entry) => entry.token === token,
+      (entry) => entry.kind === "managed" && entry.token === token,
     );
     if (!link)
       return yield* new DriveRefusal({

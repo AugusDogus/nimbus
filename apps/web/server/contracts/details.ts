@@ -41,7 +41,9 @@ export type ActivityView =
       kind: "link_created" | "link_updated" | "link_removed";
       mode: string | null;
       others: number;
-    };
+    }
+  /** The item was taken out of a link. */
+  | { kind: "link_item_removed"; mode: string };
 
 const item = Schema.Struct({ path: Schema.String });
 export const pathInput = Schema.toStandardSchemaV1(item);
