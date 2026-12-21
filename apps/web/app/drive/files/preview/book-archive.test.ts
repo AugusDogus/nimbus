@@ -123,6 +123,33 @@ describe("BookArchive.open", () => {
       expect((await archive.loadBlob(name))?.size).toBe(entry.byteLength);
   });
 
+  it("reads the first range no further than the bytes it says it holds", async () => {
+    let pulled = 0;
+    const chunk = new Uint8Array(64 * 1024);
+    const respond = async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            // A body far longer than its range, as a broken or hostile server might send.
+            if (pulled >= 32 * 1024 * 1024) controller.close();
+            else {
+              pulled += chunk.byteLength;
+              controller.enqueue(chunk);
+            }
+          },
+        }),
+        {
+          status: 206,
+          headers: { "content-range": "bytes 934464-999999/1000000" },
+        },
+      );
+    served = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(respond, { preconnect: globalThis.fetch.preconnect }),
+    );
+    expect(await refusal()).toBeInstanceOf(BookUnreadable);
+    expect(pulled).toBeLessThan(1024 * 1024);
+  });
+
   it("refuses the same directory in a book sent whole", async () => {
     serve(misdirected(20 * 1024 * 1024), true);
     expect(await refusal()).toBeInstanceOf(BookUnreadable);

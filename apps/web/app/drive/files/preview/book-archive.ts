@@ -1,6 +1,7 @@
 import { BlobReader, configure, ZipReader } from "foliate-js/vendor/zip.js";
 import type { ZipEntry } from "foliate-js/vendor/zip.js";
 import { BookBudget } from "./book-budget";
+import { ResponseBytes } from "./response-bytes";
 
 /**
  * An EPUB read from its preview URL a byte range at a time, so a large illustrated book shows
@@ -79,11 +80,24 @@ async function first(url: string): Promise<Opening> {
   const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(
     response.headers.get("content-range") ?? "",
   );
-  if (!range)
+  if (!range) {
+    await response.body?.cancel();
     throw new BookUnreadable(
       "The server sent part of the book without saying which part. Download it to read it.",
     );
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  }
+  // Read no further than the range it names, which is no more than was asked for.
+  const length = Number(range[2]) - Number(range[1]) + 1;
+  const cutShort = () =>
+    new BookUnreadable(
+      "Part of the book did not arrive. Check your connection and open it again.",
+    );
+  if (length < 1 || length > TAIL_BYTES) {
+    await response.body?.cancel();
+    throw cutShort();
+  }
+  const bytes = await ResponseBytes.read(response, length);
+  if (bytes === "too-large" || bytes.byteLength !== length) throw cutShort();
   return {
     size: Number(range[3]),
     etag: response.headers.get("etag"),
