@@ -5,6 +5,7 @@ import { getConfigRoot } from "./storage-paths";
 import {
   audioCoverRenderer,
   epubRenderer,
+  kindleRenderer,
   officeRenderer,
   pdfRenderer,
   videoRenderer,
@@ -55,11 +56,14 @@ export function thumbnailer() {
     const limited = Bun.which("prlimit") !== null;
     const renderers: Partial<
       Record<
-        "audio" | "image" | "pdf" | "video" | "office" | "epub",
+        "audio" | "image" | "pdf" | "video" | "office" | "epub" | "kindle",
         ThumbnailRenderer
       >
     > = {};
-    if (limited) renderers.image = fromVerifiedFile(imageRenderer);
+    if (limited) {
+      renderers.image = fromVerifiedFile(imageRenderer);
+      renderers.kindle = fromVerifiedFile(kindleRenderer);
+    }
     if (limited && pdftoppm)
       renderers.pdf = fromVerifiedFile(pdfRenderer(pdftoppm));
     if (limited && ffmpeg) {

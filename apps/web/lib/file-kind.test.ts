@@ -333,6 +333,8 @@ describe("FileKind", () => {
       ]);
     }
     expect(hasThumbnail("Novel.epub")).toBe(true);
+    expect(hasThumbnail("Novel.mobi")).toBe(true);
+    expect(hasThumbnail("Novel.AZW3")).toBe(true);
     // Only ZIP packages keep a picture the server reads.
     expect(hasThumbnail("Budget.docx")).toBe(true);
     expect(hasThumbnail("Budget.doc")).toBe(false);

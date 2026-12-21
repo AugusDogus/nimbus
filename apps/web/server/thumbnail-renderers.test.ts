@@ -5,8 +5,10 @@ import path from "node:path";
 import sharp from "sharp";
 import { zipSync } from "fflate";
 import { coverColour, epub } from "@/e2e/epub-files";
+import { mobi } from "@/e2e/mobi-files";
 import {
   epubRenderer,
+  kindleRenderer,
   officeRenderer,
   pdfRenderer,
   runBounded,
@@ -299,6 +301,30 @@ describe.skipIf(!bsdtar || !Bun.which("prlimit"))("epubRenderer", () => {
     const bare = path.join(root, "Bare.epub");
     await writeFile(bare, await epub({ cover: "none" }));
     await expect(epubRenderer(bare, signal())).rejects.toBeInstanceOf(
+      ThumbnailMissing,
+    );
+  });
+});
+
+describe.skipIf(!Bun.which("prlimit"))("kindleRenderer", () => {
+  test("draws a MOBI or AZW3 book's cover, and says a book without one has none", async () => {
+    for (const format of ["mobi", "azw3"] as const) {
+      const book = path.join(root, `Book.${format}`);
+      await writeFile(book, await mobi({ format }));
+      const thumbnail = await kindleRenderer(book, signal());
+      const image = sharp(thumbnail);
+      const { width, height, format: type } = await image.metadata();
+      expect({ width, height, type }).toEqual({
+        width: 171,
+        height: 256,
+        type: "webp",
+      });
+      const { dominant } = await image.stats();
+      expect(Math.abs(dominant.r - coverColour.r)).toBeLessThan(24);
+    }
+    const bare = path.join(root, "Bare.mobi");
+    await writeFile(bare, await mobi({ cover: "none" }));
+    await expect(kindleRenderer(bare, signal())).rejects.toBeInstanceOf(
       ThumbnailMissing,
     );
   });

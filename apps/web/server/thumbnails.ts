@@ -33,7 +33,14 @@ export type ThumbnailRenderer = (
   signal: AbortSignal,
 ) => Promise<Uint8Array>;
 
-type RendererKind = "audio" | "image" | "pdf" | "video" | "office" | "epub";
+type RendererKind =
+  | "audio"
+  | "image"
+  | "pdf"
+  | "video"
+  | "office"
+  | "epub"
+  | "kindle";
 
 export { THUMBNAIL_SIZE };
 /**
@@ -230,8 +237,8 @@ export function createThumbnailer({
       kind === "video" ||
       kind === "office"
         ? renderers[kind]
-        : source.kind.type === "book" && source.kind.format === "epub"
-          ? renderers.epub
+        : source.kind.type === "book"
+          ? renderers[source.kind.format === "epub" ? "epub" : "kindle"]
           : source.kind.type === "unplayable" && source.kind.media === "video"
             ? renderers.video
             : undefined;

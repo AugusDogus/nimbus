@@ -2,6 +2,7 @@ import { open } from "node:fs/promises";
 import { decoderPriority } from "./process-priority";
 import { FileSignature } from "@/lib/file-signature";
 import { EpubPackage } from "./epub-package";
+import { MobiHeader } from "./mobi-header";
 import {
   decodeError,
   finishThumbnail,
@@ -184,6 +185,25 @@ export const epubRenderer: ThumbnailRenderer = async (absolute, signal) => {
       { handle, stats: await handle.stat() },
       signal,
     );
+    if (picture === null)
+      throw new ThumbnailMissing("The book names no cover picture.");
+    return await finishThumbnail(picture, signal);
+  } finally {
+    await handle.close();
+  }
+};
+
+/**
+ * A Kindle book's cover picture, from the record its EXTH header names (see MobiHeader), resized
+ * by the bounded image decoder. `absolute` is the verified descriptor's path, opened again here.
+ */
+export const kindleRenderer: ThumbnailRenderer = async (absolute, signal) => {
+  const handle = await open(absolute, "r");
+  try {
+    const picture = await MobiHeader.cover({
+      handle,
+      stats: await handle.stat(),
+    });
     if (picture === null)
       throw new ThumbnailMissing("The book names no cover picture.");
     return await finishThumbnail(picture, signal);
