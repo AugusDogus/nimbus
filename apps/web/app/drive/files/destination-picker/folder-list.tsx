@@ -7,9 +7,10 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { typeaheadMatch } from "../entry-keys";
-import { EntryLayout } from "../entry-layout";
+import { EntryLayout, entryGeometry } from "../entry-layout";
 import { useVirtualRows } from "../use-virtual-rows";
 import type { DropVerdict } from "../drop-target";
 import { Refusal } from "./refusal";
@@ -37,6 +38,7 @@ export function FolderList({
   label,
   restoreKey,
   onOpen,
+  onPrefetch,
   focusRequest,
   stale = false,
 }: {
@@ -45,6 +47,8 @@ export function FolderList({
   /** Identifies the list, so returning to a folder restores its scroll position. */
   restoreKey: string;
   onOpen: (row: FolderRow) => void;
+  /** Fetches what opening `row` shows, as the pointer or focus reaches a row that opens. */
+  onPrefetch?: (row: FolderRow) => void;
   /**
    * Move focus into the list once its rows are shown: to the row of `path` when it has one,
    * such as the folder just left by going up, otherwise to the first row. Each new `id` asks
@@ -211,6 +215,10 @@ export function FolderList({
             title={row.detail ? `${row.detail}/${row.name}` : row.name}
             onFocus={() => {
               if (index !== focusIndex) setFocused({ key: restoreKey, index });
+              if (open) onPrefetch?.(row);
+            }}
+            onPointerEnter={() => {
+              if (open) onPrefetch?.(row);
             }}
             onClick={() => {
               setFocused({ key: restoreKey, index });
@@ -254,6 +262,60 @@ export function FolderList({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Name widths of the placeholder rows, so they read as a list of different folders. */
+const placeholderWidths = [
+  "w-40",
+  "w-28",
+  "w-52",
+  "w-32",
+  "w-44",
+  "w-24",
+] as const;
+
+/**
+ * Folders before they arrive: rows of the list's geometry, with a line for where each is when
+ * the list will show it, such as search results. `label` names what is loading for assistive
+ * technology.
+ */
+export function FolderListSkeleton({
+  label,
+  detail = false,
+}: {
+  label: string;
+  detail?: boolean;
+}) {
+  return (
+    <div
+      role="status"
+      aria-label={label}
+      className="flex flex-col"
+      style={{ gap: entryGeometry.list.gap }}
+    >
+      {placeholderWidths.map((width) => (
+        <div
+          key={width}
+          aria-hidden
+          className="flex items-center gap-3 px-3"
+          style={{ height: entryGeometry.list.height }}
+        >
+          <Skeleton className="size-5 shrink-0 motion-reduce:animate-none" />
+          <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <Skeleton
+              className={cn(
+                "h-3.5 max-w-full motion-reduce:animate-none",
+                width,
+              )}
+            />
+            {detail && (
+              <Skeleton className="h-3 w-20 max-w-full motion-reduce:animate-none" />
+            )}
+          </span>
+        </div>
+      ))}
     </div>
   );
 }

@@ -1,5 +1,10 @@
 import { FileName } from "@/components/file-name";
-import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  queryOptions,
+  useQueries,
+  useQuery,
+} from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowUp,
@@ -36,6 +41,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import { WhenDialogClosed } from "@/components/when-dialog-closed";
 import { Device } from "@/lib/device";
 import { queryClient, trpc, trpcClient } from "@/lib/trpc";
@@ -53,7 +59,7 @@ import type { useFileActions } from "../use-file-actions";
 import { dialogOpener } from "../use-entry-dialog";
 import { fileListQueryOptions } from "../use-file-list";
 import { needsStats, prefsQueryOptions } from "../use-file-preferences";
-import { FolderList, type FolderRow } from "./folder-list";
+import { FolderList, FolderListSkeleton, type FolderRow } from "./folder-list";
 import { RecentDestinations } from "./recent-destinations";
 import { TransferSession } from "./transfer-session";
 import { ClashPanel, FailurePanel, type ClashChoice } from "./transfer-panels";
@@ -88,9 +94,26 @@ const subjectOf = (entries: readonly FileEntry[]) => {
 };
 
 const verbs = {
-  move: { title: "Move", working: "Moving…" },
-  copy: { title: "Copy", working: "Copying…" },
+  move: { title: "Move" },
+  copy: { title: "Copy" },
 } as const;
+
+/** Whether the account can add items to the folder at `path`, and so which verbs it takes. */
+const destinationQuery = (path: string) =>
+  queryOptions({
+    queryKey: ["files.destination", path],
+    queryFn: () => trpcClient.files.destination.query({ path }),
+    retry: (failures, error) =>
+      trpcErrorCode(error) !== "NOT_FOUND" &&
+      trpcErrorCode(error) !== "FORBIDDEN" &&
+      failures < 2,
+    staleTime: 10_000,
+  });
+
+const bookmarksQuery = queryOptions({
+  queryKey: ["catalog", "bookmarks"],
+  queryFn: () => trpcClient.catalog.bookmarks.query(),
+});
 
 /** The height the visible viewport leaves, which the on-screen keyboard reduces on phones. */
 function useVisualViewport(enabled: boolean) {
@@ -231,14 +254,8 @@ export function DestinationPicker({
     placeholderData: keepPreviousData,
   });
   const capability = useQuery({
-    queryKey: ["files.destination", browsed],
-    queryFn: () => trpcClient.files.destination.query({ path: browsed ?? "" }),
+    ...destinationQuery(browsed ?? ""),
     enabled: browsed !== null,
-    retry: (failures, error) =>
-      trpcErrorCode(error) !== "NOT_FOUND" &&
-      trpcErrorCode(error) !== "FORBIDDEN" &&
-      failures < 2,
-    staleTime: 10_000,
   });
   // Recent folders inside the top folder, each checked like the folder the picker shows.
   const recentPaths =
@@ -247,17 +264,31 @@ export function DestinationPicker({
       : [];
   const recentChecks = useQueries({
     queries: recentPaths.map((path) => ({
-      queryKey: ["files.destination", path],
-      queryFn: () => trpcClient.files.destination.query({ path }),
+      ...destinationQuery(path),
       retry: false,
-      staleTime: 10_000,
     })),
   });
   const starred = useQuery({
-    queryKey: ["catalog", "bookmarks"],
-    queryFn: () => trpcClient.catalog.bookmarks.query(),
+    ...bookmarksQuery,
     enabled: view.kind === "starred",
   });
+  // A folder or place about to be opened is fetched as the pointer or focus reaches it, so
+  // opening it usually shows its folders and whether they take the items at once.
+  const prefetchFolder = (path: string) => {
+    void queryClient.prefetchQuery({
+      ...fileListQueryOptions(path, includeStats),
+      staleTime: 30_000,
+    });
+    void queryClient.prefetchQuery(destinationQuery(path));
+  };
+  const prefetchRecent = () => {
+    if (!account) return;
+    for (const path of RecentDestinations.list(account).filter(withinTop))
+      void queryClient.prefetchQuery({
+        ...destinationQuery(path),
+        retry: false,
+      });
+  };
   const results = useQuery({
     queryKey: ["catalog", "destinations", searched],
     queryFn: ({ signal }) =>
@@ -568,7 +599,13 @@ export function DestinationPicker({
       return trpcErrorCode(capability.error) === "NOT_FOUND"
         ? "This folder no longer exists. Choose another."
         : `Nimbus could not check whether you can add items here: ${capability.error.message}`;
-    if (!eligibility || !destination) return "Checking what you can do here…";
+    if (!eligibility || !destination)
+      return (
+        <>
+          <Spinner className="mr-1.5 inline-block align-[-3px]" />
+          <span className="sr-only">Checking what you can do here</span>
+        </>
+      );
     if (eligibility.kind === "refused")
       return `${DropTarget.hint(eligibility, destination, top)}.`;
     const staying =
@@ -591,6 +628,7 @@ export function DestinationPicker({
     icon: LucideIcon;
     active: boolean;
     open: () => void;
+    prefetch: () => void;
   }[] = [
     ...pinned.map((place) => ({
       key: `pinned:${place.path}`,
@@ -598,6 +636,7 @@ export function DestinationPicker({
       icon: HardDrive,
       active: browsed === place.path,
       open: () => go({ kind: "folder", path: place.path }),
+      prefetch: () => prefetchFolder(place.path),
     })),
     {
       key: "files",
@@ -605,6 +644,7 @@ export function DestinationPicker({
       icon: HardDrive,
       active: browsed === top,
       open: () => go({ kind: "folder", path: top }),
+      prefetch: () => prefetchFolder(top),
     },
     {
       key: "starred",
@@ -612,6 +652,7 @@ export function DestinationPicker({
       icon: Star,
       active: view.kind === "starred",
       open: () => go({ kind: "starred" }),
+      prefetch: () => void queryClient.prefetchQuery(bookmarksQuery),
     },
     {
       key: "recent",
@@ -619,9 +660,11 @@ export function DestinationPicker({
       icon: Clock,
       active: view.kind === "recent",
       open: () => go({ kind: "recent" }),
+      prefetch: prefetchRecent,
     },
   ];
 
+  const prefetchRow = (row: FolderRow) => prefetchFolder(row.path);
   const openRow = (row: FolderRow) => {
     focusListAt(null);
     go({ kind: "folder", path: row.path });
@@ -640,7 +683,8 @@ export function DestinationPicker({
     if (searched) {
       if (results.isError)
         return <Notice tone="error">{results.error.message}</Notice>;
-      if (!results.data) return <Notice>Searching…</Notice>;
+      if (!results.data)
+        return <FolderListSkeleton label="Searching folders" detail />;
       const rows = results.data.entries
         .filter((entry) => withinTop(entry.path))
         .map((entry) =>
@@ -664,6 +708,7 @@ export function DestinationPicker({
               label={`Folders matching ${searched}`}
               restoreKey={`picker-search:${searched}`}
               onOpen={openRow}
+              onPrefetch={prefetchRow}
               stale={results.isPlaceholderData}
             />
           ) : (
@@ -675,7 +720,8 @@ export function DestinationPicker({
     if (view.kind === "starred") {
       if (starred.isError)
         return <Notice tone="error">{starred.error.message}</Notice>;
-      if (!starred.data) return <Notice>Loading starred folders…</Notice>;
+      if (!starred.data)
+        return <FolderListSkeleton label="Loading starred folders" detail />;
       const rows = starred.data
         .filter(
           (entry) =>
@@ -698,6 +744,7 @@ export function DestinationPicker({
           label="Starred folders"
           restoreKey="picker-starred"
           onOpen={openRow}
+          onPrefetch={prefetchRow}
         />
       ) : (
         <Notice>
@@ -727,13 +774,14 @@ export function DestinationPicker({
           : [],
       );
       if (!rows.length && recentChecks.some((check) => check.isPending))
-        return <Notice>Checking recent folders…</Notice>;
+        return <FolderListSkeleton label="Checking recent folders" detail />;
       return rows.length ? (
         <FolderList
           rows={rows}
           label="Recent destinations"
           restoreKey="picker-recent"
           onOpen={openRow}
+          onPrefetch={prefetchRow}
         />
       ) : (
         <Notice>Folders you move or copy items into show up here.</Notice>
@@ -754,13 +802,14 @@ export function DestinationPicker({
           </button>
         </Notice>
       );
-    if (!listing.data) return <Notice>Loading folders…</Notice>;
+    if (!listing.data) return <FolderListSkeleton label="Loading folders" />;
     return folderRows.length ? (
       <FolderList
         rows={folderRows}
         label={`Folders in ${nameOf(view.path)}`}
         restoreKey={`picker:${view.path}`}
         onOpen={openRow}
+        onPrefetch={prefetchRow}
         focusRequest={listing.isPlaceholderData ? undefined : focusRequest}
         stale={listing.isPlaceholderData}
       />
@@ -825,6 +874,8 @@ export function DestinationPicker({
               size="compact"
               aria-current={place.active ? "page" : undefined}
               onClick={place.open}
+              onPointerEnter={place.prefetch}
+              onFocus={place.prefetch}
               leadingIcon={place.icon}
               className="touch-hit shrink-0"
             >
@@ -845,6 +896,8 @@ export function DestinationPicker({
               variant={place.active ? "secondary" : "ghost"}
               aria-current={place.active ? "page" : undefined}
               onClick={place.open}
+              onPointerEnter={place.prefetch}
+              onFocus={place.prefetch}
               leadingIcon={place.icon}
               className="justify-start"
             >
@@ -960,8 +1013,9 @@ export function DestinationPicker({
             ref={submitRef}
             disabled={!canSubmit}
             onClick={submit}
+            loading={busy}
             aria-label={
-              busy || browsed === null
+              browsed === null
                 ? undefined
                 : `${verb.title} to “${nameOf(browsed)}”`
             }
@@ -969,9 +1023,7 @@ export function DestinationPicker({
             // layers may shrink here so the folder's name can shorten instead.
             className="min-w-0 max-w-full sm:max-w-96 [&>span:last-child]:min-w-0 [&>span:last-child]:max-w-full [&>span:last-child>span]:min-w-0 [&>span:last-child>span]:overflow-hidden"
           >
-            {busy ? (
-              verb.working
-            ) : browsed === null ? (
+            {browsed === null ? (
               verb.title
             ) : (
               // The folder's name shortens; the verb and the quotes stay.
