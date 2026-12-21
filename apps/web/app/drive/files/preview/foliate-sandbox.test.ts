@@ -80,6 +80,8 @@ test("Foliate's Kindle books decode within a budget, through loops that end", as
     "this.#fileposList = [...new Set(getFileposList(str))]",
     "const mbpPagebreakRegex = /<\\s*(?:mbp:)?pagebreak[^<>]*>/gi",
     "const str = latin1(array)",
+    "throw new TextTooLargeError(this.mobi.budget.textBytes)",
+    ".map((x, i, a) => array.subarray(x, a[i + 1]))",
     "this.budget = new Budget(limits, signal)",
     "this.#signal?.throwIfAborted()",
     "this.budget?.check()",
@@ -104,6 +106,7 @@ test("Foliate's Kindle books decode within a budget, through loops that end", as
     "fileposRegex",
     "replaceSeries(str, regex, this.loadResource.bind(this))",
     "new Uint8Array(tagxBuffer.slice(",
+    "Uint8Array.from(str, x => x.charCodeAt(0))",
   ])
     expect(source).not.toContain(upstream);
 });

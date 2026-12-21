@@ -45,8 +45,11 @@ export type ReaderState =
   | { kind: "failed"; message: string }
   /** A Kindle book whose text is encrypted, which is never decrypted or shown. */
   | { kind: "protected" }
-  /** A Kindle book larger than the reader loads whole, `limit` bytes. */
-  | { kind: "too-large"; limit: number };
+  /**
+   * A Kindle book larger than the reader opens: its file past the `limit` bytes it loads whole,
+   * or its MOBI 6 text past the `limit` bytes it decodes.
+   */
+  | { kind: "too-large"; part: "file" | "text"; limit: number };
 
 export type BookReaderProps = {
   url: string;
@@ -126,7 +129,11 @@ type OpenedBook = {
  * not check says it is copy-protected, and `close` releases it.
  */
 type Fetched = {
-  decode: (signal: AbortSignal) => Promise<OpenedBook | "protected">;
+  decode: (
+    signal: AbortSignal,
+  ) => Promise<
+    OpenedBook | Extract<ReaderState, { kind: "protected" | "too-large" }>
+  >;
   close: () => Promise<void>;
 };
 
@@ -175,7 +182,9 @@ async function fetchBook(
     fetched: {
       decode: async (decoding) => {
         const decoded = await KindleFile.decode(file.book, decoding);
-        if (decoded.type === "protected") return "protected";
+        if (decoded.type === "protected") return { kind: "protected" };
+        if (decoded.type === "too-large")
+          return { kind: "too-large", part: "text", limit: decoded.limit };
         return {
           book: decoded.book,
           emptied: new Set(),
@@ -388,7 +397,7 @@ export default function BookReader(props: BookReaderProps) {
         latest.current.onState(
           fetching.type === "protected"
             ? { kind: "protected" }
-            : { kind: "too-large", limit: fetching.limit },
+            : { kind: "too-large", part: "file", limit: fetching.limit },
         );
         return;
       }
@@ -407,8 +416,8 @@ export default function BookReader(props: BookReaderProps) {
         latest.current.onState({ kind: "opening" });
       }
       const decoded = await fetching.fetched.decode(controller.signal);
-      if (decoded === "protected") {
-        if (!closed) latest.current.onState({ kind: "protected" });
+      if ("kind" in decoded) {
+        if (!closed) latest.current.onState(decoded);
         return;
       }
       if (closed) {

@@ -121,7 +121,7 @@ function refusal(state: ReaderState, download: boolean) {
         ? `${state.message} You can still download it.`
         : state.message;
     case "too-large":
-      return `This book is larger than the ${Math.round(state.limit / (1024 * 1024))} MB the reader opens here.${download ? " Download it to read it in a book app." : ""}`;
+      return `${state.part === "text" ? "This book's text" : "This book"} is larger than the ${Math.round(state.limit / (1024 * 1024))} MB the reader opens here.${download ? " Download it to read it in a book app." : ""}`;
     case "protected":
     case "opening":
     case "waiting":

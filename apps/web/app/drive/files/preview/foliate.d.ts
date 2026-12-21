@@ -78,6 +78,10 @@ declare module "foliate-js/mobi.js" {
   };
   /** Decoding passed one of `limits`, the patch's budget for one book. */
   export class DecodeLimitError extends RangeError {}
+  /** A MOBI 6 book's text passed `limits.textBytes`, which `limit` says. */
+  export class TextTooLargeError extends DecodeLimitError {
+    readonly limit: number;
+  }
   /** A rendition of the book says its text is encrypted: nothing in it was decoded. */
   export class ProtectedBookError extends Error {}
   export class MOBI {
@@ -90,6 +94,7 @@ declare module "foliate-js/mobi.js" {
         recordBytes: number;
         resourceBytes: number;
         totalBytes: number;
+        textBytes: number;
       };
     });
     open(file: Blob): Promise<KindleBook>;

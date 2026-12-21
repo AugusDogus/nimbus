@@ -294,6 +294,24 @@ describe("Foliate's MOBI reader", () => {
     expect(await run(book)).toMatchObject({ ended: "resolved" });
   });
 
+  test("refuses MOBI 6 text past 32 MB as too large, before joining it", async () => {
+    const record = ascii("<p>x</p>".repeat(8192));
+    const textRecords = Array.from(
+      { length: (32 * 1024 * 1024) / record.length + 1 },
+      () => record,
+    );
+    const book = withRecords(await mobi({ cover: "none" }), (records) => {
+      const [record0, ...rest] = records;
+      if (!record0) throw new Error("The book has no record 0.");
+      view(record0).setUint16(8, textRecords.length);
+      const firstImage = view(record0).getUint32(108);
+      const after = rest.slice(firstImage - 1);
+      view(record0).setUint32(108, 1 + textRecords.length);
+      return [record0, ...textRecords, ...after];
+    });
+    expect(await run(book)).toMatchObject({ ended: "too-large", text: "" });
+  });
+
   test("refuses KF8 resources that refer back to themselves, or nest too deeply", async () => {
     const itself = await mobi({
       format: "azw3",

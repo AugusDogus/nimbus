@@ -121,6 +121,30 @@ test("a Kindle book larger than the reader opens says so, and offers the downloa
   expect(received).toBeLessThan(1024 * 1024);
 });
 
+test("a MOBI book whose text is larger than the reader decodes says so once asked, and offers the download", async ({
+  page,
+  context,
+}) => {
+  const line = "<p>A line of a very long book.</p>";
+  const { folder } = await shelf(context, {
+    "Endless.mobi": await mobi({
+      chapters: 1,
+      firstChapter: line.repeat(Math.ceil((33 * 1024 * 1024) / line.length)),
+    }),
+  });
+  const preview = await open(page, folder, "Endless.mobi");
+  await preview.getByRole("button", { name: "Start reading" }).click();
+  await expect(preview.getByRole("alert")).toHaveText(
+    "This book's text is larger than the 32 MB the reader opens here. Download it to read it in a book app.",
+  );
+  await expect(
+    preview.getByRole("button", { name: "Start reading" }),
+  ).toBeDisabled();
+  await expect(
+    preview.getByRole("region", { name: "Reading Endless.mobi" }),
+  ).toBeHidden();
+});
+
 test("a copy-protected book shows its card and says why it cannot be opened, never loading it", async ({
   page,
   context,

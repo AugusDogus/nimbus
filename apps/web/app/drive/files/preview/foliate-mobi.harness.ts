@@ -4,7 +4,8 @@
  * once it is open: `open` nothing more, `sections` load every page, `cover` load the cover,
  * `closed` close it and then load every page. `aborted` opens it with its signal aborted.
  * Prints how that ended as one line of JSON, with the text of every page parsed: `resolved`,
- * `rejected` with the error, or `protected` when the reader refused it as copy-protected.
+ * `rejected` with the error, `protected` when the reader refused it as copy-protected, or
+ * `too-large` when its MOBI 6 text is larger than the reader opens.
  *
  * Foliate shapes pages with the DOM, which Bun lacks. The stand-ins below only keep the text they
  * are given, so only the book's binary records are read and decoded, which is what these tests
@@ -45,7 +46,8 @@ async function run() {
   const controller = new AbortController();
   if (action === "aborted") controller.abort();
   const decoded = await KindleFile.decode(new Blob([bytes]), controller.signal);
-  if (decoded.type === "protected") return "protected";
+  if (decoded.type === "protected" || decoded.type === "too-large")
+    return decoded.type;
   const { book } = decoded;
   if (action === "closed") book.destroy();
   if (action === "sections" || action === "closed")

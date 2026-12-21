@@ -1,4 +1,8 @@
-import { MOBI, ProtectedBookError } from "foliate-js/mobi.js";
+import {
+  MOBI,
+  ProtectedBookError,
+  TextTooLargeError,
+} from "foliate-js/mobi.js";
 import { BookBudget } from "./book-budget";
 import { Inflate } from "./inflate";
 import { ResponseBytes } from "./response-bytes";
@@ -230,7 +234,8 @@ const open = (
 
 /**
  * `book`, read whole, opened with Foliate's MOBI reader within the book budget, its fonts
- * inflated by the browser. Past the budget, it rejects with Foliate's `DecodeLimitError`. A
+ * inflated by the browser. Past the budget, it rejects with Foliate's `DecodeLimitError`, but
+ * MOBI 6 text past `BookBudget.textBytes`, which a real book never reaches, is `too-large`. A
  * combination book is read as Foliate shows it, from its KF8 rendition: when that one, or
  * record 0, says its text is encrypted, it is `protected` before anything is decoded.
  */
@@ -242,6 +247,7 @@ const decode = (book: Blob, signal: AbortSignal) =>
       recordBytes: BookBudget.recordBytes,
       resourceBytes: BookBudget.resourceBytes,
       totalBytes: BookBudget.totalBytes(book.size),
+      textBytes: BookBudget.textBytes,
     },
   })
     .open(book)
@@ -250,6 +256,8 @@ const decode = (book: Blob, signal: AbortSignal) =>
       (error: unknown) => {
         if (error instanceof ProtectedBookError)
           return { type: "protected" } as const;
+        if (error instanceof TextTooLargeError)
+          return { type: "too-large", limit: error.limit } as const;
         throw error;
       },
     );
