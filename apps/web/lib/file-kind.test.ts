@@ -249,6 +249,20 @@ describe("FileKind", () => {
     );
   });
 
+  it("serves MOBI and AZW3 books inline as their Kindle types", () => {
+    expect(FileKind.of("Novel.MOBI")).toEqual({ type: "book", format: "mobi" });
+    expect(FileKind.of("Novel.azw3")).toEqual({ type: "book", format: "azw3" });
+    expect(FileKind.previewContentType(FileKind.of("novel.mobi"))).toBe(
+      "application/x-mobipocket-ebook",
+    );
+    expect(FileKind.previewContentType(FileKind.of("novel.azw3"))).toBe(
+      "application/vnd.amazon.mobi8-ebook",
+    );
+    // Older Kindle formats stay plain files.
+    expect(FileKind.of("Novel.azw").type).not.toBe("book");
+    expect(FileKind.of("Novel.prc").type).not.toBe("book");
+  });
+
   it("plays audiobooks as MPEG-4 audio", () => {
     expect(FileKind.of("Chapter One.m4b")).toEqual({
       type: "audio",

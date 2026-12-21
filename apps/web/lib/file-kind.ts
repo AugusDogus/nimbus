@@ -75,11 +75,16 @@ export type ArchiveFormat =
   | "xz"
   | "bzip2";
 
-/** Books the reader opens: EPUB, read from byte ranges of the file. */
-export type BookFormat = "epub";
+/**
+ * Books the reader opens: EPUB, read from byte ranges of the file, and Kindle's MOBI and AZW3
+ * (KF8), read whole.
+ */
+export type BookFormat = "epub" | "mobi" | "azw3";
 
 const bookMime: Record<BookFormat, string> = {
   epub: "application/epub+zip",
+  mobi: "application/x-mobipocket-ebook",
+  azw3: "application/vnd.amazon.mobi8-ebook",
 };
 
 export type FileKind =
@@ -160,6 +165,8 @@ const byExtension: Record<string, FileKind> = {
   weba: audio("audio/webm"),
   pdf: { type: "pdf" },
   epub: { type: "book", format: "epub" },
+  mobi: { type: "book", format: "mobi" },
+  azw3: { type: "book", format: "azw3" },
   ttf: font("font/ttf"),
   otf: font("font/otf"),
   woff: font("font/woff"),

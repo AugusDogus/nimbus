@@ -230,7 +230,7 @@ export function createThumbnailer({
       kind === "video" ||
       kind === "office"
         ? renderers[kind]
-        : source.kind.type === "book"
+        : source.kind.type === "book" && source.kind.format === "epub"
           ? renderers.epub
           : source.kind.type === "unplayable" && source.kind.media === "video"
             ? renderers.video
