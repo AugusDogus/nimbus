@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
@@ -73,7 +74,27 @@ export default function VersionsDialog({
             </p>
           )}
           {versions.isPending ? (
-            <p className="text-sm">Loading versions…</p>
+            <ul
+              role="status"
+              aria-label="Loading versions"
+              className="divide-y rounded-lg border"
+            >
+              {["w-40", "w-36", "w-44"].map((width) => (
+                <li
+                  key={width}
+                  aria-hidden
+                  className="flex flex-wrap items-center gap-2 p-3"
+                >
+                  <div className="min-w-0 flex-1 space-y-1.5 py-0.5">
+                    <Skeleton
+                      className={`h-3.5 ${width} motion-reduce:animate-none`}
+                    />
+                    <Skeleton className="h-3 w-16 motion-reduce:animate-none" />
+                  </div>
+                  <Skeleton className="h-7 w-20 motion-reduce:animate-none" />
+                </li>
+              ))}
+            </ul>
           ) : versions.data?.length === 0 ? (
             <p className="text-pretty text-sm text-muted-foreground">
               No earlier versions. They appear after the file is replaced.
@@ -112,7 +133,7 @@ export default function VersionsDialog({
                     (confirming === version.id ? (
                       <Button
                         size="compact"
-                        disabled={busy}
+                        loading={busy}
                         onClick={() => void restore(version.id)}
                       >
                         Confirm restore
