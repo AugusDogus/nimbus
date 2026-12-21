@@ -1,0 +1,81 @@
+// external: foliate-js 1.0.1 ships JavaScript without types; these declare the parts used.
+
+declare module "foliate-js/vendor/zip.js" {
+  export type ZipEntry = {
+    filename: string;
+    directory: boolean;
+    uncompressedSize: number;
+    getData(
+      writer: { writable: WritableStream<Uint8Array<ArrayBuffer>> },
+      options: { signal?: AbortSignal },
+    ): Promise<unknown>;
+  };
+  export function configure(options: { useWebWorkers: boolean }): void;
+  export class BlobReader {
+    constructor(blob: Blob);
+    size: number;
+    initialized: boolean;
+    init(): void | Promise<void>;
+    readUint8Array(index: number, length: number): Promise<Uint8Array>;
+  }
+  export class ZipReader {
+    constructor(reader: BlobReader);
+    getEntries(): Promise<ZipEntry[]>;
+    close(): Promise<void>;
+  }
+}
+
+declare module "foliate-js/epub.js" {
+  export type TocItem = {
+    label?: string;
+    href?: string;
+    subitems?: TocItem[] | null;
+  };
+  /** Each resource as the loader is about to make it an address; `data` may be replaced. */
+  export type ResourceData = {
+    data: unknown;
+    type: string;
+    readonly name: string;
+  };
+  export type Book = {
+    toc?: TocItem[];
+    transformTarget: EventTarget;
+    getCover(): Promise<Blob | null>;
+    destroy(): void;
+  };
+  export class EPUB {
+    constructor(loader: {
+      loadText: (name: string) => Promise<string> | null;
+      loadBlob: (name: string, type?: string) => Promise<Blob> | null;
+      getSize: (name: string) => number;
+    });
+    init(): Promise<Book>;
+  }
+}
+
+declare module "foliate-js/view.js" {
+  import type { Book, TocItem } from "foliate-js/epub.js";
+  export type Relocation = {
+    fraction?: number;
+    cfi?: string;
+    tocItem?: TocItem | null;
+  };
+  export type Renderer = HTMLElement & {
+    setStyles?: (styles: string) => void;
+  };
+  export class View extends HTMLElement {
+    renderer?: Renderer;
+    open(book: Book): Promise<void>;
+    init(options: {
+      lastLocation?: string | null;
+      showTextStart?: boolean;
+    }): Promise<void>;
+    close(): void;
+    goLeft(): Promise<void> | void;
+    goRight(): Promise<void> | void;
+    prev(): Promise<void>;
+    next(): Promise<void>;
+    goTo(target: string | number): Promise<void>;
+    goToFraction(fraction: number): Promise<void>;
+  }
+}

@@ -191,11 +191,11 @@ function withoutImports(text: string) {
 }
 
 /**
- * `text` with each `url(...)` that is not an inline image replaced by `none`. A cursor moves
+ * `text` with each `url(...)` whose address `keep` refuses replaced by `none`. A cursor moves
  * past each one once: a quoted url ends at its quote followed by `)`, an unquoted one at the
  * first `)`, and one never closed runs to the end, as CSS reads it, and is removed.
  */
-function withoutUrls(text: string) {
+function withoutUrls(text: string, keep: (address: string) => boolean) {
   const lower = text.toLowerCase();
   let out = "";
   let at = 0;
@@ -224,8 +224,7 @@ function withoutUrls(text: string) {
         end = close + 1;
       }
     }
-    out +=
-      value !== null && isInlineImage(value) ? text.slice(found, end) : "none";
+    out += value !== null && keep(value) ? text.slice(found, end) : "none";
     at = end;
     found = lower.indexOf("url(", at);
   }
@@ -236,13 +235,16 @@ function withoutUrls(text: string) {
 const MAX_CSS = 4 * 1024 * 1024;
 
 /**
- * CSS with every `url()` other than an inline image, every `@import` and every other image
- * source removed. `<` is escaped, so a style element's text can never end the element early.
- * CSS longer than `MAX_CSS` is dropped whole.
+ * CSS with every `url()` other than an inline image (or what `keep` accepts), every `@import`
+ * and every other image source removed. `<` is escaped, so a style element's text can never
+ * end the element early. CSS longer than `MAX_CSS` is dropped whole.
  */
-function cleanCss(text: string) {
+function cleanCss(
+  text: string,
+  keep: (address: string) => boolean = isInlineImage,
+) {
   if (text.length > MAX_CSS) return "";
-  return withoutUrls(withoutImports(unescapeOutsideStrings(text)))
+  return withoutUrls(withoutImports(unescapeOutsideStrings(text)), keep)
     .replace(/(?:-webkit-)?image-set\(|\bsrc\(/gi, "none(")
     .replace(/</g, "\\3c ");
 }
