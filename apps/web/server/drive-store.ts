@@ -17,6 +17,7 @@ import {
   type DriveStore,
   type Grant,
   type PendingChange,
+  type Share,
 } from "@nimbus/api/drive-store";
 import { FileVersions } from "@nimbus/api/file-versions";
 import { ServerRun } from "@nimbus/api/server-run";
@@ -96,7 +97,6 @@ const detachedAccessSchema = z.object({
       permission: permissionSchema,
     }),
   ),
-  ...ShareRecords.detachedSchema,
   bookmarks: z.array(
     z.object({
       userId: z.string(),
@@ -117,6 +117,8 @@ const detachedAccessSchema = z.object({
   ),
   // Trash rows written before file requests existed have no such key.
   fileRequests: FileRequestRecords.schema.default(FileRequestRecords.empty),
+  // Only to undo a trash that never moved its item. Links earlier releases kept are not read.
+  links: ShareRecords.undoSchema.optional(),
 });
 type DetachedAccess = z.infer<typeof detachedAccessSchema>;
 
@@ -140,6 +142,40 @@ function pruneRevoked(tx: Transaction, now: number) {
     .run();
 }
 
+/** Remember that `link`, just deleted, was turned off, within each owner's bound. */
+function rememberRevoked(
+  tx: Transaction,
+  link: Pick<Share, "token" | "createdBy">,
+  now: number,
+) {
+  tx.insert(revokedShares)
+    .values({
+      tokenHash: revokedTokenHash(link.token),
+      owner: link.createdBy,
+      revokedAt: now,
+    })
+    .onConflictDoNothing()
+    .run();
+  // Pruned on each write, so the table never outgrows its bounds between retention runs.
+  pruneRevoked(tx, now);
+  // The owner's records past the newest 1,000, found through the (owner, revoked_at) index.
+  tx.delete(revokedShares)
+    .where(
+      inArray(
+        revokedShares.tokenHash,
+        tx
+          .select({ tokenHash: revokedShares.tokenHash })
+          .from(revokedShares)
+          .where(eq(revokedShares.owner, link.createdBy))
+          .orderBy(desc(revokedShares.revokedAt))
+          // SQLite needs a LIMIT for an OFFSET; this one means "all the rest".
+          .limit(Number.MAX_SAFE_INTEGER)
+          .offset(RevokedShares.perOwner),
+      ),
+    )
+    .run();
+}
+
 const trashColumns = {
   id: trash.id,
   path: trash.path,
@@ -150,14 +186,12 @@ const trashColumns = {
 
 /**
  * Delete and return every file request, grant, bookmark, and dead property at or under a path.
- * Link targets are not detached: see `ShareRecords`.
+ * Link targets are not kept with trash: see `ShareRecords`.
  */
 function detach(tx: Transaction, path: string): DetachedAccess {
   const detached = {
     fileRequests: FileRequestRecords.detach(tx, path),
     grants: tx.select().from(grants).where(atOrUnder(grants.path, path)).all(),
-    shares: [],
-    shareTargets: [],
     bookmarks: tx
       .select()
       .from(bookmarks)
@@ -405,9 +439,6 @@ export function createDriveStore(database: Database): DriveStore {
     async listShares(userId) {
       return ShareRecords.byCreator(database, userId);
     },
-    async trashedLinkTargets(ids) {
-      return ShareRecords.trashed(database, ids);
-    },
     async updateShare(link, { password, ...settings }) {
       return database.transaction((tx) => {
         const found = ShareRecords.matching(tx, link);
@@ -433,37 +464,11 @@ export function createDriveStore(database: Database): DriveStore {
     },
     async revokeShare(link) {
       const now = Date.now();
-      const userId = link.createdBy;
       return database.transaction((tx) => {
         const found = ShareRecords.matching(tx, link);
         if (!found) return false;
         tx.delete(shares).where(eq(shares.id, found.id)).run();
-        tx.insert(revokedShares)
-          .values({
-            tokenHash: revokedTokenHash(found.token),
-            owner: found.createdBy,
-            revokedAt: now,
-          })
-          .onConflictDoNothing()
-          .run();
-        // Pruned on each write, so the table never outgrows its bounds between retention runs.
-        pruneRevoked(tx, now);
-        // The owner's records past the newest 1,000, found through the (owner, revoked_at) index.
-        tx.delete(revokedShares)
-          .where(
-            inArray(
-              revokedShares.tokenHash,
-              tx
-                .select({ tokenHash: revokedShares.tokenHash })
-                .from(revokedShares)
-                .where(eq(revokedShares.owner, userId))
-                .orderBy(desc(revokedShares.revokedAt))
-                // SQLite needs a LIMIT for an OFFSET; this one means "all the rest".
-                .limit(Number.MAX_SAFE_INTEGER)
-                .offset(RevokedShares.perOwner),
-            ),
-          )
-          .run();
+        rememberRevoked(tx, found, now);
         return true;
       });
     },
@@ -511,9 +516,12 @@ export function createDriveStore(database: Database): DriveStore {
         .where(and(eq(shares.id, id), gt(shares.downloadCount, 0)));
     },
     async addTrash(item) {
-      await FileActivityStore.withQueued(database, (tx) => {
-        const detached = detach(tx, item.path);
-        ShareRecords.trash(tx, item.path, item.id);
+      const now = Date.now();
+      return FileActivityStore.withQueued(database, (tx) => {
+        const { removals, undo } = ShareRecords.removeFrom(tx, item.path);
+        for (const { kind, share } of removals)
+          if (kind === "deleted") rememberRevoked(tx, share, now);
+        const detached = { ...detach(tx, item.path), links: undo };
         tx.insert(trash)
           .values({ ...item, detachedAccess: JSON.stringify(detached) })
           .run();
@@ -524,6 +532,7 @@ export function createDriveStore(database: Database): DriveStore {
           item.path,
           FileVersions.trashLocation(item.id),
         );
+        return removals;
       });
     },
     async getTrash(id) {
@@ -571,7 +580,7 @@ export function createDriveStore(database: Database): DriveStore {
         .from(trash)
         .where(userId === null ? undefined : eq(trash.deletedBy, userId));
     },
-    async restoreTrash(id) {
+    async restoreTrash(id, kind) {
       await FileActivityStore.withQueued(database, (tx) => {
         const item = tx.select().from(trash).where(eq(trash.id, id)).get();
         if (!item) return;
@@ -585,7 +594,6 @@ export function createDriveStore(database: Database): DriveStore {
         // Records now at the vacant path were left by content removed outside Nimbus.
         detach(tx, item.path);
         ShareRecords.claim(tx, item.path);
-        ShareRecords.restore(tx, item.id, item.path);
         relocateVersions(tx, FileVersions.trashLocation(item.id), item.path);
         FileActivityStore.relocate(
           tx,
@@ -614,7 +622,16 @@ export function createDriveStore(database: Database): DriveStore {
           userIds.has(row.userId),
         );
         insertChunked(tx, grants, restoredGrants);
-        ShareRecords.reattach(tx, parsed.data, userIds);
+        const taken = parsed.data.links;
+        if (kind === "undo" && taken) {
+          const tokens = ShareRecords.undo(tx, taken, userIds);
+          if (tokens.length)
+            tx.delete(revokedShares)
+              .where(
+                inArray(revokedShares.tokenHash, tokens.map(revokedTokenHash)),
+              )
+              .run();
+        }
         insertChunked(tx, bookmarks, restoredBookmarks);
         insertChunked(tx, davProperties, parsed.data.properties);
         FileRequestRecords.reattach(tx, parsed.data.fileRequests, userIds);
@@ -624,7 +641,6 @@ export function createDriveStore(database: Database): DriveStore {
     async removeTrash(id) {
       await group.run((tx) => {
         tx.delete(trash).where(eq(trash.id, id)).run();
-        ShareRecords.purge(tx, id);
         // The item is gone for good, and its history with it.
         FileActivityStore.drop(tx, FileVersions.trashLocation(id));
       });

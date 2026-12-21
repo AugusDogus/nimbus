@@ -40,6 +40,17 @@ export type Share = {
   maxDownloads: number | null;
   mode: ShareMode;
 };
+/** Why a trash record is reattached: see `DriveStore.restoreTrash`. */
+export type TrashReturn = "restore" | "undo";
+/** What trashing an item did to one link that held it or items inside it. */
+export type LinkRemoval = {
+  /** "deleted" when the item held all the link had left. */
+  kind: "detached" | "deleted";
+  /** The link as it was before. */
+  share: Share;
+  /** Its stored targets at or under the trashed item, now removed, in path order. */
+  removed: string[];
+};
 /** A link as it was checked: a write to it applies only while it still has these targets. */
 export type ShareRef = Pick<Share, "id" | "createdBy" | "targets">;
 /**
@@ -145,16 +156,11 @@ export type DriveStore = {
   /** The live link with this id, whoever made it. */
   shareById(id: string): Promise<Share | null>;
   listShares(userId: string): Promise<Share[]>;
-  /**
-   * The items of each of the links `ids` that are in trash, by the path each had when trashed,
-   * in path order. They return to their link when restored. Links with none are absent.
-   */
-  trashedLinkTargets(ids: readonly string[]): Promise<Map<string, string[]>>;
   /** Change a link's settings, or return null if it is gone or its targets changed. */
   updateShare(link: ShareRef, settings: ShareSettings): Promise<Share | null>;
   /**
    * Remove `paths`, among its live targets, from a link, and delete the link if that leaves it no
-   * target, live or in trash: "detached" or "deleted". Null, changing nothing, when the link is
+   * target: "detached" or "deleted". Null, changing nothing, when the link is
    * gone, its targets changed or none of `paths` is one.
    */
   detachShareTargets(
@@ -215,12 +221,13 @@ export type DriveStore = {
   copyDavProperties(from: string, to: string): Promise<void>;
   /**
    * Record a trashed item and, in the same transaction, detach the direct grants, bookmarks, and
-   * dead properties at or under its path, and move public link targets there to its trash
-   * location. Detached records stay with the trash record and never match live paths, so
-   * content later created at that path cannot inherit them. A link keeps its targets in trash,
-   * and opens nothing while all of them are there.
+   * dead properties at or under its path. Detached records stay with the trash record and never
+   * match live paths, so content later created at that path cannot inherit them. Every link
+   * target at or under its path is removed, and each link left with none deleted and remembered
+   * as turned off: only undoing the trash returns them (`restoreTrash`). Each link changed, as it
+   * was before.
    */
-  addTrash(item: TrashItem): Promise<void>;
+  addTrash(item: TrashItem): Promise<LinkRemoval[]>;
   getTrash(id: string): Promise<TrashItem | null>;
   /**
    * The grants detached with a trash item that apply to an account, directly or through a
@@ -228,12 +235,14 @@ export type DriveStore = {
    */
   detachedGrantsFor(id: string, userId: string): Promise<Grant[]>;
   listTrash(userId: string | null): Promise<TrashItem[]>;
-  /** Delete a trash record and reattach its detached records at the item's original path. */
-  restoreTrash(id: string): Promise<void>;
   /**
-   * Permanently delete a trash record together with its detached records and the link targets
-   * kept with it, and the links left with no target.
+   * Delete a trash record and reattach its detached records at the item's original path.
+   * "restore", the item coming back from trash, never returns it to a link: link records kept
+   * with it, by earlier releases too, are discarded. "undo", for a trash that never moved the
+   * item, also returns what `addTrash` took from links.
    */
+  restoreTrash(id: string, kind: TrashReturn): Promise<void>;
+  /** Permanently delete a trash record together with its detached records. */
   removeTrash(id: string): Promise<void>;
   listBookmarks(userId: string): Promise<Bookmark[]>;
   saveBookmark(userId: string, bookmark: Bookmark): Promise<void>;

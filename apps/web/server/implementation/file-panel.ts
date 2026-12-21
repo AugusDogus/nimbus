@@ -34,9 +34,6 @@ export class Panel extends Context.Service<
     readonly groups: Read<Group[]>;
     readonly grants: (path: string) => Read<Grant[]>;
     readonly sharing: (path: string) => Read<SharingRecords>;
-    readonly trashedLinkTargets: (
-      ids: readonly string[],
-    ) => Read<Map<string, string[]>>;
     readonly bookmarks: (id: string) => Read<Bookmark[]>;
     readonly versions: (path: string) => Read<number>;
   }
@@ -235,7 +232,6 @@ export const sharingOf = Effect.fn("FilePanel.sharingOf")(function* (
     { concurrency: "unbounded" },
   );
   const people = peopleWithAccess(access, relative, grants, users, groups);
-  const trashed = yield* panel.trashedLinkTargets(links.map((link) => link.id));
   const madeBy = (id: string) => {
     if (id === access.user.id) return null;
     const found = users.find((entry) => entry.id === id);
@@ -245,7 +241,6 @@ export const sharingOf = Effect.fn("FilePanel.sharingOf")(function* (
     kind: "manager" as const,
     people,
     links: links.map((link) => {
-      const inTrash = trashed.get(link.id) ?? [];
       const facts = {
         id: link.id,
         mode: link.mode,
@@ -254,9 +249,9 @@ export const sharingOf = Effect.fn("FilePanel.sharingOf")(function* (
         downloadCount: link.downloadCount,
         maxDownloads: link.maxDownloads,
         madeBy: madeBy(link.createdBy),
-        others: LinkAuthority.size(link, inTrash) - 1,
+        others: link.targets.length - 1,
       };
-      return LinkAuthority.of(access, link, inTrash).kind === "all"
+      return LinkAuthority.of(access, link).kind === "all"
         ? { kind: "managed" as const, ...facts, token: link.token }
         : { kind: "partial" as const, ...facts };
     }),

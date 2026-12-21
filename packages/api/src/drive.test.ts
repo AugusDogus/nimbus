@@ -551,7 +551,7 @@ describe("drive workflows", () => {
       FileListing.entries(await caller("reader").files.list({ path: "" })),
     ).toEqual([]);
   });
-  it("detaches sharing while an item is in trash and restores it with the item", async () => {
+  it("detaches sharing while an item is in trash and restores it with the item, except its links", async () => {
     const link = await caller().shares.create({
       path: "docs",
       expiresAt: null,
@@ -570,9 +570,8 @@ describe("drive workflows", () => {
     if (!item) throw new Error("Expected a trash item");
     expect(JSON.stringify(item)).not.toContain(link.token);
     await caller().trash.restore({ id: item.id });
-    expect([
-      ...((await memory.store.getShare(link.token))?.targets ?? []),
-    ]).toEqual(["docs"]);
+    expect(await memory.store.getShare(link.token)).toBeNull();
+    expect(await memory.store.wasShareRevoked(link.token)).toBe(true);
     expect(
       (await caller("reader").catalog.shared()).map((entry) => entry.path),
     ).toEqual(["docs/report.txt"]);
@@ -766,35 +765,57 @@ describe("drive workflows", () => {
       expect(await memory.store.getShare(token)).toBeNull();
       expect(await memory.store.wasShareRevoked(token)).toBe(false);
     });
-    it("an item of a link in trash still counts, so managing the others does not let anyone change the link", async () => {
-      const { token, id } = await shareDocsWithReader();
-      await caller().files.delete({ path: "private.txt" });
-      expect([
-        ...((await memory.store.getShare(token))?.targets ?? []),
-      ]).toEqual(["docs"]);
-      expect(
-        await caller("reader").shares.forItem({ path: "docs" }),
-      ).toMatchObject([{ kind: "partial", others: 1 }]);
-      await expect(
-        caller("reader").shares.update({
-          id,
-          expiresAt: null,
-          maxDownloads: 1,
-          mode: "view",
-          password: { kind: "keep" },
-        }),
-      ).rejects.toMatchObject({ code: "NOT_FOUND" });
-      await expect(caller("reader").shares.revoke({ id })).rejects.toThrow(
-        "The link is unchanged.",
-      );
-      const [item] = await caller().trash.list();
-      if (!item) throw new Error("Expected the trashed item");
-      await caller().trash.restore({ id: item.id });
-      expect(await memory.store.getShare(token)).toMatchObject({
-        targets: ["docs", "private.txt"],
-        maxDownloads: null,
-        mode: "download",
-      });
+    it("trashing an item removes it from every link for good, and the link goes with its last item", async () => {
+      resetAuditForTest();
+      const events: RecordedAuditEvent[] = [];
+      setAuditSink(async (batch) => void events.push(...batch));
+      try {
+        const { token } = await shareDocsWithReader();
+        await caller().files.delete({ path: "private.txt" });
+        expect([
+          ...((await memory.store.getShare(token))?.targets ?? []),
+        ]).toEqual(["docs"]);
+        // What is left the reader manages whole.
+        expect(
+          await caller("reader").shares.forItem({ path: "docs" }),
+        ).toMatchObject([{ kind: "managed", targets: ["docs"] }]);
+        const restore = async (path: string) => {
+          const item = (await caller().trash.list()).find(
+            (entry) => entry.path === path,
+          );
+          if (!item) throw new Error(`Expected ${path} in trash`);
+          await caller().trash.restore({ id: item.id });
+        };
+        await restore("private.txt");
+        expect([
+          ...((await memory.store.getShare(token))?.targets ?? []),
+        ]).toEqual(["docs"]);
+        await caller().files.delete({ path: "docs" });
+        expect(await memory.store.getShare(token)).toBeNull();
+        expect(await memory.store.wasShareRevoked(token)).toBe(true);
+        await restore("docs");
+        expect(await memory.store.getShare(token)).toBeNull();
+        await flushAudit();
+        expect(
+          events
+            .filter((event) => event.action.startsWith("share."))
+            .map(({ action, actor, details }) => ({ action, actor, details })),
+        ).toMatchObject([
+          { action: "share.created" },
+          {
+            action: "share.items_removed",
+            actor: { type: "system" },
+            details: { items: 1, deleted: false, reason: "trashed" },
+          },
+          {
+            action: "share.revoked",
+            actor: { type: "system" },
+            details: { reason: "trashed" },
+          },
+        ]);
+      } finally {
+        resetAuditForTest();
+      }
     });
     it("a link is not created when its creator's access changes after it was checked", async () => {
       await caller().access.grant({

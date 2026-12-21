@@ -11,7 +11,7 @@ import {
   TransferCancelled,
 } from "../contracts/transfers";
 import { isApiError } from "../safe-path";
-import type { DriveStore } from "../drive-store";
+import type { DriveStore, LinkRemoval } from "../drive-store";
 import type { IdentityMatch, IdentityTolerance } from "../transfer-receipt";
 import type { relocate } from "./changes";
 import { Drive } from "./drive";
@@ -35,7 +35,7 @@ export class TransferFiles extends Context.Service<
     readonly relocate: (
       store: DriveStore,
       change: Parameters<typeof relocate>[1],
-    ) => Effect.Effect<void, DriveFailure | PartwayFailure>;
+    ) => Effect.Effect<readonly LinkRemoval[], DriveFailure | PartwayFailure>;
     readonly identity: (absolute: string) => Step<string>;
     readonly match: (
       absolute: string,

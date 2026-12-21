@@ -4,7 +4,12 @@ import { accessFor, lookupAccess, type Access } from "../access";
 import { auditUser, recordAudit } from "../audit";
 import { DriveRefusal } from "../contracts/drive";
 import { EmptyTrashFailure } from "../contracts/transfers";
-import type { DriveStore, TrashItem } from "../drive-store";
+import type {
+  DriveStore,
+  DriveUser,
+  LinkRemoval,
+  TrashItem,
+} from "../drive-store";
 import { ActivityActor, FileActivityQueue } from "../file-activity";
 import { publishFileEvent } from "../file-events";
 import {
@@ -14,6 +19,7 @@ import {
 } from "../file-mutations";
 import { FileVersions } from "../file-versions";
 import { Homes } from "../homes";
+import { LinkTargets } from "../link-targets";
 import { PendingChanges } from "../pending-changes";
 import { authorize } from "./access";
 import { Drive, check, existing, io, resolve } from "./drive";
@@ -27,6 +33,55 @@ import {
 } from "./transfer-files";
 
 const lifetime = 30 * 24 * 60 * 60 * 1000;
+
+function recordLinkRemovals(
+  user: DriveUser,
+  trashed: string,
+  trashId: string,
+  removals: readonly LinkRemoval[],
+) {
+  const actor = ActivityActor.of(user);
+  for (const { kind, share, removed } of removals) {
+    for (const path of removed)
+      FileActivityQueue.record(
+        FileVersions.trashLocation(trashId) + path.slice(trashed.length),
+        actor,
+        kind === "deleted"
+          ? {
+              action: "link_removed",
+              mode: share.mode,
+              ...LinkTargets.others(share.targets),
+            }
+          : { action: "link_item_removed", mode: share.mode },
+      );
+    const target = {
+      type: "share" as const,
+      id: share.id,
+      label: LinkTargets.label(share.targets),
+    };
+    recordAudit(
+      kind === "deleted"
+        ? {
+            action: "share.revoked",
+            actor: { type: "system" },
+            target,
+            details: { reason: "trashed", trashedBy: user.id },
+          }
+        : {
+            action: "share.items_removed",
+            actor: { type: "system" },
+            target,
+            details: {
+              items: removed.length,
+              deleted: false,
+              reason: "trashed",
+              trashedBy: user.id,
+            },
+          },
+    );
+  }
+}
+
 export const trashUnlocked = Effect.fn("Trash.trashUnlocked")(function* (
   store: DriveStore,
   access: Access,
@@ -43,7 +98,7 @@ export const trashUnlocked = Effect.fn("Trash.trashUnlocked")(function* (
   const trashDir = drive.join(drive.root(), ".nimbus/trash");
   yield* files.mkdir(trashDir, true);
   const deletedAt = yield* Clock.currentTimeMillis;
-  yield* files.relocate(store, {
+  const removals = yield* files.relocate(store, {
     id: PendingChanges.trashMarker(id),
     kind: "trash",
     item: {
@@ -65,6 +120,7 @@ export const trashUnlocked = Effect.fn("Trash.trashUnlocked")(function* (
       ActivityActor.of(access.user),
       { action: "trashed" },
     );
+    recordLinkRemovals(access.user, target.relative, id, removals);
     recordAudit({
       action: "trash.moved",
       actor: auditUser(access.user),

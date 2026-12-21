@@ -35,8 +35,8 @@ const store: DriveStore = {
   ...real,
   // After the trash record, before the rename into trash.
   async addTrash(item) {
-    await real.addTrash(item);
-    return at === "trash" ? crash() : undefined;
+    const removals = await real.addTrash(item);
+    return at === "trash" ? crash() : removals;
   },
   // After the rename into trash, before its pending change is settled.
   async removePendingChange(id) {
@@ -44,8 +44,8 @@ const store: DriveStore = {
     return at === "trashed" ? crash() : real.removePendingChange(id);
   },
   // After the rename out of trash, before sharing is reattached.
-  async restoreTrash(id) {
-    return at === "restore" ? crash() : real.restoreTrash(id);
+  async restoreTrash(id, kind) {
+    return at === "restore" ? crash() : real.restoreTrash(id, kind);
   },
   // After the rename, before sharing and history are relocated.
   async movePath(from, to, settles) {

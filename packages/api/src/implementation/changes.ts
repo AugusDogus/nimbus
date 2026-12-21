@@ -1,5 +1,10 @@
 import * as Effect from "effect/Effect";
-import type { DriveStore, PendingChange, TrashItem } from "../drive-store";
+import type {
+  DriveStore,
+  LinkRemoval,
+  PendingChange,
+  TrashItem,
+} from "../drive-store";
 import { DriveFailure } from "../contracts/drive";
 import type { Recovery } from "../pending-changes";
 import { io } from "./drive";
@@ -75,15 +80,16 @@ const trash = Effect.fn("Changes.trash")(function* (
   item: TrashItem,
   { rename, settle, partway }: Steps,
 ) {
-  yield* io("detach sharing", () => store.addTrash(item));
+  const removals = yield* io("detach sharing", () => store.addTrash(item));
   yield* rename.pipe(
     Effect.tapError(() =>
-      io("undo trash record", () => store.restoreTrash(item.id)).pipe(
+      io("undo trash record", () => store.restoreTrash(item.id, "undo")).pipe(
         Effect.andThen(settle),
       ),
     ),
   );
   yield* settle.pipe(Effect.mapError(partway));
+  return removals;
 });
 
 const restore = Effect.fn("Changes.restore")(function* (
@@ -92,9 +98,9 @@ const restore = Effect.fn("Changes.restore")(function* (
   { rename, reverse, settle }: Steps,
 ) {
   yield* rename.pipe(Effect.tapError(() => settle));
-  yield* io("restore sharing", () => store.restoreTrash(trashId)).pipe(
-    Effect.tapError(() => reverse.pipe(Effect.andThen(settle))),
-  );
+  yield* io("restore sharing", () =>
+    store.restoreTrash(trashId, "restore"),
+  ).pipe(Effect.tapError(() => reverse.pipe(Effect.andThen(settle))));
   yield* settle;
 });
 
@@ -116,9 +122,14 @@ export const relocate = Effect.fn("Changes.relocate")(function* (
     store.addPendingChange({ id, identity, ...record }),
   );
   const actions = steps(store, change, files);
-  if (change.kind === "move") return yield* move(store, change, files, actions);
+  const none: readonly LinkRemoval[] = [];
+  if (change.kind === "move") {
+    yield* move(store, change, files, actions);
+    return none;
+  }
   if (change.kind === "trash") return yield* trash(store, change.item, actions);
-  return yield* restore(store, change.trashId, actions);
+  yield* restore(store, change.trashId, actions);
+  return none;
 }, Effect.uninterruptible);
 
 type RecoveryFiles = {
@@ -167,7 +178,10 @@ export const recover = Effect.fn("Changes.recover")(function* (
     item !== null && (yield* files.identity(item.path)) === change.identity;
   if (!trashed && original)
     yield* io("reattach interrupted sharing", () =>
-      store.restoreTrash(change.trashId),
+      store.restoreTrash(
+        change.trashId,
+        change.kind === "trash" ? "undo" : "restore",
+      ),
     );
   yield* settle;
   if (item && !trashed && !original) return "unclear";

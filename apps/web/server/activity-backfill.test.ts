@@ -175,10 +175,11 @@ describe("activity backfill", () => {
   test("history goes to Trash and back with its file", async () => {
     await drive.write("notes.txt");
     const owner = drive.caller("owner");
-    await owner.shares.create({
+    // A grant, unlike a link, comes back with its item.
+    await owner.access.grant({
       path: "notes.txt",
-      expiresAt: null,
-      mode: "download",
+      subject: { type: "user", id: "alice" },
+      permission: "read",
     });
     const { trashId } = await owner.files.delete({ path: "notes.txt" });
     await owner.trash.restore({ id: trashId });
@@ -187,7 +188,7 @@ describe("activity backfill", () => {
     expect(await activity("owner", "notes.txt")).toEqual([
       { kind: "restored" },
       { kind: "trashed" },
-      { kind: "link_created", mode: "download", others: 0 },
+      { kind: "access_added", subject: "alice", permission: "read" },
     ]);
   });
 

@@ -781,7 +781,7 @@ const trash = defineEffectTool({
   name: "move_to_trash",
   title: "Move to trash",
   description:
-    "Move a file or folder to trash. It can be restored for 30 days with restore_from_trash. While it is in trash its public links, file requests, direct sharing, and stars stop working; restoring it brings them back.",
+    "Move a file or folder to trash. It can be restored for 30 days with restore_from_trash. It leaves every public link for good, and a link left with nothing is turned off; restoring it does not bring links back. While it is in trash its file requests, direct sharing, and stars stop working; restoring it brings them back.",
   scope: McpScope.write,
   annotations: destructive,
   input: z.object({ path: pathInput }),

@@ -347,7 +347,7 @@ describe("changes interrupted by a crash", () => {
         trashId,
       });
       await rename(trashed, path.join(root, "doc.txt"));
-      await store.restoreTrash(trashId);
+      await store.restoreTrash(trashId, "restore");
       const [recovered] = await PendingChanges.recover(store, root);
       expect(recovered?.outcome).toBe("finished");
       expect(await store.listPendingChanges()).toEqual([]);

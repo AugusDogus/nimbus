@@ -97,8 +97,9 @@ describe("moving and copying onto existing destinations", () => {
     const store = {
       ...memory.store,
       addTrash: async (item: TrashItem) => {
-        await memory.store.addTrash(item);
+        const removals = await memory.store.addTrash(item);
         await mkdir(path.join(root, ".nimbus", "trash", item.id));
+        return removals;
       },
       removePendingChange: async (id: string) => {
         expect(await memory.store.listTrash(null)).toEqual([]);

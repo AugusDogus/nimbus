@@ -33,28 +33,15 @@ const publicShare = (share: Share) => {
   };
 };
 
-const withTrashed = Effect.fn("Shares.withTrashed")(function* (
-  drive: Pick<DriveStore, "trashedLinkTargets">,
-  links: readonly Share[],
-) {
-  const trashed = yield* io("read link items in trash", () =>
-    drive.trashedLinkTargets(links.map((link) => link.id)),
-  );
-  return links.map((link) => ({
-    link,
-    trashed: trashed.get(link.id) ?? [],
-  }));
-});
-
 export const list = Effect.fn("Shares.list")(function* (
-  drive: Pick<DriveStore, "listShares" | "trashedLinkTargets">,
+  drive: Pick<DriveStore, "listShares">,
   access: Access,
 ) {
   const links = yield* io("list public shares", () =>
     drive.listShares(access.user.id),
   );
-  return (yield* withTrashed(drive, links)).map(({ link, trashed }) => {
-    const authority = LinkAuthority.of(access, link, trashed);
+  return links.map((link) => {
+    const authority = LinkAuthority.of(access, link);
     if (authority.kind === "all") return publicShare(link);
     const rest = link.targets.filter(
       (target) => !authority.managed.includes(target),
@@ -66,7 +53,7 @@ export const list = Effect.fn("Shares.list")(function* (
       kind: "partial" as const,
       ...settingsOf(link),
       managed: authority.managed,
-      others: rest.length - unreadable + trashed.length,
+      others: rest.length - unreadable,
       unreadable,
     };
   });
@@ -93,13 +80,13 @@ export const forItem = Effect.fn("Shares.forItem")(function* (
       name: found ? found.name.trim() || found.email : "Another account",
     } as const;
   };
-  return (yield* withTrashed(drive, links)).map(({ link, trashed }) =>
-    LinkAuthority.of(access, link, trashed).kind === "all"
+  return links.map((link) =>
+    LinkAuthority.of(access, link).kind === "all"
       ? { ...publicShare(link), creator: creator(link.createdBy) }
       : {
           kind: "partial" as const,
           ...settingsOf(link),
-          others: LinkAuthority.size(link, trashed) - 1,
+          others: link.targets.length - 1,
           creator: creator(link.createdBy),
         },
   );
@@ -113,7 +100,7 @@ const unchanged = (message: string) =>
 
 const notManaged = () =>
   unchanged(
-    "This link was turned off, or you do not manage sharing of every item it opens, including any in trash.",
+    "This link was turned off, or you do not manage sharing of every item it opens.",
   );
 
 const whileHeld = Effect.fn("Shares.whileHeld")(function* <A, E, R>(
@@ -136,14 +123,7 @@ const whileHeld = Effect.fn("Shares.whileHeld")(function* <A, E, R>(
         "This link's items moved while you changed the link. Nothing was changed. Refresh and try again.",
     });
   const access = yield* lookupAccess(drive, userId);
-  const trashed = yield* io("read link items in trash", () =>
-    drive.trashedLinkTargets([share.id]),
-  );
-  return yield* operation(
-    share,
-    access,
-    LinkAuthority.of(access, share, trashed.get(share.id) ?? []),
-  );
+  return yield* operation(share, access, LinkAuthority.of(access, share));
 });
 
 const withShare = Effect.fn("Shares.withShare")(function* <A, E, R>(
@@ -193,7 +173,7 @@ export const update = Effect.fn("Shares.update")(function* (
         ? new DriveRefusal({
             code: "FORBIDDEN",
             message:
-              "You no longer manage sharing of every item this link opens, including any in trash, so you cannot change it. The link is unchanged.",
+              "You no longer manage sharing of every item this link opens, so you cannot change it. The link is unchanged.",
           })
         : notManaged();
     const updated = yield* io("save public share", () =>

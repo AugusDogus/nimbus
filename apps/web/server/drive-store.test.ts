@@ -109,7 +109,7 @@ test("movePath drops records left at the vacant destination instead of attaching
   expect(await store.listBookmarks("reader")).toEqual([]);
 });
 
-test("trash detaches records, hides them from listings, and restores them with the item", async () => {
+test("trash detaches records, hides them from listings, and restores them with the item, except links", async () => {
   await store.saveGrant(grant("inside", "docs/report.txt"));
   await store.saveGrant(grant("outside", "docs-old"));
   await store.createShare({
@@ -129,27 +129,28 @@ test("trash detaches records, hides them from listings, and restores them with t
     deletedAt: 1,
     expiresAt: 2,
   };
-  await store.addTrash(item);
+  expect(await store.addTrash(item)).toMatchObject([
+    { kind: "deleted", share: { id: "inside" }, removed: ["docs"] },
+  ]);
   expect(await paths()).toEqual({
     grants: ["docs-old"],
     shares: [],
     bookmarks: [],
   });
   expect(await store.getShare("token-inside")).toBeNull();
+  expect(await store.wasShareRevoked("token-inside")).toBe(true);
   expect(await store.listTrash(null)).toEqual([item]);
   expect(await store.getTrash("trash-1")).toEqual(item);
   // A grant created at the vacant path while the item was in trash must not survive restoration.
   await store.saveGrant({ ...grant("intruder", "docs"), permission: "admin" });
-  await store.restoreTrash("trash-1");
+  await store.restoreTrash("trash-1", "restore");
   expect(await store.listTrash(null)).toEqual([]);
   expect(await paths()).toEqual({
     grants: ["docs-old", "docs/report.txt"],
-    shares: ["docs"],
+    shares: [],
     bookmarks: ["docs"],
   });
-  expect((await store.getShare("token-inside"))?.passwordHash).toBe(
-    "secret-hash",
-  );
+  expect(await store.getShare("token-inside")).toBeNull();
   expect(await store.listBookmarks("reader")).toMatchObject([
     { path: "docs", starred: true, accessedAt: 5, visits: 1 },
   ]);
@@ -168,7 +169,6 @@ test("restoring skips records whose account or group was removed while the item 
     ...grant("user", "docs"),
     subject: { type: "user", id: "gone" },
   });
-  await store.createShare({ ...share("gone", "docs"), createdBy: "gone" });
   await store.saveBookmark("gone", {
     path: "docs",
     starred: true,
@@ -184,13 +184,13 @@ test("restoring skips records whose account or group was removed while the item 
   });
   client.run("DELETE FROM user WHERE id = 'gone'");
   await store.removeGroup("team");
-  await store.restoreTrash("trash-2");
+  await store.restoreTrash("trash-2", "restore");
   expect(await store.grantsForPath("docs")).toEqual([]);
-  expect(await store.getShare("token-gone")).toBeNull();
+  expect(await store.listBookmarks("gone")).toEqual([]);
 });
 
 test("removing trash discards its detached records", async () => {
-  await store.createShare(share("purged", "file.txt"));
+  await store.saveGrant(grant("purged", "file.txt"));
   await store.addTrash({
     id: "trash-3",
     path: "file.txt",
@@ -199,8 +199,8 @@ test("removing trash discards its detached records", async () => {
     expiresAt: 2,
   });
   await store.removeTrash("trash-3");
-  await store.restoreTrash("trash-3");
-  expect(await store.getShare("token-purged")).toBeNull();
+  await store.restoreTrash("trash-3", "restore");
+  expect(await store.grantsForPath("file.txt")).toEqual([]);
 });
 
 test("dead properties follow moves, survive trash and restore, and are copied", async () => {
@@ -238,7 +238,7 @@ test("dead properties follow moves, survive trash and restore, and are copied", 
     expiresAt: 2,
   });
   expect((await store.davProperties(["moved", "moved/file.txt"])).size).toBe(0);
-  await store.restoreTrash("trash-4");
+  await store.restoreTrash("trash-4", "restore");
   expect((await store.davProperties(["moved", "moved/file.txt"])).size).toBe(2);
 });
 
@@ -338,28 +338,6 @@ test("a link's password is left as stored when kept, and replaced or removed oth
   expect(await hash()).toBeNull();
 });
 
-test("a link restored from trash keeps its download limit, count and preview-only mode", async () => {
-  await store.createShare({
-    ...share("limited", "docs"),
-    maxDownloads: 3,
-    mode: "view",
-  });
-  expect(await store.claimDownload("limited")).toBe(true);
-  await store.addTrash({
-    id: "trash-limits",
-    path: "docs",
-    deletedBy: "owner",
-    deletedAt: 1,
-    expiresAt: 2,
-  });
-  await store.restoreTrash("trash-limits");
-  expect(await store.getShare("token-limited")).toMatchObject({
-    maxDownloads: 3,
-    downloadCount: 1,
-    mode: "view",
-  });
-});
-
 const fileRequest = (id: string, path: string) => ({
   id,
   token: `request-${id}`,
@@ -401,7 +379,7 @@ test("file requests follow their folder through moves, and trash suspends them w
   expect(await store.fileRequests.getByToken("request-inbox")).toBeNull();
   // A request created at the vacant path while the folder was in trash is not kept on restore.
   await store.fileRequests.create(fileRequest("intruder", "moved/inbox"));
-  await store.restoreTrash("trash-requests");
+  await store.restoreTrash("trash-requests", "restore");
   expect((await store.fileRequests.getByToken("request-inbox"))?.path).toBe(
     "moved/inbox",
   );
@@ -425,12 +403,12 @@ test("file requests are discarded with content merged into another item, and wit
     expiresAt: 2,
   });
   await store.removeTrash("trash-purged");
-  await store.restoreTrash("trash-purged");
+  await store.restoreTrash("trash-purged", "restore");
   expect(await store.fileRequests.getByToken("request-purged")).toBeNull();
 });
 
 test("trash rows saved without file requests still restore", async () => {
-  await store.createShare(share("legacy", "legacy"));
+  await store.saveGrant(grant("legacy", "legacy"));
   await store.addTrash({
     id: "trash-legacy",
     path: "legacy",
@@ -441,8 +419,8 @@ test("trash rows saved without file requests still restore", async () => {
   client.run(
     `UPDATE nimbus_trash SET detached_access = json_remove(detached_access, '$.fileRequests') WHERE id = 'trash-legacy'`,
   );
-  await store.restoreTrash("trash-legacy");
-  expect([...((await store.getShare("token-legacy"))?.targets ?? [])]).toEqual([
+  await store.restoreTrash("trash-legacy", "restore");
+  expect((await store.grantsForPath("legacy")).map((row) => row.id)).toEqual([
     "legacy",
   ]);
 });
@@ -498,7 +476,7 @@ test("file history moves with its file on rename, trash and restore, in the same
   await store.versions.add(
     version("b1b2c3d4-0000-4000-8000-000000000005", "moved/report 😀.txt"),
   );
-  await store.restoreTrash("trash-v");
+  await store.restoreTrash("trash-v", "restore");
   expect(await historyPaths()).toEqual([
     "a_%b/other.txt",
     "moved",
@@ -597,7 +575,7 @@ test("concurrent moves, trashes, restores and their pending changes commit toget
   expect((await paths()).grants).toEqual([]);
   expect(
     await commits(
-      items.map((_, index) => store.restoreTrash(`trash-${index}`)),
+      items.map((_, index) => store.restoreTrash(`trash-${index}`, "restore")),
     ),
   ).toBeLessThan(items.length / 4);
   expect((await paths()).grants).toEqual(
@@ -843,7 +821,7 @@ test("an owner keeps at most the 1,000 most recent revoked links", async () => {
   setSystemTime();
 });
 
-test("a link to several items follows each through moves and trash, and goes with its last", async () => {
+test("a link to several items follows each through moves, and loses each trashed one for good", async () => {
   await store.createShare(share("items", "b.txt", "a", "c"));
   const targets = async () => [
     ...((await store.getShare("token-items"))?.targets ?? []),
@@ -857,65 +835,74 @@ test("a link to several items follows each through moves and trash, and goes wit
   await store.movePath("a", "moved/a");
   expect(await targets()).toEqual(["b.txt", "c", "moved/a"]);
 
-  const trash = (id: string, path: string) =>
-    store.addTrash({
-      id,
-      path,
-      deletedBy: "owner",
-      deletedAt: 1,
-      expiresAt: 2,
-    });
-  await trash("trash-b", "b.txt");
+  const trash = async (id: string, path: string) =>
+    (
+      await store.addTrash({
+        id,
+        path,
+        deletedBy: "owner",
+        deletedAt: 1,
+        expiresAt: 2,
+      })
+    ).map(({ kind, removed }) => ({ kind, removed }));
+  expect(await trash("trash-b", "b.txt")).toEqual([
+    { kind: "detached", removed: ["b.txt"] },
+  ]);
   expect(await targets()).toEqual(["c", "moved/a"]);
   expect((await store.sharingAt(["b.txt"])).links).toEqual([]);
-  await trash("trash-moved", "moved");
-  await trash("trash-c", "c");
-  // Every item in trash, the link keeps them all but opens nothing.
-  expect(await store.getShare("token-items")).toBeNull();
-  expect(await store.listShares("owner")).toEqual([]);
-  expect((await store.sharedPaths()).links).toEqual([]);
-  expect(await store.trashedLinkTargets(["items"])).toEqual(
-    new Map([["items", ["b.txt", "c", "moved/a"]]]),
-  );
-
-  // Restored in any order, each item returns to the link.
-  await store.restoreTrash("trash-b");
-  expect(await targets()).toEqual(["b.txt"]);
-  await store.restoreTrash("trash-c");
-  expect(await targets()).toEqual(["b.txt", "c"]);
-  await store.restoreTrash("trash-moved");
-  expect(await targets()).toEqual(["b.txt", "c", "moved/a"]);
-  expect(await store.trashedLinkTargets(["items"])).toEqual(new Map());
-});
-
-test("purging an item in trash removes only its place in a link, and the link with its last", async () => {
-  await store.createShare(share("items", "a", "b"));
-  const trash = (id: string, path: string) =>
-    store.addTrash({
-      id,
-      path,
-      deletedBy: "owner",
-      deletedAt: 1,
-      expiresAt: 2,
-    });
-  await trash("trash-a", "a");
-  await store.removeTrash("trash-a");
-  expect([...((await store.getShare("token-items"))?.targets ?? [])]).toEqual([
-    "b",
+  expect(await trash("trash-moved", "moved")).toEqual([
+    { kind: "detached", removed: ["moved/a"] },
   ]);
-  await trash("trash-b", "b");
-  expect(await store.trashedLinkTargets(["items"])).toEqual(
-    new Map([["items", ["b"]]]),
-  );
-  await store.removeTrash("trash-b");
-  expect(await store.trashedLinkTargets(["items"])).toEqual(new Map());
-  await store.restoreTrash("trash-b");
+  await store.restoreTrash("trash-b", "restore");
+  expect(await targets()).toEqual(["c"]);
+  expect(await trash("trash-c", "c")).toEqual([
+    { kind: "deleted", removed: ["c"] },
+  ]);
+  expect(await store.getShare("token-items")).toBeNull();
+  expect(await store.wasShareRevoked("token-items")).toBe(true);
+  expect((await store.sharedPaths()).links).toEqual([]);
+  // Restored in any order, no item returns to the link, and the link does not come back.
+  await store.restoreTrash("trash-c", "restore");
+  await store.restoreTrash("trash-moved", "restore");
   expect(await store.getShare("token-items")).toBeNull();
   expect(
     client
-      .query<{ n: number }, []>("SELECT count(*) AS n FROM nimbus_share")
+      .query<{ n: number }, []>("SELECT count(*) AS n FROM nimbus_share_target")
       .get()?.n,
   ).toBe(0);
+  // An item in no link is trashed without a change to any.
+  expect(await trash("trash-unshared", "b.txt")).toEqual([]);
+});
+
+test("undoing a trash that never moved its item returns it to its links, and brings back the link it emptied", async () => {
+  await store.createShare(share("both", "a", "b"));
+  await store.createShare({ ...share("only", "a"), maxDownloads: 3 });
+  const item = (id: string) => ({
+    id,
+    path: "a",
+    deletedBy: "owner",
+    deletedAt: 1,
+    expiresAt: 2,
+  });
+  await store.addTrash(item("failed"));
+  expect(await store.getShare("token-only")).toBeNull();
+  await store.restoreTrash("failed", "undo");
+  expect([...((await store.getShare("token-both"))?.targets ?? [])]).toEqual([
+    "a",
+    "b",
+  ]);
+  expect(await store.getShare("token-only")).toMatchObject({
+    targets: ["a"],
+    maxDownloads: 3,
+  });
+  expect(await store.wasShareRevoked("token-only")).toBe(false);
+  // Restored from trash instead, it comes back to no link.
+  await store.addTrash(item("done"));
+  await store.restoreTrash("done", "restore");
+  expect([...((await store.getShare("token-both"))?.targets ?? [])]).toEqual([
+    "b",
+  ]);
+  expect(await store.getShare("token-only")).toBeNull();
 });
 
 test("a link loses only the items claimed at a vacant path, and is removed with its last", async () => {
@@ -964,7 +951,7 @@ test("a link changes only while it still has the targets it was checked with", a
   expect(await store.wasShareRevoked("token-items")).toBe(true);
 });
 
-test("trash rows saved when a link had one path restore it with that target", async () => {
+test("trash rows saved with a link by earlier releases restore the item and discard the link", async () => {
   await store.createShare(share("legacy", "legacy"));
   await store.addTrash({
     id: "trash-legacy",
@@ -980,10 +967,14 @@ test("trash rows saved when a link had one path restore it with that target", as
     `UPDATE nimbus_trash SET detached_access = json_remove(json_set(detached_access, '$.shares', json(?)), '$.shareTargets') WHERE id = 'trash-legacy'`,
     [JSON.stringify([{ ...legacy, path: "legacy" }])],
   );
-  await store.restoreTrash("trash-legacy");
-  expect([...((await store.getShare("token-legacy"))?.targets ?? [])]).toEqual([
-    "legacy",
-  ]);
+  await store.restoreTrash("trash-legacy", "restore");
+  expect(await store.listTrash(null)).toEqual([]);
+  expect(await store.getShare("token-legacy")).toBeNull();
+  expect(
+    client
+      .query<{ n: number }, []>("SELECT count(*) AS n FROM nimbus_share")
+      .get()?.n,
+  ).toBe(0);
 });
 
 test("a link is created only while access is as it was checked", async () => {
