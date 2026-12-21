@@ -24,10 +24,10 @@ index b648a0da4c07a85d04c53b9be5dbdc0c60b7d47a..a9bd143d84ec0cef45d961bb05376ad6
  }
  
 diff --git a/mobi.js b/mobi.js
-index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b727f6b591 100644
+index 116477d46aa5782f4082f11c543735818c84e64f..1397f7514aaa7b810a03f36086811dd9b1fd0dcd 100644
 --- a/mobi.js
 +++ b/mobi.js
-@@ -5,6 +5,113 @@ const unescapeHTML = str => {
+@@ -5,6 +5,119 @@ const unescapeHTML = str => {
      return textarea.value
  }
  
@@ -69,6 +69,12 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
 +
 +export class DecodeLimitError extends RangeError {
 +    name = 'DecodeLimitError'
++}
++
++// Nimbus: a book whose text is encrypted in any rendition it holds, record 0's or a combination
++// book's KF8 one, is refused before anything in it is decoded, and never decrypted
++export class ProtectedBookError extends Error {
++    name = 'ProtectedBookError'
 +}
 +
 +const damaged = what => new Error(`This book is damaged: ${what}.`)
@@ -141,7 +147,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
  const MIME = {
      XML: 'application/xml',
      XHTML: 'application/xhtml+xml',
-@@ -203,6 +310,13 @@ const getVarLen = (byteArray, i = 0) => {
+@@ -203,6 +316,13 @@ const getVarLen = (byteArray, i = 0) => {
      return { value, length }
  }
  
@@ -155,7 +161,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
  // variable-length quantity, but read from the end of data
  const getVarLenFromEnd = byteArray => {
      let value = 0
-@@ -226,9 +340,12 @@ const countUnsetEnd = x => {
+@@ -226,9 +346,12 @@ const countUnsetEnd = x => {
      return count
  }
  
@@ -169,7 +175,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
          const byte = array[i]
          if (byte === 0) output.push(0) // uncompressed literal, just copy it
          else if (byte <= 8) // copy next 1-8 bytes
-@@ -262,10 +379,13 @@ const read32Bits = (byteArray, from) => {
+@@ -262,10 +385,13 @@ const read32Bits = (byteArray, from) => {
      return (bits >> (8n - BigInt(end & 7))) & 0xffffffffn
  }
  
@@ -184,7 +190,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
  
      // table1 is indexed by byte value
      const table1 = Array.from({ length: 256 }, (_, i) => offset1 + i * 4)
-@@ -283,45 +403,70 @@ const huffcdic = async (mobi, loadRecord) => {
+@@ -283,45 +409,70 @@ const huffcdic = async (mobi, loadRecord) => {
          const record = await loadRecord(mobi.huffcdic + i)
          const cdic = getStruct(CDIC_HEADER, record)
          if (cdic.magic !== 'CDIC') throw new Error('Invalid CDIC record')
@@ -267,7 +273,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
      }
      return decompress
  }
-@@ -336,15 +481,21 @@ const getIndexData = async (indxIndex, loadRecord) => {
+@@ -336,15 +487,21 @@ const getIndexData = async (indxIndex, loadRecord) => {
      const tagx = getStruct(TAGX_HEADER, tagxBuffer)
      if (tagx.magic !== 'TAGX') throw new Error('Invalid TAGX section')
      const numTags = (tagx.length - 12) / 4
@@ -289,7 +295,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
              const index = pos
              const { value, length } = getVarLen(array, pos)
              pos += length
-@@ -361,6 +512,11 @@ const getIndexData = async (indxIndex, loadRecord) => {
+@@ -361,6 +518,11 @@ const getIndexData = async (indxIndex, loadRecord) => {
          const array = new Uint8Array(record)
          const indx = getStruct(INDX_HEADER, record)
          if (indx.magic !== 'INDX') throw new Error('Invalid INDX record')
@@ -301,7 +307,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
          for (let j = 0; j < indx.numRecords; j++) {
              const offsetOffset = indx.idxt + 4 + 2 * j
              const offset = getUint(record.slice(offsetOffset, offsetOffset + 2))
-@@ -369,6 +525,11 @@ const getIndexData = async (indxIndex, loadRecord) => {
+@@ -369,6 +531,11 @@ const getIndexData = async (indxIndex, loadRecord) => {
              const name = getString(record.slice(offset + 1, offset + 1 + length))
  
              const tags = []
@@ -313,7 +319,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
              const startPos = offset + 1 + length
              let controlByteIndex = 0
              let pos = startPos + tagx.numControlBytes
-@@ -381,7 +542,7 @@ const getIndexData = async (indxIndex, loadRecord) => {
+@@ -381,7 +548,7 @@ const getIndexData = async (indxIndex, loadRecord) => {
                  const value = getUint(record.slice(offset, offset + 1)) & mask
                  if (value === mask) {
                      if (countBitsSet(mask) > 1) {
@@ -322,7 +328,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
                          tags.push([tag, null, value, numValues])
                          pos += length
                      } else tags.push([tag, 1, null, numValues])
-@@ -393,14 +554,16 @@ const getIndexData = async (indxIndex, loadRecord) => {
+@@ -393,14 +560,16 @@ const getIndexData = async (indxIndex, loadRecord) => {
                  const values = []
                  if (valueCount != null) {
                      for (let i = 0; i < valueCount * numValues; i++) {
@@ -341,7 +347,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
                          values.push(value)
                          pos += length
                          count += length
-@@ -427,9 +590,20 @@ const getNCX = async (indxIndex, loadRecord) => {
+@@ -427,9 +596,20 @@ const getNCX = async (indxIndex, loadRecord) => {
          firstChild: tagMap[22]?.[0],
          lastChild: tagMap[23]?.[0],
      }))
@@ -363,7 +369,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
          return item
      }
      return items.filter(item => item.headingLevel === 0).map(getChildren)
-@@ -441,9 +615,14 @@ const getEXTH = (buf, encoding) => {
+@@ -441,9 +621,14 @@ const getEXTH = (buf, encoding) => {
      const decoder = getDecoder(encoding)
      const results = {}
      let offset = 12
@@ -378,7 +384,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
          if (type in EXTH_RECORD_TYPE) {
              const [name, typ, many] = EXTH_RECORD_TYPE[type]
              const data = buf.slice(offset + 8, offset + length)
-@@ -458,7 +637,7 @@ const getEXTH = (buf, encoding) => {
+@@ -458,7 +643,7 @@ const getEXTH = (buf, encoding) => {
      return results
  }
  
@@ -387,7 +393,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
      const { flags, dataStart, keyLength, keyStart } = getStruct(FONT_HEADER, buf)
      const array = new Uint8Array(buf.slice(dataStart))
      // deobfuscate font
-@@ -469,11 +648,19 @@ const getFont = async (buf, unzlib) => {
+@@ -469,11 +654,19 @@ const getFont = async (buf, unzlib) => {
          for (var i = 0; i < length; i++) array[i] = array[i] ^ key[i % key.length]
      }
      // decompress font
@@ -412,7 +418,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
      }
      return array
  }
-@@ -490,6 +677,8 @@ class PDB {
+@@ -490,6 +683,8 @@ class PDB {
      async open(file) {
          this.#file = file
          const pdb = getStruct(PDB_HEADER, await file.slice(0, 78).arrayBuffer())
@@ -421,7 +427,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
          this.pdb = pdb
          const buffer = await file.slice(78, 78 + pdb.numRecords * 8).arrayBuffer()
          // get start and end offsets for each record
-@@ -498,11 +687,13 @@ class PDB {
+@@ -498,11 +693,13 @@ class PDB {
              .map((x, i, a) => [x, a[i + 1]])
      }
      loadRecord(index) {
@@ -435,7 +441,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
          const start = this.#offsets[index][0]
          return getString(await this.#file.slice(start, start + 4).arrayBuffer())
      }
-@@ -515,9 +706,10 @@ export class MOBI extends PDB {
+@@ -515,9 +712,10 @@ export class MOBI extends PDB {
      #encoder
      #decompress
      #removeTrailingEntries
@@ -447,7 +453,23 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
      }
      async open(file) {
          await super.open(file)
-@@ -564,9 +756,10 @@ export class MOBI extends PDB {
+@@ -533,6 +731,7 @@ export class MOBI extends PDB {
+                 this.#start = boundary
+                 isKF8 = true
+             } catch (e) {
++                if (e instanceof ProtectedBookError) throw e
+                 console.warn(e)
+                 console.warn('Failed to open KF8; falling back to MOBI')
+             }
+@@ -542,6 +741,7 @@ export class MOBI extends PDB {
+     }
+     #getHeaders(buf) {
+         const palmdoc = getStruct(PALMDOC_HEADER, buf)
++        if (palmdoc.encryption) throw new ProtectedBookError('The book is copy-protected.')
+         const mobi = getStruct(MOBI_HEADER, buf)
+         if (mobi.magic !== 'MOBI') throw new Error('Missing MOBI header')
+ 
+@@ -564,9 +764,10 @@ export class MOBI extends PDB {
  
          // set up decompressor
          const { compression } = palmdoc
@@ -460,7 +482,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
              : null
          if (!this.#decompress) throw new Error('Unknown compression type')
  
-@@ -603,11 +796,15 @@ export class MOBI extends PDB {
+@@ -603,11 +804,15 @@ export class MOBI extends PDB {
              .then(buf => new Uint8Array(buf))
              .then(this.#removeTrailingEntries)
              .then(this.#decompress)
@@ -477,7 +499,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
          if (magic === 'VIDE' || magic === 'AUDI') return buf.slice(12)
          return buf
      }
-@@ -641,8 +838,33 @@ export class MOBI extends PDB {
+@@ -641,8 +846,33 @@ export class MOBI extends PDB {
      }
  }
  
@@ -513,7 +535,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
  
  const getIndent = el => {
      let x = 0
-@@ -659,6 +881,7 @@ const getIndent = el => {
+@@ -659,6 +889,7 @@ const getIndent = el => {
  }
  
  class MOBI6 {
@@ -521,7 +543,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
      parser = new DOMParser()
      serializer = new XMLSerializer()
      #resourceCache = new Map()
-@@ -672,16 +895,21 @@ class MOBI6 {
+@@ -672,16 +903,21 @@ class MOBI6 {
      }
      async init() {
          // load all text records in an array
@@ -548,7 +570,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
  
          // split content into sections at each `<mbp:pagebreak>`
          this.#sections = [0]
-@@ -691,11 +919,13 @@ class MOBI6 {
+@@ -691,11 +927,13 @@ class MOBI6 {
              .map(str => Uint8Array.from(str, x => x.charCodeAt(0)))
              .map(raw => ({ book: this, raw }))
              // get start and end filepos for each section
@@ -563,7 +585,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
              }, [])
  
          this.sections = this.#sections.map((section, index) => ({
-@@ -754,8 +984,7 @@ class MOBI6 {
+@@ -754,8 +992,7 @@ class MOBI6 {
          // get list of all `filepos` references in the book,
          // which will be used to insert anchor elements
          // because only then can they be referenced in the DOM
@@ -573,7 +595,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
              .map(filepos => ({ filepos, number: Number(filepos) }))
              .sort((a, b) => a.number - b.number)
  
-@@ -814,15 +1043,17 @@ class MOBI6 {
+@@ -814,15 +1051,17 @@ class MOBI6 {
              .filter(({ number }) => number >= section.start && number < section.end)
              .map(obj => ({ ...obj, offset: obj.number - section.start }))
          let arr = raw
@@ -595,7 +617,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
          this.#textCache.set(section, str)
          return str
      }
-@@ -832,6 +1063,7 @@ class MOBI6 {
+@@ -832,6 +1071,7 @@ class MOBI6 {
      }
      async loadSection(section) {
          if (this.#cache.has(section)) return this.#cache.get(section)
@@ -603,7 +625,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
          const doc = await this.createDocument(section)
  
          // inject default stylesheet
-@@ -848,22 +1080,23 @@ class MOBI6 {
+@@ -848,22 +1088,23 @@ class MOBI6 {
          }`))
  
          await this.replaceResources(doc)
@@ -631,7 +653,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
          return [index, `filepos${filepos}`]
      }
      getTOCFragment(doc, id) {
-@@ -873,6 +1106,7 @@ class MOBI6 {
+@@ -873,6 +1114,7 @@ class MOBI6 {
          return /^(?!blob|filepos)\w+:/i.test(uri)
      }
      destroy() {
@@ -639,7 +661,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
          for (const url of this.#resourceCache.values()) URL.revokeObjectURL(url)
          for (const url of this.#cache.values()) URL.revokeObjectURL(url)
      }
-@@ -923,6 +1157,7 @@ const getPageSpread = properties => {
+@@ -923,6 +1165,7 @@ const getPageSpread = properties => {
  }
  
  class KF8 {
@@ -647,7 +669,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
      parser = new DOMParser()
      serializer = new XMLSerializer()
      #cache = new Map()
-@@ -930,9 +1165,14 @@ class KF8 {
+@@ -930,9 +1173,14 @@ class KF8 {
      #fragmentSelectors = new Map()
      #tables = {}
      #sections
@@ -664,7 +686,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
      #lastLoadedHead = -1
      #lastLoadedTail = -1
      #type = MIME.XHTML
-@@ -948,6 +1188,9 @@ class KF8 {
+@@ -948,6 +1196,9 @@ class KF8 {
              const fdstBuffer = await loadRecord(kf8.fdst)
              const fdst = getStruct(FDST_HEADER, fdstBuffer)
              if (fdst.magic !== 'FDST') throw new Error('Missing FDST record')
@@ -674,7 +696,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
              const fdstTable = Array.from({ length: fdst.numEntries },
                  (_, i) => 12 + i * 8)
                  .map(offset => [
-@@ -975,14 +1218,23 @@ class KF8 {
+@@ -975,14 +1226,23 @@ class KF8 {
          this.#tables.skelTable = skelTable
          this.#tables.fragTable = fragTable
  
@@ -699,7 +721,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
  
          const resources = await this.getResourcesByMagic(['RESC', 'PAGE'])
          const pageSpreads = new Map()
-@@ -1065,30 +1317,43 @@ class KF8 {
+@@ -1065,30 +1325,43 @@ class KF8 {
              }))
          }
      }
@@ -752,7 +774,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
      }
      // NOTE: there doesn't seem to be a way to access text randomly?
      // how to know the decompressed size of the records without decompressing?
-@@ -1096,27 +1361,30 @@ class KF8 {
+@@ -1096,27 +1369,30 @@ class KF8 {
      async loadRaw(start, end) {
          // here we load either from the front or back until we have reached the
          // required offsets; at worst you'd have to load half the book at once
@@ -792,7 +814,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
      }
      loadFlow(index) {
          if (index < 0xffffffff)
-@@ -1125,23 +1393,34 @@ class KF8 {
+@@ -1125,23 +1401,34 @@ class KF8 {
      async loadText(section) {
          const { skel, frags, length } = section
          const raw = await this.loadRaw(skel.offset, skel.offset + length)
@@ -837,7 +859,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
      }
      async createDocument(section) {
          const str = await this.loadText(section)
-@@ -1149,6 +1428,7 @@ class KF8 {
+@@ -1149,6 +1436,7 @@ class KF8 {
      }
      async loadSection(section) {
          if (this.#cache.has(section)) return this.#cache.get(section)
@@ -845,7 +867,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
          const str = await this.loadText(section)
          const replaced = await this.replaceResources(str)
  
-@@ -1162,14 +1442,14 @@ class KF8 {
+@@ -1162,14 +1450,14 @@ class KF8 {
              for (const el of doc.querySelectorAll(`img[src="${url}"]`))
                  el.replaceWith(node)
          }
@@ -864,7 +886,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
      }
      #setFragmentSelector(id, offset, selector) {
          const map = this.#fragmentSelectors.get(id)
-@@ -1192,7 +1472,7 @@ class KF8 {
+@@ -1192,7 +1480,7 @@ class KF8 {
          const frag = frags.find(frag => frag.index === fid)
          const offset = skel.offset + skel.length + frag.offset
          const fragRaw = await this.loadRaw(offset, offset + frag.length)
@@ -873,7 +895,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..da436f8ec603d09410abbfb2494983b7
          const selector = getFragmentSelector(str)
          this.#setFragmentSelector(fid, off, selector)
          const anchor = doc => doc.querySelector(selector)
-@@ -1211,6 +1491,7 @@ class KF8 {
+@@ -1211,6 +1499,7 @@ class KF8 {
          return /^(?!blob|kindle)\w+:/i.test(uri)
      }
      destroy() {

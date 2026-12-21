@@ -265,6 +265,27 @@ describe("Foliate's MOBI reader", () => {
     });
   });
 
+  test("decodes nothing of a combination book whose KF8 rendition is encrypted", async () => {
+    const book = withRecords(await mobi({ cover: "thumbnail" }), (records) => {
+      const [record0] = records;
+      if (!record0) throw new Error("The book has no record 0.");
+      const kf8 = record0.slice();
+      view(kf8).setUint16(12, 2);
+      // The EXTH thumbnail record, the generated header's last, becomes the KF8 boundary.
+      const exth = 16 + 264;
+      let next = exth + 12;
+      for (let n = 0; n < view(record0).getUint32(exth + 8); n++) {
+        if (view(record0).getUint32(next) === 202) {
+          view(record0).setUint32(next, 121);
+          view(record0).setUint32(next + 8, records.length);
+        }
+        next += view(record0).getUint32(next + 4);
+      }
+      return [...records, kf8];
+    });
+    expect(await run(book)).toMatchObject({ ended: "protected" });
+  });
+
   test("stops decoding once its signal aborts, and loads no page once closed", async () => {
     for (const format of ["mobi", "azw3"] as const) {
       const book = await mobi({ format });

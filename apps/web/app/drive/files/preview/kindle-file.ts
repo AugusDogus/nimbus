@@ -1,4 +1,4 @@
-import { MOBI } from "foliate-js/mobi.js";
+import { MOBI, ProtectedBookError } from "foliate-js/mobi.js";
 import { BookBudget } from "./book-budget";
 import { Inflate } from "./inflate";
 
@@ -204,7 +204,9 @@ const open = (url: string, signal: AbortSignal): Promise<KindleFile> =>
 
 /**
  * `book`, read whole, opened with Foliate's MOBI reader within the book budget, its fonts
- * inflated by the browser. Past the budget, it rejects with Foliate's `DecodeLimitError`.
+ * inflated by the browser. Past the budget, it rejects with Foliate's `DecodeLimitError`. A
+ * combination book is read as Foliate shows it, from its KF8 rendition: when that one, or
+ * record 0, says its text is encrypted, it is `protected` before anything is decoded.
  */
 const decode = (book: Blob, signal: AbortSignal) =>
   new MOBI({
@@ -215,6 +217,15 @@ const decode = (book: Blob, signal: AbortSignal) =>
       resourceBytes: BookBudget.resourceBytes,
       totalBytes: BookBudget.totalBytes(book.size),
     },
-  }).open(book);
+  })
+    .open(book)
+    .then(
+      (opened) => ({ type: "decoded", book: opened }) as const,
+      (error: unknown) => {
+        if (error instanceof ProtectedBookError)
+          return { type: "protected" } as const;
+        throw error;
+      },
+    );
 
 export const KindleFile = { open, decode } as const;

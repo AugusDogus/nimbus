@@ -78,6 +78,8 @@ declare module "foliate-js/mobi.js" {
   };
   /** Decoding passed one of `limits`, the patch's budget for one book. */
   export class DecodeLimitError extends RangeError {}
+  /** A rendition of the book says its text is encrypted: nothing in it was decoded. */
+  export class ProtectedBookError extends Error {}
   export class MOBI {
     constructor(options: {
       /** Inflates a font; it may stop once its output passes `limit` bytes. */

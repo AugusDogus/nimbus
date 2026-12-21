@@ -116,9 +116,12 @@ type OpenedBook = {
   links: BookLinks;
 };
 
-/** A book fetched and checked: `decode` opens it with Foliate, and `close` releases it. */
+/**
+ * A book fetched and checked: `decode` opens it with Foliate, unless a part of it fetching could
+ * not check says it is copy-protected, and `close` releases it.
+ */
 type Fetched = {
-  decode: (signal: AbortSignal) => Promise<OpenedBook>;
+  decode: (signal: AbortSignal) => Promise<OpenedBook | "protected">;
   close: () => Promise<void>;
 };
 
@@ -157,11 +160,11 @@ async function fetchBook(
   return {
     type: "fetched",
     fetched: {
-      decode: async (decoding) => ({
-        book: await KindleFile.decode(file.book, decoding),
-        emptied: new Set(),
-        links: "kindle",
-      }),
+      decode: async (decoding) => {
+        const decoded = await KindleFile.decode(file.book, decoding);
+        if (decoded.type === "protected") return "protected";
+        return { book: decoded.book, emptied: new Set(), links: "kindle" };
+      },
       close: () => Promise.resolve(),
     },
   };
@@ -386,6 +389,10 @@ export default function BookReader(props: BookReaderProps) {
         latest.current.onState({ kind: "opening" });
       }
       const decoded = await fetching.fetched.decode(controller.signal);
+      if (decoded === "protected") {
+        if (!closed) latest.current.onState({ kind: "protected" });
+        return;
+      }
       if (closed) {
         decoded.book.destroy();
         return;

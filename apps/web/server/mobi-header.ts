@@ -11,7 +11,9 @@ import { previewPromise } from "./preview-runtime";
  * every count, offset and length is checked against the file and the record it sits in, and a
  * book whose headers disagree with themselves has no facts, rather than being read past them.
  * Whether it is copy-protected is kept apart from the rest: once record 0 says its text is
- * encrypted, no damage after that field makes it less so.
+ * encrypted, no damage after that field makes it less so. A combination book holds a second,
+ * KF8, rendition from the record its EXTH boundary (121) names, which a reader shows in place
+ * of record 0's; the book is protected when either rendition says so.
  */
 
 /** The PalmDB header: a 32-byte name, attributes and dates, type and creator, then the count. */
@@ -109,6 +111,8 @@ type Exth = {
   authors: string[];
   cover: number | null;
   thumbnail: number | null;
+  /** A combination book's KF8 record 0. */
+  boundary: number | null;
 };
 
 /** The EXTH records at `at` in record 0, all within `limit`, or why not. */
@@ -135,6 +139,7 @@ function readExth(
     authors: [],
     cover: null,
     thumbnail: null,
+    boundary: null,
   };
   let authors = 0;
   let next = at + 12;
@@ -156,6 +161,9 @@ function readExth(
     else if ((type === 201 || type === 202) && data.byteLength === 4) {
       const offset = view.getUint32(next + 8);
       if (offset !== none) found[type === 201 ? "cover" : "thumbnail"] = offset;
+    } else if (type === 121 && data.byteLength === 4) {
+      const boundary = view.getUint32(next + 8);
+      if (boundary !== none) found.boundary = boundary;
     }
     next += size;
   }
@@ -228,6 +236,12 @@ async function parse(
   const cover =
     offset === null || firstImage === none ? null : firstImage + offset;
   const coverRecord = cover === null ? undefined : records[cover];
+  // The KF8 rendition's own PalmDOC encryption field, when the record holds one.
+  const kf8 = exth?.boundary == null ? undefined : records[exth.boundary];
+  const kf8Field =
+    kf8 && kf8.end - kf8.start >= 14 ? await readAt(kf8.start + 12, 2) : null;
+  const kf8Encrypted =
+    kf8Field?.byteLength === 2 && (kf8Field[0] !== 0 || kf8Field[1] !== 0);
   const name = shown(
     decode(
       record.subarray(
@@ -248,7 +262,7 @@ async function parse(
         coverRecord.end - coverRecord.start <= maxCoverBytes
           ? cover
           : null,
-      protection: encrypted ? "protected" : "none",
+      protection: encrypted || kf8Encrypted ? "protected" : "none",
     },
   };
 }

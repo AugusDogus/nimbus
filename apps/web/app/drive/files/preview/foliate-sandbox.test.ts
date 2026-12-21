@@ -41,7 +41,8 @@ test("Foliate's Kindle books offer every page and text resource for cleaning", a
  * budget for text records, fonts and the whole book, counts checked against their records,
  * loops that advance, and no copy of the text made once per record, section or fragment. Each
  * hunk leaves a mark here, and the upstream code it replaced must be gone. So do the patch's
- * stops: closing the book, and KF8 resources that name themselves or nest too deeply.
+ * stops: closing the book, KF8 resources that name themselves or nest too deeply, and a book
+ * with any rendition encrypted.
  */
 test("Foliate's Kindle books decode within a budget, through loops that end", async () => {
   const source = await readFile(
@@ -83,6 +84,9 @@ test("Foliate's Kindle books decode within a budget, through loops that end", as
     "if (chain.includes(str)) throw damaged(",
     "if (chain.length >= MAX_RESOURCE_DEPTH)",
     "match => this.loadResource(match, chain)",
+    "export class ProtectedBookError",
+    "if (palmdoc.encryption) throw new ProtectedBookError(",
+    "if (e instanceof ProtectedBookError) throw e",
   ])
     expect(source).toContain(mark);
   for (const upstream of [

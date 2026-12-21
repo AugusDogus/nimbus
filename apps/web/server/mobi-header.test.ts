@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { mobi, recordStart } from "@/e2e/mobi-files";
+import { mobi, recordStart, withRecords } from "@/e2e/mobi-files";
 import type { OpenedArchive } from "./archive-contents";
 import { MobiHeader, type MobiRead } from "./mobi-header";
 
@@ -64,6 +64,24 @@ function exthRecord(book: Uint8Array, type: number) {
   throw new Error(`No EXTH record ${type}.`);
 }
 
+/**
+ * `book` as a combination file: its EXTH thumbnail record becomes the KF8 boundary (121),
+ * naming a second record 0 appended at its end, a copy of the first with `encryption`.
+ */
+function combination(book: Uint8Array, encryption: number, at?: number) {
+  const thumbnail = exthRecord(book, 202) - header(book);
+  return withRecords(book, (records) => {
+    const [record0] = records;
+    if (!record0) throw new Error("The book has no record 0.");
+    const kf8 = record0.slice();
+    new DataView(kf8.buffer).setUint16(12, encryption);
+    const view = new DataView(record0.buffer);
+    view.setUint32(thumbnail, 121);
+    view.setUint32(thumbnail + 8, at ?? records.length);
+    return [...records, kf8];
+  });
+}
+
 describe("MobiHeader", () => {
   test("reads the title, author and cover of MOBI and KF8 books", async () => {
     for (const format of ["mobi", "azw3"] as const) {
@@ -103,6 +121,14 @@ describe("MobiHeader", () => {
     expect((await facts(await mobi({ encryption: 1 }))).protection).toBe(
       "protected",
     );
+  });
+
+  test("says a combination book is protected when its KF8 rendition is, as Foliate would read that one", async () => {
+    const book = await mobi({ cover: "thumbnail" });
+    expect((await facts(combination(book, 2))).protection).toBe("protected");
+    expect((await facts(combination(book, 0))).protection).toBe("none");
+    // A boundary past the record list names no rendition: Foliate reads record 0's.
+    expect((await facts(combination(book, 2, 9999))).protection).toBe("none");
   });
 
   test("keeps a copy-protected book protected however its other headers are damaged, and says when it cannot tell", async () => {
