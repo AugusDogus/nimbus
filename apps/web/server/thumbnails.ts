@@ -33,7 +33,7 @@ export type ThumbnailRenderer = (
   signal: AbortSignal,
 ) => Promise<Uint8Array>;
 
-type RendererKind = "audio" | "image" | "pdf" | "video" | "office";
+type RendererKind = "audio" | "image" | "pdf" | "video" | "office" | "epub";
 
 export { THUMBNAIL_SIZE };
 /**
@@ -228,7 +228,8 @@ export function createThumbnailer({
       kind === "image" ||
       kind === "pdf" ||
       kind === "video" ||
-      kind === "office"
+      kind === "office" ||
+      kind === "epub"
         ? renderers[kind]
         : source.kind.type === "unplayable" && source.kind.media === "video"
           ? renderers.video

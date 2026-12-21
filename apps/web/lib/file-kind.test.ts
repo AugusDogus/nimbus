@@ -304,7 +304,7 @@ describe("FileKind", () => {
     );
   });
 
-  it("offers thumbnails only for raster images, PDFs, videos and office packages", () => {
+  it("offers thumbnails only for raster images, PDFs, videos, office packages and books", () => {
     for (const extension of thumbnailExtensions()) {
       const kind = FileKind.of(`a.${extension}`);
       expect(kind.type === "unplayable" ? kind.media : kind.type).toBeOneOf([
@@ -312,8 +312,10 @@ describe("FileKind", () => {
         "video",
         "pdf",
         "office",
+        "epub",
       ]);
     }
+    expect(hasThumbnail("Novel.epub")).toBe(true);
     // Only ZIP packages keep a picture the server reads.
     expect(hasThumbnail("Budget.docx")).toBe(true);
     expect(hasThumbnail("Budget.doc")).toBe(false);

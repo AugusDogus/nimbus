@@ -1,7 +1,7 @@
 /**
  * Names the server can make thumbnails for: raster images, PDFs and videos, including video
  * browsers cannot play, whose frame stands in for a player, and office documents, which may keep
- * a picture of their first page. Not Flash movies (`.swf`): most are vector animation, with no
+ * a picture of their first page, and EPUB books, which may name a cover. Not Flash movies (`.swf`): most are vector animation, with no
  * video frame for FFmpeg to decode, and compressed ones would need zlib in its build.
  * Kept apart from FileKind so the file grid does not ship the full type table.
  */
@@ -34,6 +34,7 @@ const THUMBNAIL_EXTENSIONS = new Set([
   "odt",
   "ods",
   "odp",
+  "epub",
 ]);
 
 /** The square thumbnails fit inside, in pixels. They are never larger than their image. */

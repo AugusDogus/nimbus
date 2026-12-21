@@ -4,7 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import { zipSync } from "fflate";
+import { coverColour, epub } from "@/e2e/epub-files";
 import {
+  epubRenderer,
   officeRenderer,
   pdfRenderer,
   runBounded,
@@ -277,5 +279,27 @@ describe.skipIf(!bsdtar || !Bun.which("prlimit"))("officeRenderer", () => {
       await expect(
         officeRenderer(bsdtar ?? "")(file, signal()),
       ).rejects.toBeInstanceOf(ThumbnailMissing);
+  });
+});
+
+describe.skipIf(!bsdtar || !Bun.which("prlimit"))("epubRenderer", () => {
+  test("draws a book's cover picture, and says a book without one has none", async () => {
+    const book = path.join(root, "Book.epub");
+    await writeFile(book, await epub());
+    const thumbnail = await epubRenderer(book, signal());
+    const image = sharp(thumbnail);
+    const { width, height, format } = await image.metadata();
+    expect({ width, height, format }).toEqual({
+      width: 171,
+      height: 256,
+      format: "webp",
+    });
+    const { dominant } = await image.stats();
+    expect(Math.abs(dominant.r - coverColour.r)).toBeLessThan(24);
+    const bare = path.join(root, "Bare.epub");
+    await writeFile(bare, await epub({ cover: "none" }));
+    await expect(epubRenderer(bare, signal())).rejects.toBeInstanceOf(
+      ThumbnailMissing,
+    );
   });
 });

@@ -1,5 +1,7 @@
+import { open } from "node:fs/promises";
 import { decoderPriority } from "./process-priority";
 import { FileSignature } from "@/lib/file-signature";
+import { EpubPackage } from "./epub-package";
 import {
   decodeError,
   finishThumbnail,
@@ -169,6 +171,26 @@ export const officeRenderer =
     }
     throw new ThumbnailMissing("The document keeps no thumbnail.");
   };
+
+/**
+ * An EPUB's cover picture, as its package document names it, read out by bounded bsdtar runs
+ * (see EpubPackage) and resized by the bounded image decoder. `absolute` is the verified
+ * descriptor's path, opened again here for reading.
+ */
+export const epubRenderer: ThumbnailRenderer = async (absolute, signal) => {
+  const handle = await open(absolute, "r");
+  try {
+    const picture = await EpubPackage.cover(
+      { handle, stats: await handle.stat() },
+      signal,
+    );
+    if (picture === null)
+      throw new ThumbnailMissing("The book names no cover picture.");
+    return await finishThumbnail(picture, signal);
+  } finally {
+    await handle.close();
+  }
+};
 
 /** The size of a raw RGBA frame ending each row with one transparent pixel, or null. */
 export function paddedSize(
