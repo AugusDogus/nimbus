@@ -82,7 +82,9 @@ const EDGE = 0.3;
 const errorMessage = (error: unknown) =>
   error instanceof BookUnreadable
     ? error.message
-    : "This book could not be opened: it may be damaged or in a form the reader does not support.";
+    : error instanceof Error && error.name === "DecodeLimitError"
+      ? "This book holds more than the reader decodes here, so it may be damaged. Download it to read it in a book app."
+      : "This book could not be opened: it may be damaged or in a form the reader does not support.";
 
 /** The book's own styles, overridden for the chosen size and page colors. */
 function bookStyles(
@@ -141,14 +143,10 @@ async function openBook(
       throw error;
     }
   }
-  const [{ KindleFile }, { MOBI }, { unzlibSync }] = await Promise.all([
-    import("./kindle-file"),
-    import("foliate-js/mobi.js"),
-    import("foliate-js/vendor/fflate.js"),
-  ]);
+  const { KindleFile } = await import("./kindle-file");
   const file = await KindleFile.open(url, signal);
   if (file.type !== "ready") return file;
-  const book = await new MOBI({ unzlib: unzlibSync }).open(file.book);
+  const book = await KindleFile.decode(file.book);
   return {
     type: "ready",
     opened: {

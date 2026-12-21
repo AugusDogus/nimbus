@@ -24,10 +24,10 @@ index b648a0da4c07a85d04c53b9be5dbdc0c60b7d47a..a9bd143d84ec0cef45d961bb05376ad6
  }
  
 diff --git a/mobi.js b/mobi.js
-index 116477d46aa5782f4082f11c543735818c84e64f..5a6d283762f18c76438371f53ab7e4ff6c0d77ea 100644
+index 116477d46aa5782f4082f11c543735818c84e64f..e8b42e914c7bea529ce169f35904d780fa77df6b 100644
 --- a/mobi.js
 +++ b/mobi.js
-@@ -5,6 +5,20 @@ const unescapeHTML = str => {
+@@ -5,6 +5,98 @@ const unescapeHTML = str => {
      return textarea.value
  }
  
@@ -45,10 +45,446 @@ index 116477d46aa5782f4082f11c543735818c84e64f..5a6d283762f18c76438371f53ab7e4ff
 +// which the app's own policy would refuse. Cleaning removes the rest.
 +const withoutBase = str => str.replace(/<\/?base(?=[\s/>])[^>]*>/gi, '')
 +
++// Nimbus: books are hostile, and a small file can claim to hold far more than it does. Every
++// count a book declares is checked against the bytes that hold it before anything is made for
++// it, and every loop reading the book advances through it or stops. Decoding stops with a
++// `DecodeLimitError` once one text record decodes past `recordBytes`, one resource such as a
++// font past `resourceBytes`, or everything decoded from the book past `totalBytes`. The reader
++// passes its own limits; these are the defaults.
++const LIMITS = {
++    recordBytes: 64 * 1024,
++    resourceBytes: 64 * 1024 * 1024,
++    totalBytes: 256 * 1024 * 1024,
++}
++// Entries one index (INDX) may hold, its strings, and values one entry may hold.
++const MAX_INDEX_ENTRIES = 1 << 17
++const MAX_ENTRY_VALUES = 256
++const MAX_DICTIONARY_ENTRIES = 1 << 20
++// Fragments one KF8 page may be made of.
++const MAX_SECTION_FRAGMENTS = 1 << 14
++// How far into a fragment its target's `id` is looked for.
++const SELECTOR_WINDOW = 4096
++
++export class DecodeLimitError extends RangeError {
++    name = 'DecodeLimitError'
++}
++
++const damaged = what => new Error(`This book is damaged: ${what}.`)
++
++class Budget {
++    #limits
++    #left
++    constructor(limits) {
++        this.#limits = { ...LIMITS, ...limits }
++        this.#left = this.#limits.totalBytes
++    }
++    get recordBytes() { return this.#limits.recordBytes }
++    get resourceBytes() { return this.#limits.resourceBytes }
++    // `bytes` decoded for `what`, which may decode to `limit` bytes at most
++    charge(bytes, limit, what) {
++        if (bytes > limit)
++            throw new DecodeLimitError(`${what} decodes to more than ${limit} bytes.`)
++        this.#left -= bytes
++        if (this.#left < 0) throw new DecodeLimitError(
++            `The book decodes to more than ${this.#limits.totalBytes} bytes.`)
++    }
++}
++
++// `chunks`, `size` bytes in all, as one array
++const joinBytes = (chunks, size) => {
++    const out = new Uint8Array(size)
++    let at = 0
++    for (const chunk of chunks) {
++        out.set(chunk, at)
++        at += chunk.length
++    }
++    return out
++}
++
++// bytes `start` to `end` of `chunks` read in order, as `Uint8Array.slice` gives them
++const sliceChunks = (chunks, length, start, end) => {
++    end = Math.min(end, length)
++    const out = new Uint8Array(Math.max(0, end - start))
++    let at = 0
++    for (const chunk of chunks) {
++        const from = Math.max(start - at, 0), to = Math.min(end - at, chunk.length)
++        if (to > from) out.set(chunk.subarray(from, to), at + from - start)
++        at += chunk.length
++        if (at >= end) break
++    }
++    return out
++}
++
++// bytes as one character each, a block at a time
++const latin1 = bytes => {
++    let str = ''
++    for (let i = 0; i < bytes.length; i += 0x8000)
++        str += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
++    return str
++}
++
  const MIME = {
      XML: 'application/xml',
      XHTML: 'application/xhtml+xml',
-@@ -659,6 +673,7 @@ const getIndent = el => {
+@@ -203,6 +295,13 @@ const getVarLen = (byteArray, i = 0) => {
+     return { value, length }
+ }
+ 
++// Nimbus: a value that must be there; past the end of its record, the record is damaged
++const readVarLen = (byteArray, i) => {
++    const result = getVarLen(byteArray, i)
++    if (!result.length) throw damaged('an index value lies past its record')
++    return result
++}
++
+ // variable-length quantity, but read from the end of data
+ const getVarLenFromEnd = byteArray => {
+     let value = 0
+@@ -226,9 +325,12 @@ const countUnsetEnd = x => {
+     return count
+ }
+ 
+-const decompressPalmDOC = array => {
++const decompressPalmDOC = (array, limit = Infinity) => {
+     let output = []
+     for (let i = 0; i < array.length; i++) {
++        // Nimbus: each byte adds at most ten, so the output stops just past `limit`
++        if (output.length > limit)
++            throw new DecodeLimitError(`A text record decodes to more than ${limit} bytes.`)
+         const byte = array[i]
+         if (byte === 0) output.push(0) // uncompressed literal, just copy it
+         else if (byte <= 8) // copy next 1-8 bytes
+@@ -262,10 +364,13 @@ const read32Bits = (byteArray, from) => {
+     return (bits >> (8n - BigInt(end & 7))) & 0xffffffffn
+ }
+ 
+-const huffcdic = async (mobi, loadRecord) => {
++const huffcdic = async (mobi, loadRecord, budget) => {
+     const huffRecord = await loadRecord(mobi.huffcdic)
+     const { magic, offset1, offset2 } = getStruct(HUFF_HEADER, huffRecord)
+     if (magic !== 'HUFF') throw new Error('Invalid HUFF record')
++    // Nimbus: both tables lie within the record
++    if (offset1 + 256 * 4 > huffRecord.byteLength || offset2 + 32 * 8 > huffRecord.byteLength)
++        throw damaged('its HUFF tables lie past their record')
+ 
+     // table1 is indexed by byte value
+     const table1 = Array.from({ length: 256 }, (_, i) => offset1 + i * 4)
+@@ -283,45 +388,70 @@ const huffcdic = async (mobi, loadRecord) => {
+         const record = await loadRecord(mobi.huffcdic + i)
+         const cdic = getStruct(CDIC_HEADER, record)
+         if (cdic.magic !== 'CDIC') throw new Error('Invalid CDIC record')
++        if (cdic.length > record.byteLength) throw damaged('its CDIC header lies past its record')
++        // Nimbus: entries are views of the record, and the record holds no more of them than
++        // its offsets fit, nor the dictionary more than `MAX_DICTIONARY_ENTRIES`
++        const buffer = new Uint8Array(record, cdic.length)
++        const view = new DataView(record, cdic.length)
+         // `numEntries` is the total number of dictionary data across CDIC records
+         // so `n` here is the number of entries in *this* record
+-        const n = Math.min(1 << cdic.codeLength, cdic.numEntries - dictionary.length)
+-        const buffer = record.slice(cdic.length)
++        const n = Math.min(1 << cdic.codeLength, cdic.numEntries - dictionary.length,
++            buffer.byteLength >> 1)
++        if (dictionary.length + n > MAX_DICTIONARY_ENTRIES)
++            throw damaged('its HUFF dictionary has too many entries')
+         for (let i = 0; i < n; i++) {
+-            const offset = getUint(buffer.slice(i * 2, i * 2 + 2))
+-            const x = getUint(buffer.slice(offset, offset + 2))
++            const offset = view.getUint16(i * 2)
++            const x = view.getUint16(offset)
+             const length = x & 0x7fff
+             const decompressed = x & 0x8000
+-            const value = new Uint8Array(
+-                buffer.slice(offset + 2, offset + 2 + length))
++            const value = buffer.subarray(offset + 2, offset + 2 + length)
+             dictionary.push([value, decompressed])
+         }
+     }
+ 
++    // Nimbus: every code reads at least one bit, an entry being expanded never holds itself,
++    // and output stops past `recordBytes`. An expanded entry is kept, so it counts towards the
++    // book's budget too.
++    const expanding = new Set()
+     const decompress = byteArray => {
+-        let output = new Uint8Array()
++        const chunks = []
++        let size = 0
+         const bitLength = byteArray.byteLength * 8
+         for (let i = 0; i < bitLength;) {
+             const bits = Number(read32Bits(byteArray, i))
+             let [found, codeLength, value] = table1[bits >>> 24]
++            if (codeLength < 1) throw damaged('a HUFF code reads no bits')
+             if (!found) {
+-                while (bits >>> (32 - codeLength) < table2[codeLength][0])
++                while (codeLength <= 32 && bits >>> (32 - codeLength) < table2[codeLength][0])
+                     codeLength += 1
++                if (codeLength > 32) throw damaged('a HUFF code is longer than 32 bits')
+                 value = table2[codeLength][1]
+             }
+             if ((i += codeLength) > bitLength) break
+ 
+             const code = value - (bits >>> (32 - codeLength))
+-            let [result, decompressed] = dictionary[code]
++            const entry = dictionary[code]
++            if (!entry) throw damaged('a HUFF code names no dictionary entry')
++            let [result, decompressed] = entry
+             if (!decompressed) {
++                if (expanding.has(code)) throw damaged('a HUFF dictionary entry holds itself')
++                expanding.add(code)
+                 // the result is itself compressed
+-                result = decompress(result)
++                try {
++                    result = decompress(result)
++                } finally {
++                    expanding.delete(code)
++                }
++                budget.charge(result.length, budget.recordBytes, 'A HUFF dictionary entry')
+                 // cache the result for next time
+                 dictionary[code] = [result, true]
+             }
+-            output = concatTypedArray(output, result)
++            size += result.length
++            if (size > budget.recordBytes) throw new DecodeLimitError(
++                `A text record decodes to more than ${budget.recordBytes} bytes.`)
++            chunks.push(result)
+         }
+-        return output
++        return joinBytes(chunks, size)
+     }
+     return decompress
+ }
+@@ -336,15 +466,21 @@ const getIndexData = async (indxIndex, loadRecord) => {
+     const tagx = getStruct(TAGX_HEADER, tagxBuffer)
+     if (tagx.magic !== 'TAGX') throw new Error('Invalid TAGX section')
+     const numTags = (tagx.length - 12) / 4
++    // Nimbus: the tag table lies within its record
++    if (!Number.isInteger(numTags) || numTags < 0 || tagx.length > tagxBuffer.byteLength)
++        throw damaged('its TAGX table lies past its record')
+     const tagTable = Array.from({ length: numTags }, (_, i) =>
+         new Uint8Array(tagxBuffer.slice(12 + i * 4, 12 + i * 4 + 4)))
+ 
+     const cncx = {}
+     let cncxRecordOffset = 0
++    // Nimbus: strings and entries this index has read, each capped at `MAX_INDEX_ENTRIES`
++    let strings = 0, entries = 0
+     for (let i = 0; i < indx.numCncx; i++) {
+         const record = await loadRecord(indxIndex + indx.numRecords + i + 1)
+         const array = new Uint8Array(record)
+         for (let pos = 0; pos < array.byteLength;) {
++            if (++strings > MAX_INDEX_ENTRIES) throw damaged('an index has too many strings')
+             const index = pos
+             const { value, length } = getVarLen(array, pos)
+             pos += length
+@@ -361,6 +497,11 @@ const getIndexData = async (indxIndex, loadRecord) => {
+         const array = new Uint8Array(record)
+         const indx = getStruct(INDX_HEADER, record)
+         if (indx.magic !== 'INDX') throw new Error('Invalid INDX record')
++        // Nimbus: no more entries than the record's offsets fit
++        if (indx.idxt + 4 + 2 * indx.numRecords > record.byteLength)
++            throw damaged('an index lists more entries than its record holds')
++        entries += indx.numRecords
++        if (entries > MAX_INDEX_ENTRIES) throw damaged('an index has too many entries')
+         for (let j = 0; j < indx.numRecords; j++) {
+             const offsetOffset = indx.idxt + 4 + 2 * j
+             const offset = getUint(record.slice(offsetOffset, offsetOffset + 2))
+@@ -369,6 +510,11 @@ const getIndexData = async (indxIndex, loadRecord) => {
+             const name = getString(record.slice(offset + 1, offset + 1 + length))
+ 
+             const tags = []
++            let valuesRead = 0
++            const counted = () => {
++                if (++valuesRead > MAX_ENTRY_VALUES)
++                    throw damaged('an index entry has too many values')
++            }
+             const startPos = offset + 1 + length
+             let controlByteIndex = 0
+             let pos = startPos + tagx.numControlBytes
+@@ -381,7 +527,7 @@ const getIndexData = async (indxIndex, loadRecord) => {
+                 const value = getUint(record.slice(offset, offset + 1)) & mask
+                 if (value === mask) {
+                     if (countBitsSet(mask) > 1) {
+-                        const { value, length } = getVarLen(array, pos)
++                        const { value, length } = readVarLen(array, pos)
+                         tags.push([tag, null, value, numValues])
+                         pos += length
+                     } else tags.push([tag, 1, null, numValues])
+@@ -393,14 +539,16 @@ const getIndexData = async (indxIndex, loadRecord) => {
+                 const values = []
+                 if (valueCount != null) {
+                     for (let i = 0; i < valueCount * numValues; i++) {
+-                        const { value, length } = getVarLen(array, pos)
++                        counted()
++                        const { value, length } = readVarLen(array, pos)
+                         values.push(value)
+                         pos += length
+                     }
+                 } else {
+                     let count = 0
+                     while (count < valueBytes) {
+-                        const { value, length } = getVarLen(array, pos)
++                        counted()
++                        const { value, length } = readVarLen(array, pos)
+                         values.push(value)
+                         pos += length
+                         count += length
+@@ -427,9 +575,20 @@ const getNCX = async (indxIndex, loadRecord) => {
+         firstChild: tagMap[22]?.[0],
+         lastChild: tagMap[23]?.[0],
+     }))
++    // Nimbus: children found in one pass, and each item placed once, so an item that names
++    // itself or a descendant as its parent ends there
++    const children = new Map()
++    for (const item of items) if (item.parent != null) {
++        const list = children.get(item.parent)
++        if (list) list.push(item)
++        else children.set(item.parent, [item])
++    }
++    const placed = new Set()
+     const getChildren = item => {
++        placed.add(item)
+         if (item.firstChild == null) return item
+-        item.children = items.filter(x => x.parent === item.index).map(getChildren)
++        item.children = (children.get(item.index) ?? [])
++            .filter(x => !placed.has(x)).map(getChildren)
+         return item
+     }
+     return items.filter(item => item.headingLevel === 0).map(getChildren)
+@@ -441,9 +600,14 @@ const getEXTH = (buf, encoding) => {
+     const decoder = getDecoder(encoding)
+     const results = {}
+     let offset = 12
++    // Nimbus: no more records than the header holds, each at least its own 8 bytes
++    if (count > (buf.byteLength - 12) / 8) throw damaged('its EXTH header claims too many records')
+     for (let i = 0; i < count; i++) {
++        if (offset + 8 > buf.byteLength) throw damaged('an EXTH record lies past its header')
+         const type = getUint(buf.slice(offset, offset + 4))
+         const length = getUint(buf.slice(offset + 4, offset + 8))
++        if (length < 8 || offset + length > buf.byteLength)
++            throw damaged('an EXTH record lies past its header')
+         if (type in EXTH_RECORD_TYPE) {
+             const [name, typ, many] = EXTH_RECORD_TYPE[type]
+             const data = buf.slice(offset + 8, offset + length)
+@@ -458,7 +622,7 @@ const getEXTH = (buf, encoding) => {
+     return results
+ }
+ 
+-const getFont = async (buf, unzlib) => {
++const getFont = async (buf, unzlib, budget) => {
+     const { flags, dataStart, keyLength, keyStart } = getStruct(FONT_HEADER, buf)
+     const array = new Uint8Array(buf.slice(dataStart))
+     // deobfuscate font
+@@ -469,11 +633,19 @@ const getFont = async (buf, unzlib) => {
+         for (var i = 0; i < length; i++) array[i] = array[i] ^ key[i % key.length]
+     }
+     // decompress font
+-    if (flags & 1) try {
+-        return await unzlib(array)
+-    } catch (e) {
+-        console.warn(e)
+-        console.warn('Failed to decompress font')
++    // Nimbus: `unzlib` may stop once it passes the limit it is given; past it, the font is
++    // refused
++    if (flags & 1) {
++        let font
++        try {
++            font = await unzlib(array, budget.resourceBytes)
++        } catch (e) {
++            console.warn(e)
++            console.warn('Failed to decompress font')
++            return array
++        }
++        budget.charge(font.length, budget.resourceBytes, 'A font')
++        return font
+     }
+     return array
+ }
+@@ -490,6 +662,8 @@ class PDB {
+     async open(file) {
+         this.#file = file
+         const pdb = getStruct(PDB_HEADER, await file.slice(0, 78).arrayBuffer())
++        // Nimbus: the record list lies within the file
++        if (78 + pdb.numRecords * 8 > file.size) throw damaged('its record list runs past the file')
+         this.pdb = pdb
+         const buffer = await file.slice(78, 78 + pdb.numRecords * 8).arrayBuffer()
+         // get start and end offsets for each record
+@@ -515,9 +689,10 @@ export class MOBI extends PDB {
+     #encoder
+     #decompress
+     #removeTrailingEntries
+-    constructor({ unzlib }) {
++    constructor({ unzlib, limits }) {
+         super()
+         this.unzlib = unzlib
++        this.budget = new Budget(limits)
+     }
+     async open(file) {
+         await super.open(file)
+@@ -564,9 +739,10 @@ export class MOBI extends PDB {
+ 
+         // set up decompressor
+         const { compression } = palmdoc
++        const { budget } = this
+         this.#decompress = compression === 1 ? f => f
+-            : compression === 2 ? decompressPalmDOC
+-            : compression === 17480 ? await huffcdic(mobi, this.loadRecord.bind(this))
++            : compression === 2 ? array => decompressPalmDOC(array, budget.recordBytes)
++            : compression === 17480 ? await huffcdic(mobi, this.loadRecord.bind(this), budget)
+             : null
+         if (!this.#decompress) throw new Error('Unknown compression type')
+ 
+@@ -603,11 +779,15 @@ export class MOBI extends PDB {
+             .then(buf => new Uint8Array(buf))
+             .then(this.#removeTrailingEntries)
+             .then(this.#decompress)
++            .then(text => {
++                this.budget.charge(text.length, this.budget.recordBytes, `Text record ${index}`)
++                return text
++            })
+     }
+     async loadResource(index) {
+         const buf = await super.loadRecord(this.#resourceStart + index)
+         const magic = getString(buf.slice(0, 4))
+-        if (magic === 'FONT') return getFont(buf, this.unzlib)
++        if (magic === 'FONT') return getFont(buf, this.unzlib, this.budget)
+         if (magic === 'VIDE' || magic === 'AUDI') return buf.slice(12)
+         return buf
+     }
+@@ -641,8 +821,33 @@ export class MOBI extends PDB {
+     }
+ }
+ 
+-const mbpPagebreakRegex = /<\s*(?:mbp:)?pagebreak[^>]*>/gi
+-const fileposRegex = /<[^<>]+filepos=['"]{0,1}(\d+)[^<>]*>/gi
++// Nimbus: a tag ends at the next `<` too, so an unclosed one is scanned once, not once for each
++// page break or position after it
++const mbpPagebreakRegex = /<\s*(?:mbp:)?pagebreak[^<>]*>/gi
++const tagRegex = /<([^<>]+)>/g
++const fileposInTagRegex = /filepos=['"]?(\d+)/gi
++// each tag's last `filepos`, past its first character, as `<[^<>]+filepos=…>` matched it
++const getFileposList = str => {
++    const list = []
++    for (const [, tag] of str.matchAll(tagRegex)) {
++        let last
++        for (const match of tag.matchAll(fileposInTagRegex))
++            if (match.index > 0) last = match[1]
++        if (last != null) list.push(last)
++    }
++    return list
++}
++
++// Nimbus: the index of the first of `sections`, ordered by `end`, that ends past `number`, or -1
++const sectionEndingPast = (sections, number) => {
++    let low = 0, high = sections.length
++    while (low < high) {
++        const middle = (low + high) >> 1
++        if (sections[middle].end > number) high = middle
++        else low = middle + 1
++    }
++    return low < sections.length ? low : -1
++}
+ 
+ const getIndent = el => {
+     let x = 0
+@@ -659,6 +864,7 @@ const getIndent = el => {
  }
  
  class MOBI6 {
@@ -56,16 +492,81 @@ index 116477d46aa5782f4082f11c543735818c84e64f..5a6d283762f18c76438371f53ab7e4ff
      parser = new DOMParser()
      serializer = new XMLSerializer()
      #resourceCache = new Map()
-@@ -822,7 +837,7 @@ class MOBI6 {
-                 arr = concatTypedArray3(arr, a, raw.subarray(offset, next?.offset))
+@@ -672,16 +878,21 @@ class MOBI6 {
+     }
+     async init() {
+         // load all text records in an array
+-        let array = new Uint8Array()
+-        for (let i = 0; i < this.mobi.headers.palmdoc.numTextRecords; i++)
+-            array = concatTypedArray(array, await this.mobi.loadText(i))
++        // Nimbus: joined once, not copied again for each record
++        const chunks = []
++        let size = 0
++        for (let i = 0; i < this.mobi.headers.palmdoc.numTextRecords; i++) {
++            const text = await this.mobi.loadText(i)
++            chunks.push(text)
++            size += text.length
++        }
++        const array = joinBytes(chunks, size)
+ 
+         // convert to string so we can use regex
+         // note that `filepos` are byte offsets
+         // so it needs to preserve each byte as a separate character
+         // (see https://stackoverflow.com/q/50198017)
+-        const str = Array.from(new Uint8Array(array),
+-            c => String.fromCharCode(c)).join('')
++        const str = latin1(array)
+ 
+         // split content into sections at each `<mbp:pagebreak>`
+         this.#sections = [0]
+@@ -691,11 +902,13 @@ class MOBI6 {
+             .map(str => Uint8Array.from(str, x => x.charCodeAt(0)))
+             .map(raw => ({ book: this, raw }))
+             // get start and end filepos for each section
++            // Nimbus: pushed, not copied into a new array for each section
+             .reduce((arr, x) => {
+                 const last = arr[arr.length - 1]
+                 x.start = last?.end ?? 0
+                 x.end = x.start + x.raw.byteLength
+-                return arr.concat(x)
++                arr.push(x)
++                return arr
+             }, [])
+ 
+         this.sections = this.#sections.map((section, index) => ({
+@@ -754,8 +967,7 @@ class MOBI6 {
+         // get list of all `filepos` references in the book,
+         // which will be used to insert anchor elements
+         // because only then can they be referenced in the DOM
+-        this.#fileposList = [...new Set(
+-            Array.from(str.matchAll(fileposRegex), m => m[1]))]
++        this.#fileposList = [...new Set(getFileposList(str))]
+             .map(filepos => ({ filepos, number: Number(filepos) }))
+             .sort((a, b) => a.number - b.number)
+ 
+@@ -814,15 +1026,17 @@ class MOBI6 {
+             .filter(({ number }) => number >= section.start && number < section.end)
+             .map(obj => ({ ...obj, offset: obj.number - section.start }))
+         let arr = raw
++        // Nimbus: joined once, not copied again for each anchor
+         if (fileposList.length) {
+-            arr = raw.subarray(0, fileposList[0].offset)
++            const parts = [raw.subarray(0, fileposList[0].offset)]
+             fileposList.forEach(({ filepos, offset }, i) => {
+                 const next = fileposList[i + 1]
+-                const a = this.mobi.encode(`<a id="filepos${filepos}"></a>`)
+-                arr = concatTypedArray3(arr, a, raw.subarray(offset, next?.offset))
++                parts.push(this.mobi.encode(`<a id="filepos${filepos}"></a>`),
++                    raw.subarray(offset, next?.offset))
              })
++            arr = joinBytes(parts, parts.reduce((sum, part) => sum + part.length, 0))
          }
 -        const str = this.mobi.decode(arr).replaceAll(mbpPagebreakRegex, '')
 +        const str = withoutBase(this.mobi.decode(arr).replaceAll(mbpPagebreakRegex, ''))
          this.#textCache.set(section, str)
          return str
      }
-@@ -848,8 +863,9 @@ class MOBI6 {
+@@ -848,22 +1062,23 @@ class MOBI6 {
          }`))
  
          await this.replaceResources(doc)
@@ -77,7 +578,23 @@ index 116477d46aa5782f4082f11c543735818c84e64f..5a6d283762f18c76438371f53ab7e4ff
          this.#cache.set(section, url)
          return url
      }
-@@ -923,6 +939,7 @@ const getPageSpread = properties => {
+     resolveHref(href) {
+         const filepos = href.match(/filepos:(.*)/)[1]
+         const number = Number(filepos)
+-        const index = this.#sections.findIndex(section => section.end > number)
++        const index = sectionEndingPast(this.#sections, number)
+         const anchor = doc => doc.getElementById(`filepos${filepos}`)
+         return { index, anchor }
+     }
+     splitTOCHref(href) {
+         const filepos = href.match(/filepos:(.*)/)[1]
+         const number = Number(filepos)
+-        const index = this.#sections.findIndex(section => section.end > number)
++        const index = sectionEndingPast(this.#sections, number)
+         return [index, `filepos${filepos}`]
+     }
+     getTOCFragment(doc, id) {
+@@ -923,6 +1138,7 @@ const getPageSpread = properties => {
  }
  
  class KF8 {
@@ -85,7 +602,59 @@ index 116477d46aa5782f4082f11c543735818c84e64f..5a6d283762f18c76438371f53ab7e4ff
      parser = new DOMParser()
      serializer = new XMLSerializer()
      #cache = new Map()
-@@ -1066,12 +1083,18 @@ class KF8 {
+@@ -930,9 +1146,14 @@ class KF8 {
+     #fragmentSelectors = new Map()
+     #tables = {}
+     #sections
++    #sectionOfFragment = new Map()
+     #fullRawLength
+-    #rawHead = new Uint8Array()
+-    #rawTail = new Uint8Array()
++    // Nimbus: the text read from the front, and from the back with its last record first, kept
++    // as the records decoded, so reading far into a book never copies it once per record
++    #rawHead = []
++    #rawHeadLength = 0
++    #rawTail = []
++    #rawTailLength = 0
+     #lastLoadedHead = -1
+     #lastLoadedTail = -1
+     #type = MIME.XHTML
+@@ -948,6 +1169,9 @@ class KF8 {
+             const fdstBuffer = await loadRecord(kf8.fdst)
+             const fdst = getStruct(FDST_HEADER, fdstBuffer)
+             if (fdst.magic !== 'FDST') throw new Error('Missing FDST record')
++            // Nimbus: no more entries than the record holds
++            if (12 + fdst.numEntries * 8 > fdstBuffer.byteLength)
++                throw damaged('its FDST record lists more flows than it holds')
+             const fdstTable = Array.from({ length: fdst.numEntries },
+                 (_, i) => 12 + i * 8)
+                 .map(offset => [
+@@ -975,14 +1199,23 @@ class KF8 {
+         this.#tables.skelTable = skelTable
+         this.#tables.fragTable = fragTable
+ 
++        // Nimbus: pushed, not copied into a new array for each section
+         this.#sections = skelTable.reduce((arr, skel) => {
+             const last = arr[arr.length - 1]
+             const fragStart = last?.fragEnd ?? 0, fragEnd = fragStart + skel.numFrag
+             const frags = fragTable.slice(fragStart, fragEnd)
++            if (frags.length > MAX_SECTION_FRAGMENTS)
++                throw damaged('a page is made of too many fragments')
+             const length = skel.length + frags.map(f => f.length).reduce((a, b) => a + b)
+             const totalLength = (last?.totalLength ?? 0) + length
+-            return arr.concat({ skel, frags, fragEnd, length, totalLength })
++            arr.push({ skel, frags, fragEnd, length, totalLength })
++            return arr
+         }, [])
++        // Nimbus: each fragment's page, found once rather than by searching every page
++        this.#sections.forEach((section, index) => {
++            for (const frag of section.frags) if (!this.#sectionOfFragment.has(frag.index))
++                this.#sectionOfFragment.set(frag.index, index)
++        })
+ 
+         const resources = await this.getResourcesByMagic(['RESC', 'PAGE'])
+         const pageSpreads = new Map()
+@@ -1066,12 +1299,18 @@ class KF8 {
          }
      }
      async loadResourceBlob(str) {
@@ -108,16 +677,92 @@ index 116477d46aa5782f4082f11c543735818c84e64f..5a6d283762f18c76438371f53ab7e4ff
          return [new Blob([result], { type }),
              // SVG wrappers need to be inlined
              // as browsers don't allow external resources when loading SVG as an image
-@@ -1141,7 +1164,7 @@ class KF8 {
-                 this.#setFragmentSelector(frag.index, offset, selector)
+@@ -1096,27 +1335,30 @@ class KF8 {
+     async loadRaw(start, end) {
+         // here we load either from the front or back until we have reached the
+         // required offsets; at worst you'd have to load half the book at once
+-        const distanceHead = end - this.#rawHead.length
++        const distanceHead = end - this.#rawHeadLength
+         const distanceEnd = this.#fullRawLength == null ? Infinity
+-            : (this.#fullRawLength - this.#rawTail.length) - start
++            : (this.#fullRawLength - this.#rawTailLength) - start
+         // load from the start
+         if (distanceHead < 0 || distanceHead < distanceEnd) {
+-            while (this.#rawHead.length < end) {
++            while (this.#rawHeadLength < end) {
+                 const index = ++this.#lastLoadedHead
+                 const data = await this.mobi.loadText(index)
+-                this.#rawHead = concatTypedArray(this.#rawHead, data)
++                this.#rawHead.push(data)
++                this.#rawHeadLength += data.length
+             }
+-            return this.#rawHead.slice(start, end)
++            return sliceChunks(this.#rawHead, this.#rawHeadLength, start, end)
+         }
+         // load from the end
+-        while (this.#fullRawLength - this.#rawTail.length > start) {
++        while (this.#fullRawLength - this.#rawTailLength > start) {
+             const index = this.mobi.headers.palmdoc.numTextRecords - 1
+                 - (++this.#lastLoadedTail)
+             const data = await this.mobi.loadText(index)
+-            this.#rawTail = concatTypedArray(data, this.#rawTail)
++            this.#rawTail.push(data)
++            this.#rawTailLength += data.length
+         }
+-        const rawTailStart = this.#fullRawLength - this.#rawTail.length
+-        return this.#rawTail.slice(start - rawTailStart, end - rawTailStart)
++        const rawTailStart = this.#fullRawLength - this.#rawTailLength
++        return sliceChunks(this.#rawTail.toReversed(), this.#rawTailLength,
++            start - rawTailStart, end - rawTailStart)
+     }
+     loadFlow(index) {
+         if (index < 0xffffffff)
+@@ -1125,23 +1367,34 @@ class KF8 {
+     async loadText(section) {
+         const { skel, frags, length } = section
+         const raw = await this.loadRaw(skel.offset, skel.offset + length)
+-        let skeleton = raw.slice(0, skel.length)
++        // Nimbus: the page is kept as pieces of `raw`, each fragment splitting the piece it goes
++        // into, and joined once, rather than copied whole for each fragment
++        const pieces = [raw.subarray(0, skel.length)]
+         for (const frag of frags) {
+             const insertOffset = frag.insertOffset - skel.offset
+             const offset = skel.length + frag.offset
+-            const fragRaw = raw.slice(offset, offset + frag.length)
+-            skeleton = concatTypedArray3(
+-                skeleton.slice(0, insertOffset), fragRaw,
+-                skeleton.slice(insertOffset))
++            const fragRaw = raw.subarray(offset, offset + frag.length)
++            let at = 0, i = 0
++            while (i < pieces.length && at + pieces[i].length < insertOffset) at += pieces[i++].length
++            if (i === pieces.length) pieces.push(fragRaw)
++            else {
++                const piece = pieces[i], cut = Math.max(0, insertOffset - at)
++                pieces.splice(i, 1, piece.subarray(0, cut), fragRaw, piece.subarray(cut))
++            }
+ 
+             const offsets = this.#fragmentOffsets.get(frag.index)
+-            if (offsets) for (const offset of offsets) {
+-                const str = this.mobi.decode(fragRaw).slice(offset)
+-                const selector = getFragmentSelector(str)
+-                this.#setFragmentSelector(frag.index, offset, selector)
++            if (offsets) {
++                // Nimbus: decoded once for all its targets, each looked for near its offset
++                const str = this.mobi.decode(fragRaw)
++                for (const offset of new Set(offsets)) {
++                    const selector = getFragmentSelector(
++                        str.slice(offset, offset + SELECTOR_WINDOW))
++                    this.#setFragmentSelector(frag.index, offset, selector)
++                }
              }
          }
 -        return this.mobi.decode(skeleton)
++        const skeleton = joinBytes(pieces, pieces.reduce((sum, piece) => sum + piece.length, 0))
 +        return withoutBase(this.mobi.decode(skeleton))
      }
      async createDocument(section) {
          const str = await this.loadText(section)
-@@ -1162,8 +1185,9 @@ class KF8 {
+@@ -1162,14 +1415,14 @@ class KF8 {
              for (const el of doc.querySelectorAll(`img[src="${url}"]`))
                  el.replaceWith(node)
          }
@@ -129,6 +774,22 @@ index 116477d46aa5782f4082f11c543735818c84e64f..5a6d283762f18c76438371f53ab7e4ff
          this.#cache.set(section, url)
          return url
      }
+     getIndexByFID(fid) {
+-        return this.#sections.findIndex(section =>
+-            section.frags.some(frag => frag.index === fid))
++        return this.#sectionOfFragment.get(fid) ?? -1
+     }
+     #setFragmentSelector(id, offset, selector) {
+         const map = this.#fragmentSelectors.get(id)
+@@ -1192,7 +1445,7 @@ class KF8 {
+         const frag = frags.find(frag => frag.index === fid)
+         const offset = skel.offset + skel.length + frag.offset
+         const fragRaw = await this.loadRaw(offset, offset + frag.length)
+-        const str = this.mobi.decode(fragRaw).slice(off)
++        const str = this.mobi.decode(fragRaw).slice(off, off + SELECTOR_WINDOW)
+         const selector = getFragmentSelector(str)
+         this.#setFragmentSelector(fid, off, selector)
+         const anchor = doc => doc.querySelector(selector)
 diff --git a/paginator.js b/paginator.js
 index 95c4d0dae16bd96c3ace91bbd87fd1bea1c9f571..6f437a8b103e469ee1b5ad9d2c3527e6135b810e 100644
 --- a/paginator.js

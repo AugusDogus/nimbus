@@ -1,3 +1,7 @@
+import { MOBI } from "foliate-js/mobi.js";
+import { BookBudget } from "./book-budget";
+import { Inflate } from "./inflate";
+
 /**
  * A Kindle book (MOBI or AZW3) read whole from its preview URL, for Foliate's MOBI reader, which
  * reads records from anywhere in the file. Kindle books are rarely large, so the reader loads at
@@ -11,6 +15,7 @@
  * cookie lets the second request, for the rest of the same version, continue that view; a file
  * replaced meanwhile is refused (412) or sent whole (200), and either stops the book.
  */
+
 export const MAX_BOOK_BYTES = 64 * 1024 * 1024;
 const HEAD_BYTES = 64 * 1024;
 /** The PalmDB header and the first record's start, which the encryption check needs. */
@@ -197,4 +202,18 @@ const open = (url: string, signal: AbortSignal): Promise<KindleFile> =>
     );
   });
 
-export const KindleFile = { open } as const;
+/**
+ * `book`, read whole, opened with Foliate's MOBI reader within the book budget, its fonts
+ * inflated by the browser. Past the budget, it rejects with Foliate's `DecodeLimitError`.
+ */
+const decode = (book: Blob) =>
+  new MOBI({
+    unzlib: Inflate.zlib,
+    limits: {
+      recordBytes: BookBudget.recordBytes,
+      resourceBytes: BookBudget.resourceBytes,
+      totalBytes: BookBudget.totalBytes(book.size),
+    },
+  }).open(book);
+
+export const KindleFile = { open, decode } as const;

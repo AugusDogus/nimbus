@@ -61,10 +61,6 @@ declare module "foliate-js/epub.js" {
   }
 }
 
-declare module "foliate-js/vendor/fflate.js" {
-  export function unzlibSync(data: Uint8Array): Uint8Array;
-}
-
 declare module "foliate-js/mobi.js" {
   import type { TocItem } from "foliate-js/epub.js";
   /**
@@ -74,12 +70,24 @@ declare module "foliate-js/mobi.js" {
    */
   export type KindleBook = {
     toc?: TocItem[];
+    /** Each page of the book; one with no `load` is not part of the reading order. */
+    sections: readonly { load?: () => Promise<string> }[];
     transformTarget: EventTarget;
     getCover(): Promise<Blob | undefined>;
     destroy(): void;
   };
+  /** Decoding passed one of `limits`, the patch's budget for one book. */
+  export class DecodeLimitError extends RangeError {}
   export class MOBI {
-    constructor(options: { unzlib: (data: Uint8Array) => Uint8Array });
+    constructor(options: {
+      /** Inflates a font; it may stop once its output passes `limit` bytes. */
+      unzlib: (data: Uint8Array, limit: number) => Promise<Uint8Array>;
+      limits: {
+        recordBytes: number;
+        resourceBytes: number;
+        totalBytes: number;
+      };
+    });
     open(file: Blob): Promise<KindleBook>;
   }
 }

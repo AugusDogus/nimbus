@@ -35,3 +35,57 @@ test("Foliate's Kindle books offer every page and text resource for cleaning", a
   expect(source).not.toMatch(/new Blob\(\[this\.serializer/);
   expect(source).not.toMatch(/\{ type: this\.#type \}/);
 });
+
+/**
+ * The patch bounds what a Kindle book decodes (foliate-mobi.test.ts tries hostile books): a
+ * budget for text records, fonts and the whole book, counts checked against their records,
+ * loops that advance, and no copy of the text made once per record, section or fragment. Each
+ * hunk leaves a mark here, and the upstream code it replaced must be gone.
+ */
+test("Foliate's Kindle books decode within a budget, through loops that end", async () => {
+  const source = await readFile(
+    new URL(import.meta.resolve("foliate-js/mobi.js")),
+    "utf8",
+  );
+  for (const mark of [
+    "export class DecodeLimitError",
+    "this.budget = new Budget(limits)",
+    "decompressPalmDOC(array, budget.recordBytes)",
+    "await huffcdic(mobi, this.loadRecord.bind(this), budget)",
+    "throw damaged('a HUFF code reads no bits')",
+    "throw damaged('a HUFF dictionary entry holds itself')",
+    "throw damaged('its HUFF tables lie past their record')",
+    "throw damaged('its HUFF dictionary has too many entries')",
+    "this.budget.charge(text.length, this.budget.recordBytes",
+    "font = await unzlib(array, budget.resourceBytes)",
+    "throw damaged('its record list runs past the file')",
+    "throw damaged('its EXTH header claims too many records')",
+    "throw damaged('its TAGX table lies past its record')",
+    "throw damaged('an index has too many strings')",
+    "throw damaged('an index lists more entries than its record holds')",
+    "throw damaged('an index entry has too many values')",
+    "const { value, length } = readVarLen(array, pos)",
+    "filter(x => !placed.has(x))",
+    "throw damaged('its FDST record lists more flows than it holds')",
+    "throw damaged('a page is made of too many fragments')",
+    "return this.#sectionOfFragment.get(fid) ?? -1",
+    "sliceChunks(this.#rawHead, this.#rawHeadLength, start, end)",
+    "str.slice(offset, offset + SELECTOR_WINDOW)",
+    "const index = sectionEndingPast(this.#sections, number)",
+    "this.#fileposList = [...new Set(getFileposList(str))]",
+    "const mbpPagebreakRegex = /<\\s*(?:mbp:)?pagebreak[^<>]*>/gi",
+    "const str = latin1(array)",
+  ])
+    expect(source).toContain(mark);
+  for (const upstream of [
+    "output = concatTypedArray(output, result)",
+    "return arr.concat(",
+    "items.filter(x => x.parent === item.index)",
+    "this.#rawHead = concatTypedArray(",
+    "skeleton = concatTypedArray3(",
+    "arr = concatTypedArray3(arr, a,",
+    "array = concatTypedArray(array, await this.mobi.loadText(i))",
+    "fileposRegex",
+  ])
+    expect(source).not.toContain(upstream);
+});

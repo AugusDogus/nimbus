@@ -326,7 +326,14 @@ export async function mobi({
   record0.set(extended, 16 + headerLength);
   record0.set(name, 16 + headerLength + extended.length);
 
-  const records = [record0, ...textRecords, ...pictures, ...tail];
+  return concat([
+    palmDb(title, [record0, ...textRecords, ...pictures, ...tail]),
+    new Uint8Array(padding),
+  ]);
+}
+
+/** A PalmDB file named `title` holding `records`, each listed where it starts. */
+function palmDb(title: string, records: readonly Uint8Array[]) {
   const listLength = 78 + records.length * 8 + 2;
   const header = new Uint8Array(listLength);
   const list = new DataView(header.buffer);
@@ -339,9 +346,27 @@ export async function mobi({
     list.setUint32(78 + n * 8 + 4, n * 2);
     offset += record.length;
   });
-  return concat([header, ...records, new Uint8Array(padding)]);
+  return concat([header, ...records]);
 }
 
 /** Where record `n` of a generated book starts, from its record list. */
 export const recordStart = (book: Uint8Array, n: number) =>
   new DataView(book.buffer, book.byteOffset).getUint32(78 + n * 8);
+
+/**
+ * `book` with its records replaced by what `change` makes of copies of them, listed again, for
+ * books damaged or hostile in ways `mobi` never writes.
+ */
+export function withRecords(
+  book: Uint8Array,
+  change: (records: Uint8Array[]) => Uint8Array[],
+) {
+  const count = new DataView(book.buffer, book.byteOffset).getUint16(76);
+  const records = Array.from({ length: count }, (_, n) =>
+    book.slice(
+      recordStart(book, n),
+      n + 1 < count ? recordStart(book, n + 1) : book.length,
+    ),
+  );
+  return palmDb("Changed", change(records));
+}
