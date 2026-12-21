@@ -183,6 +183,7 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
           key={url}
           name={name}
           url={url}
+          format={kind.format}
           book={props.book ?? unknownBook}
         />
       );

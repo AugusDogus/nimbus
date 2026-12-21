@@ -1,0 +1,223 @@
+import { expect, type Frame } from "@playwright/test";
+import { bookFrame, open, position, shelf } from "./book-shelf";
+import { test } from "./helpers";
+import { mobi } from "./mobi-files";
+
+test("reads MOBI and AZW3 books in place from their covers and keeps the place", async ({
+  page,
+  context,
+}) => {
+  const { folder } = await shelf(context, {
+    "Mill.mobi": await mobi({ chapters: 4 }),
+    "Second.azw3": await mobi({
+      format: "azw3",
+      title: "A Second Book",
+      author: "B. Writer",
+    }),
+  });
+  const preview = await open(page, folder, "Mill.mobi");
+  const card = preview.locator("[data-book]");
+  await expect(
+    card.getByRole("heading", { name: "The Mill on the River" }),
+  ).toBeVisible();
+  await expect(card.getByText("A. Writer", { exact: true })).toBeVisible();
+  // The cover the server drew, then the book's own.
+  await expect(card.locator("img")).toHaveJSProperty("complete", true);
+  expect(
+    await card
+      .locator("img")
+      .evaluate((node) =>
+        node instanceof HTMLImageElement ? node.naturalWidth : 0,
+      ),
+  ).toBeGreaterThan(0);
+
+  // A MOBI book's contents come from the guide its first page names.
+  await preview.getByRole("button", { name: "Contents", exact: true }).click();
+  await page.getByRole("button", { name: "Chapter 3", exact: true }).click();
+  const reader = preview.getByRole("region", { name: "Reading Mill.mobi" });
+  await expect(reader).toBeVisible();
+  await bookFrame(page, "Paragraph 1 of chapter 3");
+  for (let turn = 0; turn < 2; turn++) await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(async () => Number(await position(page).inputValue()))
+    .toBeGreaterThan(0.3);
+  await expect(preview).toHaveAccessibleName("Mill.mobi");
+
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().includes("details.saveReading") && response.ok(),
+  );
+  await page.keyboard.press("Escape");
+  await expect(reader).toBeHidden();
+  await saved;
+  await page.reload();
+  const reopened = await open(page, folder, "Mill.mobi");
+  await reopened.getByRole("button", { name: "Continue reading" }).click();
+  await bookFrame(page, "of chapter 3");
+
+  // A KF8 book reads the same way, with its style sheet.
+  await page.keyboard.press("Escape");
+  await reopened.getByRole("button", { name: "Next file" }).click();
+  const second = page.getByRole("dialog", { name: "Second.azw3" });
+  await expect(
+    second.getByRole("heading", { name: "A Second Book" }),
+  ).toBeVisible();
+  await second.getByRole("button", { name: "Start reading" }).click();
+  const frame = await bookFrame(page, "Paragraph 1 of chapter 1");
+  await expect(frame.locator("link[rel=stylesheet]")).toHaveAttribute(
+    "href",
+    /^blob:/,
+  );
+  await expect(frame.locator("img").first()).toHaveAttribute("src", /^blob:/);
+  await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(async () => Number(await position(page).inputValue()))
+    .toBeGreaterThan(0);
+});
+
+test("a Kindle book larger than the reader opens says so, and offers the download", async ({
+  page,
+  context,
+}) => {
+  const { folder } = await shelf(context, {
+    "Atlas.mobi": await mobi({ padding: 65 * 1024 * 1024 }),
+  });
+  let received = 0;
+  page.on("response", (response) => {
+    const url = new URL(response.url());
+    if (
+      url.pathname === "/api/files/download" &&
+      url.searchParams.has("preview")
+    )
+      received += Number(response.headers()["content-length"] ?? 0);
+  });
+  const preview = await open(page, folder, "Atlas.mobi");
+  await expect(
+    preview.getByRole("heading", { name: "The Mill on the River" }),
+  ).toBeVisible();
+  await expect(preview.getByRole("alert")).toHaveText(
+    "This book is larger than the 64 MB the reader opens here. Download it to read it in a book app.",
+  );
+  await expect(
+    preview.getByRole("button", { name: "Start reading" }),
+  ).toBeDisabled();
+  await expect(
+    page.getByRole("link", { name: "Download" }).filter({ visible: true }),
+  ).not.toHaveCount(0);
+  // Refused from the size the first range stated, before the rest was asked for.
+  await page.waitForTimeout(500);
+  expect(received).toBeGreaterThan(0);
+  expect(received).toBeLessThan(1024 * 1024);
+});
+
+const remote = "http://remote.nimbus.test";
+/** Markup a hostile book puts on its first page. */
+const hostile = `
+<p id="script-check">Script check</p>
+<script>parent.document.body.dataset.bookScript = "ran"; document.getElementById("script-check").textContent = "Script ran";</script>
+<script src="${remote}/script.js"></script>
+<img src="${remote}/remote.png" alt="Remote picture"/>
+<img src="missing.png" onerror="parent.document.body.dataset.bookHandler = 'error'" alt="Broken picture"/>
+<p id="handler" onclick="parent.document.body.dataset.bookHandler = 'click'">Press this line</p>
+<p><a id="outside" href="${remote}/page">An outside link</a></p>
+<iframe src="${remote}/frame"></iframe>
+<form action="${remote}/form"><p>A form's text</p><button type="submit" id="send">Send</button></form>
+<meta http-equiv="refresh" content="0;url=${remote}/refresh"/>
+<base href="${remote}/"/>
+<div style="background-image: url(${remote}/style.png)">Styled block</div>
+<style>p { background-image: url("${remote}/sheet.png"); } @import "${remote}/import.css";</style>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10" onload="parent.document.body.dataset.bookHandler = 'svg'"><a id="inside" xlink:href="kindle:embed:0001?mime=Text/HTML"><image href="${remote}/svg.png" width="10" height="10"/></a></svg>
+`;
+
+/** The text of every style sheet `frame`'s document applies, read from the page holding it. */
+const sheetsOf = async (frame: Frame) =>
+  (await frame.frameElement()).evaluate((node) =>
+    node instanceof HTMLIFrameElement
+      ? [...(node.contentDocument?.styleSheets ?? [])]
+          .flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText))
+          .join("\n")
+      : "",
+  );
+
+for (const format of ["mobi", "azw3"] as const)
+  test(`a ${format.toUpperCase()} book's scripts, handlers, forms, frames, styles and outside addresses never run or load`, async ({
+    page,
+    context,
+  }) => {
+    const name = `Hostile.${format}`;
+    const { folder } = await shelf(context, {
+      [name]: await mobi({
+        format,
+        firstChapter: hostile,
+        css: `p { background-image: url("${remote}/flow.png"); } @import "${remote}/flow.css"; h1 { color: rgb(1, 2, 3); }`,
+      }),
+    });
+    const reached: string[] = [];
+    await context.route(`${remote}/**`, async (route) => {
+      reached.push(route.request().url());
+      await route.fulfill({ status: 204 });
+    });
+    const popups: string[] = [];
+    page.on("popup", (popup) => popups.push(popup.url()));
+    const preview = await open(page, folder, name);
+    await preview.getByRole("button", { name: "Start reading" }).click();
+    const frame = await bookFrame(page, "Script check");
+    await expect(frame.locator("#script-check")).toHaveText("Script check");
+    await expect(frame.getByText("A form's text")).toBeVisible();
+    await expect(
+      frame.locator("script, iframe, form, base, meta[http-equiv=refresh]"),
+    ).toHaveCount(0);
+    await expect(frame.locator("[onclick], [onerror], [onload]")).toHaveCount(
+      0,
+    );
+    await expect(frame.locator("img[src^='http']")).toHaveCount(0);
+    // A link to one of the book's own resources leads nowhere.
+    expect(
+      await (
+        await frame.frameElement()
+      ).evaluate((node) => {
+        const inside =
+          node instanceof HTMLIFrameElement
+            ? node.contentDocument?.getElementById("inside")
+            : null;
+        return [
+          inside?.getAttribute("href"),
+          inside?.getAttributeNS("http://www.w3.org/1999/xlink", "href"),
+        ];
+      }),
+    ).toEqual([null, null]);
+    const policy = await frame
+      .locator('meta[http-equiv="Content-Security-Policy"]')
+      .getAttribute("content");
+    expect(policy).toContain("script-src 'none'");
+    expect(policy).toContain("img-src blob: data:");
+    const sheets = await sheetsOf(frame);
+    expect(sheets).not.toContain(remote);
+    if (format === "azw3") expect(sheets).toContain("rgb(1, 2, 3)");
+
+    await frame.locator("#handler").click();
+    const outside = frame.locator("#outside");
+    await expect(outside).not.toHaveAttribute("href");
+    await expect(outside).toHaveAttribute("data-book-href", `${remote}/page`);
+    await outside.click();
+    await page.waitForTimeout(500);
+    expect(
+      await page.evaluate(() => ({ ...document.body.dataset })),
+    ).not.toMatchObject({ bookScript: expect.anything() });
+    expect(
+      await page.evaluate(() => document.body.dataset.bookHandler),
+    ).toBeUndefined();
+    expect(reached).toEqual([]);
+    expect(popups).toEqual([]);
+    expect(frame.url()).toMatch(/^blob:/);
+    const sandboxes: (string | null)[] = [];
+    for (const each of page.frames())
+      if (each.url().startsWith("blob:"))
+        sandboxes.push(
+          await (await each.frameElement()).getAttribute("sandbox"),
+        );
+    expect(sandboxes.length).toBeGreaterThan(0);
+    expect(sandboxes.every((sandbox) => sandbox === "allow-same-origin")).toBe(
+      true,
+    );
+  });

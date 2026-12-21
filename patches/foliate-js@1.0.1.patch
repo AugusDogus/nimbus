@@ -24,10 +24,10 @@ index b648a0da4c07a85d04c53b9be5dbdc0c60b7d47a..a9bd143d84ec0cef45d961bb05376ad6
  }
  
 diff --git a/mobi.js b/mobi.js
-index 116477d46aa5782f4082f11c543735818c84e64f..6c20cf213ad80ce9c8b5df9829d28ccc2c53bf4e 100644
+index 116477d46aa5782f4082f11c543735818c84e64f..5a6d283762f18c76438371f53ab7e4ff6c0d77ea 100644
 --- a/mobi.js
 +++ b/mobi.js
-@@ -5,6 +5,16 @@ const unescapeHTML = str => {
+@@ -5,6 +5,20 @@ const unescapeHTML = str => {
      return textarea.value
  }
  
@@ -41,10 +41,14 @@ index 116477d46aa5782f4082f11c543735818c84e64f..6c20cf213ad80ce9c8b5df9829d28ccc
 +    return [await detail.data, await detail.type]
 +}
 +
++// Nimbus: without its <base>, even the first parse of a page never takes another base address,
++// which the app's own policy would refuse. Cleaning removes the rest.
++const withoutBase = str => str.replace(/<\/?base(?=[\s/>])[^>]*>/gi, '')
++
  const MIME = {
      XML: 'application/xml',
      XHTML: 'application/xhtml+xml',
-@@ -659,6 +669,7 @@ const getIndent = el => {
+@@ -659,6 +673,7 @@ const getIndent = el => {
  }
  
  class MOBI6 {
@@ -52,7 +56,16 @@ index 116477d46aa5782f4082f11c543735818c84e64f..6c20cf213ad80ce9c8b5df9829d28ccc
      parser = new DOMParser()
      serializer = new XMLSerializer()
      #resourceCache = new Map()
-@@ -848,8 +859,9 @@ class MOBI6 {
+@@ -822,7 +837,7 @@ class MOBI6 {
+                 arr = concatTypedArray3(arr, a, raw.subarray(offset, next?.offset))
+             })
+         }
+-        const str = this.mobi.decode(arr).replaceAll(mbpPagebreakRegex, '')
++        const str = withoutBase(this.mobi.decode(arr).replaceAll(mbpPagebreakRegex, ''))
+         this.#textCache.set(section, str)
+         return str
+     }
+@@ -848,8 +863,9 @@ class MOBI6 {
          }`))
  
          await this.replaceResources(doc)
@@ -64,7 +77,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..6c20cf213ad80ce9c8b5df9829d28ccc
          this.#cache.set(section, url)
          return url
      }
-@@ -923,6 +935,7 @@ const getPageSpread = properties => {
+@@ -923,6 +939,7 @@ const getPageSpread = properties => {
  }
  
  class KF8 {
@@ -72,7 +85,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..6c20cf213ad80ce9c8b5df9829d28ccc
      parser = new DOMParser()
      serializer = new XMLSerializer()
      #cache = new Map()
-@@ -1066,12 +1079,18 @@ class KF8 {
+@@ -1066,12 +1083,18 @@ class KF8 {
          }
      }
      async loadResourceBlob(str) {
@@ -88,14 +101,23 @@ index 116477d46aa5782f4082f11c543735818c84e64f..6c20cf213ad80ce9c8b5df9829d28ccc
 -        const doc = type === MIME.SVG ? this.parser.parseFromString(result, type) : null
 +        const [result, type] = await transform(this.transformTarget,
 +            [MIME.XHTML, MIME.HTML, MIME.CSS, MIME.SVG].includes(claimed)
-+                ? await this.replaceResources(this.mobi.decode(raw)) : raw,
++                ? await this.replaceResources(withoutBase(this.mobi.decode(raw))) : raw,
 +            claimed, str)
 +        const doc = type === MIME.SVG && typeof result === 'string'
 +            ? this.parser.parseFromString(result, type) : null
          return [new Blob([result], { type }),
              // SVG wrappers need to be inlined
              // as browsers don't allow external resources when loading SVG as an image
-@@ -1162,8 +1181,9 @@ class KF8 {
+@@ -1141,7 +1164,7 @@ class KF8 {
+                 this.#setFragmentSelector(frag.index, offset, selector)
+             }
+         }
+-        return this.mobi.decode(skeleton)
++        return withoutBase(this.mobi.decode(skeleton))
+     }
+     async createDocument(section) {
+         const str = await this.loadText(section)
+@@ -1162,8 +1185,9 @@ class KF8 {
              for (const el of doc.querySelectorAll(`img[src="${url}"]`))
                  el.replaceWith(node)
          }
@@ -108,7 +130,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..6c20cf213ad80ce9c8b5df9829d28ccc
          return url
      }
 diff --git a/paginator.js b/paginator.js
-index 95c4d0dae16bd96c3ace91bbd87fd1bea1c9f571..bfd10b58afb6fbba332cd78e195e2d5fe805aecd 100644
+index 95c4d0dae16bd96c3ace91bbd87fd1bea1c9f571..6f437a8b103e469ee1b5ad9d2c3527e6135b810e 100644
 --- a/paginator.js
 +++ b/paginator.js
 @@ -198,6 +198,7 @@ const setStylesImportant = (el, styles) => {
@@ -152,7 +174,27 @@ index 95c4d0dae16bd96c3ace91bbd87fd1bea1c9f571..bfd10b58afb6fbba332cd78e195e2d5f
      }
  }
  
-@@ -1145,18 +1150,19 @@ export class Paginator extends HTMLElement {
+@@ -670,7 +675,7 @@ export class Paginator extends HTMLElement {
+     }
+     #replaceBackground(background, columnCount) {
+         const doc = this.#view?.document
+-        if (!doc) return
++        if (!doc?.documentElement) return
+         const htmlStyle = doc.defaultView.getComputedStyle(doc.documentElement)
+         const themeBgColor = htmlStyle.getPropertyValue('--theme-bg-color')
+         if (background && themeBgColor) {
+@@ -770,7 +775,9 @@ export class Paginator extends HTMLElement {
+         return { height, width, margin, gap, columnWidth }
+     }
+     render() {
+-        if (!this.#view) return
++        // Nimbus: a resize or setting while the next page still parses finds no root or body
++        // to lay out yet; the page's load renders it.
++        if (!this.#view?.document?.body) return
+         this.#view.render(this.#beforeRender({
+             vertical: this.#vertical,
+             rtl: this.#rtl,
+@@ -1145,18 +1152,19 @@ export class Paginator extends HTMLElement {
  
          // NOTE: needs `requestAnimationFrame` in Chromium
          requestAnimationFrame(() => {

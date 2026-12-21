@@ -1,5 +1,6 @@
 import { ChevronLeft, List, Maximize2, Minimize2, Type, X } from "lucide-react";
 import { EPUB, type Book, type TocItem } from "foliate-js/epub.js";
+import type { KindleBook } from "foliate-js/mobi.js";
 import { View } from "foliate-js/view.js";
 import {
   useEffect,
@@ -22,9 +23,10 @@ import {
   DrawerTitle,
 } from "@/components/ui/drawer";
 import { Device } from "@/lib/device";
+import type { BookFormat } from "@/lib/file-kind";
 import { cn } from "@/lib/utils";
 import { BookArchive, BookUnreadable } from "./book-archive";
-import { BookMarkup } from "./book-markup";
+import { BookMarkup, type BookLinks } from "./book-markup";
 import {
   ReaderSettings,
   useReaderSettings,
@@ -38,11 +40,16 @@ export type ReaderSheet = "contents" | "settings";
 export type ReaderState =
   | { kind: "opening" }
   | { kind: "ready"; contents: boolean; cover: string | null }
-  | { kind: "failed"; message: string };
+  | { kind: "failed"; message: string }
+  /** A Kindle book whose text is encrypted, which is never decrypted or shown. */
+  | { kind: "protected" }
+  /** A Kindle book larger than the reader loads whole, `limit` bytes. */
+  | { kind: "too-large"; limit: number };
 
-export type EpubReaderProps = {
+export type BookReaderProps = {
   url: string;
   name: string;
+  format: BookFormat;
   /** `cover`: the book opens hidden behind its cover, ready to show. */
   mode: "cover" | "reading";
   full: boolean;
@@ -92,13 +99,74 @@ function bookStyles(
   `;
 }
 
+/** A book Foliate opened, with what its pages are cleaned by and what closing it releases. */
+type OpenedBook = {
+  book: Book | KindleBook;
+  /** Pages shown empty, whatever the book holds there. */
+  emptied: ReadonlySet<string>;
+  links: BookLinks;
+  close: () => Promise<void>;
+};
+
+type Opening =
+  | { type: "ready"; opened: OpenedBook }
+  | { type: "protected" }
+  | { type: "too-large"; limit: number }
+  | { type: "unreadable"; message: string };
+
 /**
- * An EPUB read in place, Foliate drawing its pages in frames that run no scripts. A bar under
+ * The book at `url`: an EPUB from byte ranges, or a Kindle book read whole, whose reader loads
+ * only for MOBI and AZW3 files.
+ */
+async function openBook(
+  format: BookFormat,
+  url: string,
+  signal: AbortSignal,
+): Promise<Opening> {
+  if (format === "epub") {
+    const archive = await BookArchive.open(url, signal);
+    try {
+      const book = await new EPUB(archive).init();
+      return {
+        type: "ready",
+        opened: {
+          book,
+          emptied: BookMarkup.prepare(book),
+          links: "epub",
+          close: () => archive.close(),
+        },
+      };
+    } catch (error) {
+      await archive.close();
+      throw error;
+    }
+  }
+  const [{ KindleFile }, { MOBI }, { unzlibSync }] = await Promise.all([
+    import("./kindle-file"),
+    import("foliate-js/mobi.js"),
+    import("foliate-js/vendor/fflate.js"),
+  ]);
+  const file = await KindleFile.open(url, signal);
+  if (file.type !== "ready") return file;
+  const book = await new MOBI({ unzlib: unzlibSync }).open(file.book);
+  return {
+    type: "ready",
+    opened: {
+      book,
+      emptied: new Set(),
+      links: "kindle",
+      close: () => Promise.resolve(),
+    },
+  };
+}
+
+/**
+ * A book read in place, Foliate drawing its pages in frames that run no scripts. A bar under
  * the page stops reading, opens the contents and settings, turns pages, shows where the reader
  * is and goes full screen, where the bars float over the page until a tap in its middle.
  */
-export default function EpubReader(props: EpubReaderProps) {
-  const { url, mode, full, sheet } = props;
+export default function BookReader(props: BookReaderProps) {
+  const { url, format, mode, full, sheet } = props;
   const host = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLElement>(null);
   const [view, setView] = useState<View | null>(null);
@@ -198,31 +266,39 @@ export default function EpubReader(props: EpubReaderProps) {
     if (!element) return;
     const controller = new AbortController();
     let closed = false;
-    let archive: Awaited<ReturnType<typeof BookArchive.open>> | null = null;
-    let book: Book | null = null;
+    let opened: OpenedBook | null = null;
     let reader: View | null = null;
     let cover: string | null = null;
     latest.current.onState({ kind: "opening" });
-    let emptied: ReadonlySet<string> = new Set();
     const clean = (event: Event) => {
-      if (!(event instanceof CustomEvent)) return;
+      if (!(event instanceof CustomEvent) || !opened) return;
+      const { emptied, links } = opened;
       const detail: unknown = event.detail;
       if (
         typeof detail !== "object" ||
         detail === null ||
         !("type" in detail) ||
-        typeof detail.type !== "string" ||
         !("name" in detail) ||
         typeof detail.name !== "string" ||
         !("data" in detail)
       )
         return;
-      const type = BookMarkup.mediaType(detail.type);
-      if (!BookMarkup.cleaned.has(type)) return;
+      const type =
+        typeof detail.type === "string"
+          ? BookMarkup.mediaType(detail.type)
+          : "";
+      if (!BookMarkup.cleaned.has(type)) {
+        // A Kindle flow is always text: one of no type the reader cleans shows nothing.
+        if (links === "kindle" && detail.name.startsWith("kindle:flow:"))
+          Object.assign(detail, { data: "", type: "text/plain" });
+        return;
+      }
       const data = emptied.has(detail.name)
         ? Promise.resolve(BookMarkup.blank)
         : Promise.resolve(detail.data).then((text) =>
-            typeof text === "string" ? BookMarkup.transform(text, type) : "",
+            typeof text === "string"
+              ? BookMarkup.transform(text, type, links)
+              : "",
           );
       Object.assign(detail, { data, type });
     };
@@ -264,11 +340,24 @@ export default function EpubReader(props: EpubReaderProps) {
     // Links out of the book are never followed or opened.
     const onExternal = (event: Event) => event.preventDefault();
     void (async () => {
-      archive = await BookArchive.open(url, controller.signal);
+      const opening = await openBook(format, url, controller.signal);
+      if (opening.type === "ready" && closed) {
+        opening.opened.book.destroy();
+        await opening.opened.close();
+      }
       if (closed) return;
-      book = await new EPUB(archive).init();
-      if (closed) return;
-      emptied = BookMarkup.prepare(book);
+      if (opening.type === "protected" || opening.type === "too-large") {
+        latest.current.onState(
+          opening.type === "protected"
+            ? { kind: "protected" }
+            : { kind: "too-large", limit: opening.limit },
+        );
+        return;
+      }
+      if (opening.type === "unreadable")
+        throw new BookUnreadable(opening.message);
+      opened = opening.opened;
+      const { book } = opened;
       book.transformTarget.addEventListener("data", clean);
       const created = document.createElement("foliate-view");
       if (!(created instanceof View))
@@ -282,9 +371,9 @@ export default function EpubReader(props: EpubReaderProps) {
       await reader.open(book);
       if (closed) return;
       setView(reader);
-      const opened = latest.current.opened;
+      const saved = latest.current.opened;
       try {
-        await reader.init({ lastLocation: opened, showTextStart: !opened });
+        await reader.init({ lastLocation: saved, showTextStart: !saved });
       } catch {
         // A saved place the book no longer has: start at the text instead.
         await reader.init({ showTextStart: true });
@@ -310,12 +399,12 @@ export default function EpubReader(props: EpubReaderProps) {
       controller.abort();
       reader?.close();
       reader?.remove();
-      book?.destroy();
-      void archive?.close();
+      opened?.book.destroy();
+      void opened?.close();
       if (cover) URL.revokeObjectURL(cover);
       setView(null);
     };
-  }, [url]);
+  }, [url, format]);
 
   // The page's layout and colors follow the settings and the room there is.
   const colors = ReaderSettings.colors(settings.theme);
@@ -571,9 +660,9 @@ function relocation(detail: unknown) {
 }
 
 /** The book's cover picture, if it names one, at its own resolution. */
-async function coverOf(book: Book) {
+async function coverOf(book: OpenedBook["book"]) {
   try {
-    return await book.getCover();
+    return (await book.getCover()) ?? null;
   } catch {
     return null;
   }

@@ -148,7 +148,7 @@ function mobi6Text(chapters: number, firstChapter: string) {
       `<p><a filepos=${position(index + 1)}>Chapter ${index + 1}</a></p>`,
   ).join("")}`;
   const parts = [
-    `<html><head><guide><reference type="toc" title="Contents" filepos=${position(0)}/></guide></head><body>`,
+    `<html><head><guide><reference type="toc" title="Contents" filepos="${position(0)}"/><reference type="text" title="Start" filepos="${position(1)}"/></guide></head><body>`,
     toc,
     ...Array.from(
       { length: chapters },
@@ -169,7 +169,7 @@ function mobi6Text(chapters: number, firstChapter: string) {
     ),
   ];
   starts.forEach((start, n) => {
-    text = text.replace(position(n), String(start).padStart(10, "0"));
+    text = text.replaceAll(position(n), String(start).padStart(10, "0"));
   });
   return encoder.encode(text);
 }

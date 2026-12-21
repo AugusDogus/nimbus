@@ -61,8 +61,32 @@ declare module "foliate-js/epub.js" {
   }
 }
 
+declare module "foliate-js/vendor/fflate.js" {
+  export function unzlibSync(data: Uint8Array): Uint8Array;
+}
+
+declare module "foliate-js/mobi.js" {
+  import type { TocItem } from "foliate-js/epub.js";
+  /**
+   * A MOBI 6 or KF8 book. Each section and text resource is offered to `transformTarget` as a
+   * `data` event (see patches/foliate-js@1.0.1.patch); `name` is `section:…` or the resource's
+   * `kindle:` address, and `type` may be missing for a flow that names none.
+   */
+  export type KindleBook = {
+    toc?: TocItem[];
+    transformTarget: EventTarget;
+    getCover(): Promise<Blob | undefined>;
+    destroy(): void;
+  };
+  export class MOBI {
+    constructor(options: { unzlib: (data: Uint8Array) => Uint8Array });
+    open(file: Blob): Promise<KindleBook>;
+  }
+}
+
 declare module "foliate-js/view.js" {
   import type { Book, TocItem } from "foliate-js/epub.js";
+  import type { KindleBook } from "foliate-js/mobi.js";
   export type Relocation = {
     fraction?: number;
     cfi?: string;
@@ -73,7 +97,7 @@ declare module "foliate-js/view.js" {
   };
   export class View extends HTMLElement {
     renderer?: Renderer;
-    open(book: Book): Promise<void>;
+    open(book: Book | KindleBook): Promise<void>;
     init(options: {
       lastLocation?: string | null;
       showTextStart?: boolean;

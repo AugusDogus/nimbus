@@ -3,7 +3,8 @@ import * as z from "zod/mini";
 import { lazyComponent } from "@/components/lazy-component";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { ReaderSheet, ReaderState } from "./epub-reader";
+import type { BookFormat } from "@/lib/file-kind";
+import type { ReaderSheet, ReaderState } from "./book-reader";
 import { thumbnailSrc } from "../entry-thumbnail";
 import { useReading, type PlaceStore } from "./use-reading";
 
@@ -73,23 +74,46 @@ function resolve(book: BookSource): {
   }
 }
 
-const EpubReader = lazyComponent(() => import("./epub-reader"));
+const BookReader = lazyComponent(() => import("./book-reader"));
+
+const formatLabel: Record<BookFormat, string> = {
+  epub: "EPUB",
+  mobi: "MOBI",
+  azw3: "AZW3",
+};
+
+/** Why the book cannot be read here, as its card says, or null while it can be. */
+function refusal(state: ReaderState) {
+  switch (state.kind) {
+    case "failed":
+      return `${state.message} You can still download it.`;
+    case "protected":
+      return "This book is copy-protected, so it can't be opened here. Download it to read it in an app that holds its license.";
+    case "too-large":
+      return `This book is larger than the ${Math.round(state.limit / (1024 * 1024))} MB the reader opens here. Download it to read it in a book app.`;
+    case "opening":
+    case "ready":
+      return null;
+  }
+}
 
 /** Shown above this, a book counts as started: its cover says how far, and offers to go on. */
 const STARTED = 0.005;
 
 /**
- * An EPUB in the preview: its cover, title and author, with Start reading and Contents. The
+ * A book in the preview: its cover, title and author, with Start reading and Contents. The
  * book opens behind the cover meanwhile, so reading starts at once, in place of the cover and
  * inside the preview, until Stop reading or Escape brings the cover back.
  */
 export default function BookPreview({
   name,
   url,
+  format,
   book,
 }: {
   name: string;
   url: string;
+  format: BookFormat;
   book: BookSource;
 }) {
   const source = resolve(book);
@@ -111,6 +135,7 @@ export default function BookPreview({
   };
   const picture =
     state.kind === "ready" && state.cover !== null ? state.cover : source.cover;
+  const refused = refusal(state);
   return (
     <div data-book className="relative flex min-h-0 min-w-0 flex-1">
       <div
@@ -125,7 +150,7 @@ export default function BookPreview({
           <>
             <div className="grid aspect-[2/3] h-[min(390px,46dvh)] shrink-0 place-items-center overflow-hidden rounded-md bg-muted text-sm font-semibold tracking-widest text-muted-foreground shadow-[0_2px_6px_rgb(0_0_0/0.3),0_18px_40px_-12px_rgb(0_0_0/0.5)] max-md:h-[min(285px,38dvh)]">
               {picture === undefined ? (
-                <span aria-hidden>EPUB</span>
+                <span aria-hidden>{formatLabel[format]}</span>
               ) : (
                 <img
                   src={picture}
@@ -153,7 +178,7 @@ export default function BookPreview({
                 <Button
                   ref={start}
                   className="pointer-coarse:h-11"
-                  disabled={state.kind === "failed"}
+                  disabled={refused !== null}
                   onClick={() => setMode("reading")}
                 >
                   {started ? "Continue reading" : "Start reading"}
@@ -167,9 +192,9 @@ export default function BookPreview({
                   Contents
                 </Button>
               </div>
-              {state.kind === "failed" && (
+              {refused !== null && (
                 <p role="alert" className="mt-2 text-sm text-pretty">
-                  {state.message} You can still download it.
+                  {refused}
                 </p>
               )}
             </div>
@@ -177,9 +202,10 @@ export default function BookPreview({
         )}
       </div>
       {reading.status === "ready" && (
-        <EpubReader
+        <BookReader
           url={url}
           name={name}
+          format={format}
           mode={mode}
           full={full}
           sheet={sheet}
@@ -190,7 +216,14 @@ export default function BookPreview({
           onStop={stop}
           onFull={setFull}
           onMove={reading.move}
-          onState={setState}
+          onState={(next) => {
+            setState(next);
+            // A book that cannot be opened at all says why on its cover.
+            if (next.kind === "protected" || next.kind === "too-large") {
+              setFull(false);
+              setMode("cover");
+            }
+          }}
         />
       )}
     </div>

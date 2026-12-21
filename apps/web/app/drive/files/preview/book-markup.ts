@@ -5,7 +5,9 @@
  * each document gets the policy below, which runs nothing and fetches nothing from a network,
  * and the markup loses what could run, submit, navigate or fetch: scripts, handlers, forms,
  * nested frames, `<base>`, `http-equiv` metas and every address that leaves the book. Links out
- * of the book stay as text, with their address kept in `data-book-href`, never followed.
+ * of the book stay as text, with their address kept in `data-book-href`, never followed. A link
+ * to one of the book's own resource addresses loses its address: a frame sent there would show
+ * the resource outside the reader.
  *
  * Foliate cleans only resources whose declared media type matches its list exactly, and shows a
  * spine page of any other type as raw bytes, so `prepare` normalizes every type first, shows a
@@ -73,6 +75,14 @@ const droppedAttributes = new Set([
 const loadedAddresses = new Set(["src", "poster", "data", "background"]);
 
 const scheme = /^\s*[a-z][a-z0-9+.-]*:/i;
+
+/**
+ * How a book's links within it are written: an EPUB's are relative addresses; a Kindle book's
+ * name a position (`kindle:pos:`) or, in MOBI 6, a byte offset (`filepos:`), which Foliate
+ * resolves itself and which no browser can fetch.
+ */
+export type BookLinks = "epub" | "kindle";
+const kindleLink = /^\s*(?:kindle:pos:|filepos:)/i;
 /** Addresses the reader made for the book's own resources. */
 const local = /^\s*(?:blob:|data:)/i;
 
@@ -80,7 +90,7 @@ const local = /^\s*(?:blob:|data:)/i;
 const cleanCss = (text: string) =>
   InertHtml.cleanCss(text, (address) => local.test(address.trim()));
 
-function cleanElement(element: Element) {
+function cleanElement(element: Element, links: BookLinks) {
   const name = element.localName.toLowerCase();
   if (
     removed.has(name) ||
@@ -103,8 +113,13 @@ function cleanElement(element: Element) {
     } else if (attributeName === "href") {
       // A link within the book stays a link; one out of it stays as text.
       const isLink = name === "a" || name === "area";
+      if (isLink && local.test(value)) {
+        element.removeAttributeNode(attribute);
+        continue;
+      }
       if (local.test(value) || value.trim().startsWith("#")) continue;
       if (isLink && !scheme.test(value)) continue;
+      if (isLink && links === "kindle" && kindleLink.test(value)) continue;
       if (isLink) element.setAttribute("data-book-href", value);
       element.removeAttributeNode(attribute);
     }
@@ -149,7 +164,7 @@ function pageOf(root: Element) {
  * `source`, a document of media type `type` (XHTML, HTML or SVG) as the reader prepared it,
  * cleaned and serialized. XHTML and HTML documents get the policy as their first element.
  */
-function clean(source: string, type: string) {
+function clean(source: string, type: string, links: BookLinks = "epub") {
   const parsed = new DOMParser().parseFromString(
     source,
     type === HTML_TYPE || type === SVG_TYPE ? type : XHTML_TYPE,
@@ -162,7 +177,7 @@ function clean(source: string, type: string) {
   for (const node of [...parsed.childNodes])
     if (node.nodeType === Node.PROCESSING_INSTRUCTION_NODE) node.remove();
   for (const element of [...parsed.getElementsByTagName("*")])
-    if (element.isConnected) cleanElement(element);
+    if (element.isConnected) cleanElement(element, links);
   if (type === SVG_TYPE) return new XMLSerializer().serializeToString(parsed);
   const page =
     parsed.documentElement.localName === "html" &&
@@ -210,8 +225,8 @@ function prepare(book: Book): ReadonlySet<string> {
 }
 
 /** A resource of type `type` the reader is about to show, cleaned. */
-const transform = (text: string, type: string) =>
-  type === "text/css" ? cleanCss(text) : clean(text, type);
+const transform = (text: string, type: string, links: BookLinks = "epub") =>
+  type === "text/css" ? cleanCss(text) : clean(text, type, links);
 
 /** What an emptied page shows instead of what the book holds there: nothing, with the policy. */
 const blank = empty(XHTML_TYPE);
