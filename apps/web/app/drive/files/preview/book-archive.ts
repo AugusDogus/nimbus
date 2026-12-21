@@ -17,8 +17,9 @@ import { BookBudget } from "./book-budget";
  * `MAX_DIRECTORY_BYTES`, as its end record claims and as the ZIP reader then reads it: listing
  * reads at most `MAX_LISTING_BYTES`, from ranges or from a book the server sent whole. What it
  * extracts is held to the book budget, as a Kindle book's decoding is: an entry is refused past
- * `BookBudget.resourceBytes` once extracted, and the book once it has extracted
- * `BookBudget.totalBytes` of its size in all, whatever its entries claim.
+ * `BookBudget.resourceBytes` once extracted, and the book once the entries it holds pass
+ * `BookBudget.totalBytes` of its size, whatever they claim. An entry read again, as a page shown
+ * again, counts once.
  */
 const TAIL_BYTES = 64 * 1024;
 const READ_AHEAD = 64 * 1024;
@@ -246,8 +247,14 @@ async function open(url: string, signal: AbortSignal): Promise<BookArchive> {
       entries.set(entry.filename, entry);
   }
   source.listed();
-  let extracted = 0;
   const totalBytes = BookBudget.totalBytes(found.size);
+  /**
+   * What the book holds: each entry once, at its last extraction's size, since Foliate extracts
+   * an entry again only after releasing it, and the extractions still running.
+   */
+  const held = new Map<string, number>();
+  let heldBytes = 0;
+  let extracting = 0;
   const tooLarge = () =>
     new BookUnreadable(
       "Part of this book is larger than the reader opens. Download it to read it in a book app.",
@@ -255,14 +262,18 @@ async function open(url: string, signal: AbortSignal): Promise<BookArchive> {
   /** One entry's bytes, stopped as soon as they pass either cap. */
   const bytes = async (entry: ZipEntry) => {
     if (entry.uncompressedSize > BookBudget.resourceBytes) throw tooLarge();
+    const before = () => held.get(entry.filename) ?? 0;
     const chunks: Uint8Array<ArrayBuffer>[] = [];
     let size = 0;
     let refused = false;
     const writable = new WritableStream<Uint8Array<ArrayBuffer>>({
       write(chunk) {
         size += chunk.byteLength;
-        extracted += chunk.byteLength;
-        if (size > BookBudget.resourceBytes || extracted > totalBytes) {
+        extracting += chunk.byteLength;
+        if (
+          size > BookBudget.resourceBytes ||
+          heldBytes - before() + extracting > totalBytes
+        ) {
           refused = true;
           throw tooLarge();
         }
@@ -274,7 +285,11 @@ async function open(url: string, signal: AbortSignal): Promise<BookArchive> {
     } catch (error) {
       if (refused) throw tooLarge();
       throw error;
+    } finally {
+      extracting -= size;
     }
+    heldBytes += size - before();
+    held.set(entry.filename, size);
     return chunks;
   };
   return {

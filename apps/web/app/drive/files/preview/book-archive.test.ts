@@ -109,6 +109,20 @@ describe("BookArchive.open", () => {
     );
   });
 
+  it("reads its pages again and again past the budget, counting each one once", async () => {
+    const entry = new Uint8Array(40 * 1024 * 1024);
+    const names = Array.from({ length: 4 }, (_, n) => `${n}.bin`);
+    serve(
+      zipSync(Object.fromEntries(names.map((name) => [name, entry])), {
+        level: 1,
+      }),
+    );
+    const archive = await BookArchive.open(url(), signal());
+    // 320 MB extracted in all, 160 MB of distinct pages.
+    for (const name of [...names, ...names])
+      expect((await archive.loadBlob(name))?.size).toBe(entry.byteLength);
+  });
+
   it("refuses the same directory in a book sent whole", async () => {
     serve(misdirected(20 * 1024 * 1024), true);
     expect(await refusal()).toBeInstanceOf(BookUnreadable);
