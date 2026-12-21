@@ -37,3 +37,23 @@ test("reads the first range no further than the bytes it says it holds", async (
   expect(opened).toMatchObject({ type: "unreadable" });
   expect(pulled).toBeLessThan(1024 * 1024);
 });
+
+test("names the version the page read on the first request, and a replaced book fails it", async () => {
+  const sent: (string | null)[] = [];
+  const respond = async (_input: unknown, init?: RequestInit) => {
+    sent.push(new Headers(init?.headers).get("if-match"));
+    return new Response(null, { status: 412 });
+  };
+  served = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(respond, { preconnect: globalThis.fetch.preconnect }),
+  );
+  const opened = await KindleFile.open(
+    `https://example.test/${crypto.randomUUID()}.mobi`,
+    new AbortController().signal,
+    '"1:2:3"',
+  );
+  expect(sent).toEqual(['"1:2:3"']);
+  expect(opened.type === "unreadable" && opened.message).toContain(
+    "changed after this page opened",
+  );
+});

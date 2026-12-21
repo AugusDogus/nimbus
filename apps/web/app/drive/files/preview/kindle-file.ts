@@ -38,7 +38,9 @@ const refusal = (status: number) =>
   unreadable(
     status === 404 || status === 403
       ? "This book is no longer available here. The link may have expired or used up its views."
-      : `The book could not be downloaded (the server answered ${status}). Try again later.`,
+      : status === 412
+        ? "This book changed after this page opened. Reload the page to read the new version."
+        : `The book could not be downloaded (the server answered ${status}). Try again later.`,
   );
 
 const tooLarge: KindleFile = { type: "too-large", limit: MAX_BOOK_BYTES };
@@ -113,12 +115,17 @@ type Head = {
   etag: string | null;
 };
 
-async function head(url: string): Promise<Head | KindleFile> {
-  // No abort signal: this may be a public link's one counted view.
-  const response = await fetch(url, {
-    headers: { Range: `bytes=0-${HEAD_BYTES - 1}` },
-    cache: "no-store",
-  });
+async function head(
+  url: string,
+  version: string | null,
+): Promise<Head | KindleFile> {
+  // No abort signal: this may be a public link's one counted view. Naming the version the page
+  // read, it fails (412) before counting one for a book replaced since.
+  const headers: Record<string, string> = {
+    Range: `bytes=0-${HEAD_BYTES - 1}`,
+  };
+  if (version !== null) headers["If-Match"] = version;
+  const response = await fetch(url, { headers, cache: "no-store" });
   if (response.status === 200) {
     // The server sent it whole: its length after decoding is the book's.
     const bytes = await body(response);
@@ -156,20 +163,25 @@ async function head(url: string): Promise<Head | KindleFile> {
 /** First requests still running, by address, so a remounted reader waits for the same one. */
 const firsts = new Map<string, Promise<Head | KindleFile>>();
 
-function heads(url: string) {
-  const known = firsts.get(url);
+function heads(url: string, version: string | null) {
+  const key = `${url}\0${version ?? ""}`;
+  const known = firsts.get(key);
   if (known) return known;
-  const started = head(url);
-  firsts.set(url, started);
+  const started = head(url, version);
+  firsts.set(key, started);
   void started.then(
-    () => firsts.delete(url),
-    () => firsts.delete(url),
+    () => firsts.delete(key),
+    () => firsts.delete(key),
   );
   return started;
 }
 
-async function load(url: string, signal: AbortSignal): Promise<KindleFile> {
-  const first = await heads(url);
+async function load(
+  url: string,
+  signal: AbortSignal,
+  version: string | null,
+): Promise<KindleFile> {
+  const first = await heads(url, version);
   if (first.type !== "head") return first;
   // Refused before the rest is asked for, when the first bytes already say so.
   const locked = encrypted(first.bytes);
@@ -200,9 +212,16 @@ async function load(url: string, signal: AbortSignal): Promise<KindleFile> {
   return checked([first.bytes, rest]);
 }
 
-/** The book at `url`. `signal` stops the request for its rest, as closing the book does. */
-const open = (url: string, signal: AbortSignal): Promise<KindleFile> =>
-  load(url, signal).catch((error: unknown) => {
+/**
+ * The book at `url`, as of `version` when the page read one. `signal` stops the request for its
+ * rest, as closing the book does.
+ */
+const open = (
+  url: string,
+  signal: AbortSignal,
+  version: string | null = null,
+): Promise<KindleFile> =>
+  load(url, signal, version).catch((error: unknown) => {
     if (signal.aborted) throw error;
     return unreadable(
       "The book could not be downloaded, because Nimbus could not reach the server. Check your connection and open it again.",

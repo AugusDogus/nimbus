@@ -38,7 +38,7 @@ const bookFacts = Effect.fn("PublicLinks.bookFacts")(function* (
   relative: string,
 ) {
   const target = yield* existing(relative);
-  const details = yield* FileDetailsEffects.media(
+  const read = yield* FileDetailsEffects.versioned(
     target.relative,
     target.absolute,
     MediaCache.current(),
@@ -50,12 +50,14 @@ const bookFacts = Effect.fn("PublicLinks.bookFacts")(function* (
       ).pipe(Effect.as(null)),
     ),
   );
-  if (details?.kind === "book")
+  const details = read?.details;
+  if (read && details?.kind === "book")
     return {
       title: details.title,
       author: details.author,
       cover: details.cover,
       protection: details.protection,
+      version: read.etag,
     };
   const kind = FileKind.of(relative);
   const unreadProtection =
@@ -65,6 +67,7 @@ const bookFacts = Effect.fn("PublicLinks.bookFacts")(function* (
     author: null,
     cover: false,
     protection: unreadProtection,
+    version: null,
   };
 });
 const locked = (headers: HeadersInit) =>

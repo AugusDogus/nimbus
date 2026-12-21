@@ -150,6 +150,24 @@ describe("BookArchive.open", () => {
     expect(pulled).toBeLessThan(1024 * 1024);
   });
 
+  it("names the version the page read on the first request, and a replaced book fails it", async () => {
+    const sent: (string | null)[] = [];
+    const respond = async (_input: unknown, init?: RequestInit) => {
+      sent.push(new Headers(init?.headers).get("if-match"));
+      return new Response(null, { status: 412 });
+    };
+    served = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(respond, { preconnect: globalThis.fetch.preconnect }),
+    );
+    const refused = await BookArchive.open(url(), signal(), '"1:2:3"').then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(sent).toEqual(['"1:2:3"']);
+    expect(refused).toBeInstanceOf(BookUnreadable);
+    expect(String(refused)).toContain("changed after this page opened");
+  });
+
   it("refuses the same directory in a book sent whole", async () => {
     serve(misdirected(20 * 1024 * 1024), true);
     expect(await refusal()).toBeInstanceOf(BookUnreadable);

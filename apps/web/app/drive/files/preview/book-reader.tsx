@@ -50,6 +50,11 @@ export type ReaderState =
 
 export type BookReaderProps = {
   url: string;
+  /**
+   * The book's version as the page read its facts, or null: the first request names it, so a
+   * book replaced since fails before a view-only link counts a view.
+   */
+  version: string | null;
   name: string;
   format: BookFormat;
   /** `cover`: the book is fetched hidden behind its cover, ready to open. */
@@ -139,10 +144,11 @@ type Fetching =
 async function fetchBook(
   format: BookFormat,
   url: string,
+  version: string | null,
   signal: AbortSignal,
 ): Promise<Fetching> {
   if (format === "epub") {
-    const archive = await BookArchive.open(url, signal);
+    const archive = await BookArchive.open(url, signal, version);
     return {
       type: "fetched",
       fetched: {
@@ -162,7 +168,7 @@ async function fetchBook(
     };
   }
   const { KindleFile } = await import("./kindle-file");
-  const file = await KindleFile.open(url, signal);
+  const file = await KindleFile.open(url, signal, version);
   if (file.type !== "ready") return file;
   return {
     type: "fetched",
@@ -187,7 +193,7 @@ async function fetchBook(
  * is and goes full screen, where the bars float over the page until a tap in its middle.
  */
 export default function BookReader(props: BookReaderProps) {
-  const { url, format, mode, full, sheet } = props;
+  const { url, version, format, mode, full, sheet } = props;
   const host = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLElement>(null);
   const [view, setView] = useState<View | null>(null);
@@ -371,7 +377,7 @@ export default function BookReader(props: BookReaderProps) {
     // Links out of the book are never followed or opened.
     const onExternal = (event: Event) => event.preventDefault();
     void (async () => {
-      const fetching = await fetchBook(format, url, controller.signal);
+      const fetching = await fetchBook(format, url, version, controller.signal);
       if (fetching.type === "fetched") {
         // Closed meanwhile: its cleanup had nothing to release yet.
         if (closed) await fetching.fetched.close();
@@ -457,7 +463,7 @@ export default function BookReader(props: BookReaderProps) {
       if (cover) URL.revokeObjectURL(cover);
       setView(null);
     };
-  }, [url, format]);
+  }, [url, version, format]);
 
   // The page's layout and colors follow the settings and the room there is.
   const colors = ReaderSettings.colors(settings.theme);

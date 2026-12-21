@@ -52,6 +52,7 @@ const linkFacts = z.object({
   author: z.nullable(z.string()),
   cover: z.boolean(),
   protection: z.enum(["none", "protected", "unknown"]),
+  version: z.nullable(z.string()),
 });
 
 /** The facts, cover and place store a source gives the card. */
@@ -61,6 +62,8 @@ function resolve(book: BookSource): {
   place: PlaceStore;
   /** Whether the card can point to a download: a view-only link has none. */
   download: boolean;
+  /** The version the facts were read from, which the reader's first request names. */
+  version: string | null;
 } {
   switch (book.kind) {
     case "drive":
@@ -69,6 +72,7 @@ function resolve(book: BookSource): {
         cover: book.cover,
         place: { kind: "account", path: book.path },
         download: true,
+        version: null,
       };
     case "link": {
       const parsed = linkFacts.safeParse(book.facts);
@@ -83,6 +87,7 @@ function resolve(book: BookSource): {
         // A visitor's place is not saved: they have no account here.
         place: { kind: "none" },
         download: book.download,
+        version: parsed.success ? parsed.data.version : null,
       };
     }
     case "unknown":
@@ -91,6 +96,7 @@ function resolve(book: BookSource): {
         cover: undefined,
         place: { kind: "none" },
         download: false,
+        version: null,
       };
   }
 }
@@ -261,6 +267,7 @@ export default function BookPreview({
       {reading.status === "ready" && loads && (
         <BookReader
           url={url}
+          version={source.version}
           name={name}
           format={format}
           mode={mode}

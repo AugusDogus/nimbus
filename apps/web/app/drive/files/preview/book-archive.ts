@@ -55,18 +55,20 @@ const refusal = (status: number) =>
   new BookUnreadable(
     status === 404 || status === 403
       ? "This book is no longer available here. The link may have expired or used up its views."
-      : `The book could not be downloaded (the server answered ${status}). Try again, or download it.`,
+      : status === 412
+        ? "This book changed after this page opened. Reload the page to read the new version."
+        : `The book could not be downloaded (the server answered ${status}). Try again, or download it.`,
   );
 
 /** The counted first request; the module keeps it so a remounted reader waits for it. */
 const openings = new Map<string, Promise<Opening>>();
 
-async function first(url: string): Promise<Opening> {
-  // No abort signal: this may be a public link's one counted view.
-  const response = await fetch(url, {
-    headers: { Range: `bytes=-${TAIL_BYTES}` },
-    cache: "no-store",
-  });
+async function first(url: string, version: string | null): Promise<Opening> {
+  // No abort signal: this may be a public link's one counted view. Naming the version the page
+  // read, it fails (412) before counting one for a book replaced since.
+  const headers: Record<string, string> = { Range: `bytes=-${TAIL_BYTES}` };
+  if (version !== null) headers["If-Match"] = version;
+  const response = await fetch(url, { headers, cache: "no-store" });
   if (response.status === 200) {
     const whole = await response.blob();
     return {
@@ -76,7 +78,10 @@ async function first(url: string): Promise<Opening> {
       whole,
     };
   }
-  if (response.status !== 206) throw refusal(response.status);
+  if (response.status !== 206) {
+    await response.body?.cancel();
+    throw refusal(response.status);
+  }
   const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(
     response.headers.get("content-range") ?? "",
   );
@@ -106,14 +111,15 @@ async function first(url: string): Promise<Opening> {
   };
 }
 
-function opening(url: string) {
-  const known = openings.get(url);
+function opening(url: string, version: string | null) {
+  const key = `${url}\0${version ?? ""}`;
+  const known = openings.get(key);
   if (known) return known;
-  const started = first(url);
-  openings.set(url, started);
+  const started = first(url, version);
+  openings.set(key, started);
   void started.then(
-    () => openings.delete(url),
-    () => openings.delete(url),
+    () => openings.delete(key),
+    () => openings.delete(key),
   );
   return started;
 }
@@ -235,9 +241,16 @@ export type BookArchive = {
   close: () => Promise<void>;
 };
 
-/** The book at `url`. `signal` stops its later ranges, as closing the book does. */
-async function open(url: string, signal: AbortSignal): Promise<BookArchive> {
-  const found = await opening(url);
+/**
+ * The book at `url`, as of `version` when the page read one. `signal` stops its later ranges,
+ * as closing the book does.
+ */
+async function open(
+  url: string,
+  signal: AbortSignal,
+  version: string | null = null,
+): Promise<BookArchive> {
+  const found = await opening(url, version);
   const claims = directoryClaims(
     found.whole
       ? new Uint8Array(await found.whole.slice(-TAIL_BYTES).arrayBuffer())

@@ -241,6 +241,7 @@ const details = Effect.runSync(
 export const FileDetailsEffects = {
   of: details.of,
   media: details.media,
+  versioned: details.versioned,
   read,
 } as const;
 

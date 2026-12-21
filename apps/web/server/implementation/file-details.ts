@@ -58,50 +58,69 @@ export const make = Effect.fn("FileDetails.make")(function* (
     return yield* withFile(absolute, (file) => fromOpened(relative, file));
   });
 
+  const fromFile = Effect.fn("FileDetails.fromFile")(function* (
+    relative: string,
+    file: OpenedDriveFile,
+    store: Pick<MediaCache, "get" | "put"> | undefined,
+  ) {
+    const version = FileVersion.of(file.stats);
+    const hit = yield* check("load media cache", () =>
+      store?.get(relative, version),
+    ).pipe(
+      Effect.catch(({ cause }) =>
+        Effect.sync(() => {
+          warn(
+            "Nimbus could not read the media cache. Reading the file directly.",
+            cause,
+          );
+          return undefined;
+        }),
+      ),
+    );
+    if (hit) return hit;
+    const { details } = yield* fromOpened(relative, file);
+    if (store && details.kind !== "none")
+      yield* unchanged(file).pipe(
+        Effect.flatMap((current) =>
+          current
+            ? check("save media cache", () =>
+                store.put(relative, version, details),
+              )
+            : Effect.void,
+        ),
+        Effect.catch(({ cause }) =>
+          Effect.sync(() =>
+            warn(
+              "Nimbus could not cache the preview details. The preview is still available.",
+              cause,
+            ),
+          ),
+        ),
+      );
+    return details;
+  });
+
   const media = Effect.fn("FileDetails.media")(function* (
     relative: string,
     absolute: string,
     store: Pick<MediaCache, "get" | "put"> | undefined,
   ) {
+    return yield* withFile(absolute, (file) => fromFile(relative, file, store));
+  });
+
+  const versioned = Effect.fn("FileDetails.versioned")(function* (
+    relative: string,
+    absolute: string,
+    store: Pick<MediaCache, "get" | "put"> | undefined,
+  ) {
     return yield* withFile(absolute, (file) =>
-      Effect.gen(function* () {
-        const version = FileVersion.of(file.stats);
-        const hit = yield* check("load media cache", () =>
-          store?.get(relative, version),
-        ).pipe(
-          Effect.catch(({ cause }) =>
-            Effect.sync(() => {
-              warn(
-                "Nimbus could not read the media cache. Reading the file directly.",
-                cause,
-              );
-              return undefined;
-            }),
-          ),
-        );
-        if (hit) return hit;
-        const { details } = yield* fromOpened(relative, file);
-        if (store && details.kind !== "none")
-          yield* unchanged(file).pipe(
-            Effect.flatMap((current) =>
-              current
-                ? check("save media cache", () =>
-                    store.put(relative, version, details),
-                  )
-                : Effect.void,
-            ),
-            Effect.catch(({ cause }) =>
-              Effect.sync(() =>
-                warn(
-                  "Nimbus could not cache the preview details. The preview is still available.",
-                  cause,
-                ),
-              ),
-            ),
-          );
-        return details;
-      }),
+      fromFile(relative, file, store).pipe(
+        Effect.map((details) => ({
+          details,
+          etag: FileVersion.etag(file.stats),
+        })),
+      ),
     );
   });
-  return { of, media, clear: cache.clear };
+  return { of, media, versioned, clear: cache.clear };
 });

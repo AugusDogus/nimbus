@@ -1,7 +1,11 @@
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
 import { expect, type Frame } from "@playwright/test";
 import { bookFrame, open, position, shelf, visitorOf } from "./book-shelf";
+import { epub } from "./epub-files";
 import { test } from "./helpers";
 import { mobi, withRecords } from "./mobi-files";
+import { dataRoot } from "./pdf-files";
 
 test("reads MOBI and AZW3 books in place from their covers and keeps the place", async ({
   page,
@@ -259,6 +263,55 @@ test("a copy-protected book on a view-only link says why without offering a down
     await visitor.close();
   }
 });
+
+for (const [name, replacement] of [
+  ["Mill.azw3", () => mobi({ format: "azw3", encryption: 2 })],
+  ["Mill.epub", () => epub({ chapters: 2 })],
+] as const)
+  test(`a view-only ${name.slice(-4).toUpperCase()} book replaced after its page opened fails its first request, spending no view`, async ({
+    browser,
+    context,
+  }) => {
+    const { folder, rpc } = await shelf(context, {
+      [name]: name.endsWith(".epub")
+        ? await epub()
+        : await mobi({ format: "azw3" }),
+    });
+    const { token } = await rpc.shares.create.mutate({
+      path: `${folder}/${name}`,
+      expiresAt: null,
+      maxDownloads: 1,
+      mode: "view",
+    });
+    const file = path.join(await dataRoot(), folder, name);
+    const visitor = await visitorOf(browser);
+    try {
+      const page = await visitor.newPage();
+      const firsts: { ifMatch: string | undefined }[] = [];
+      // The book is replaced between the page reading its facts and the reader's first range.
+      await page.route(
+        (url) =>
+          url.pathname === `/api/share/${token}` &&
+          url.searchParams.has("preview"),
+        async (route) => {
+          firsts.push({ ifMatch: route.request().headers()["if-match"] });
+          await writeFile(file, await replacement());
+          await route.continue();
+        },
+      );
+      await page.goto(`/s/${token}`);
+      await expect(page.locator("[data-book]").getByRole("alert")).toHaveText(
+        "This book changed after this page opened. Reload the page to read the new version.",
+      );
+      expect(firsts).toEqual([{ ifMatch: expect.stringMatching(/^"/) }]);
+      expect(
+        (await rpc.shares.list.query()).find((share) => share.token === token)
+          ?.downloadCount,
+      ).toBe(0);
+    } finally {
+      await visitor.close();
+    }
+  });
 
 /** `book` with an EXTH header that claims more records than it holds, so no title is read. */
 const damagedExth = (book: Uint8Array) =>
