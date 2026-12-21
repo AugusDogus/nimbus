@@ -12,6 +12,7 @@ import { NimbusLogo } from "@/components/nimbus-logo";
 import { NimbusWordmark } from "@/components/nimbus-wordmark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { FieldLabel } from "@/components/ui/field";
 import { ByteSize } from "@/lib/byte-size";
@@ -195,7 +196,20 @@ export function FileRequestUpload({ token }: { token: string }) {
         <ThemeToggle />
       </header>
       {details.isPending ? (
-        <p>Loading upload link…</p>
+        <div
+          role="status"
+          aria-label="Loading upload link"
+          className="space-y-6"
+        >
+          <div aria-hidden className="space-y-2.5 py-1">
+            <Skeleton className="h-6 w-56 max-w-full motion-reduce:animate-none" />
+            <Skeleton className="h-3.5 w-72 max-w-full motion-reduce:animate-none" />
+          </div>
+          <Skeleton
+            aria-hidden
+            className="h-44 rounded-lg motion-reduce:animate-none"
+          />
+        </div>
       ) : open === null &&
         (unavailable !== null ||
           !details.data ||

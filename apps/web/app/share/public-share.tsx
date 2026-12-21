@@ -8,6 +8,7 @@ import { NimbusLogo } from "@/components/nimbus-logo";
 import { NimbusWordmark } from "@/components/nimbus-wordmark";
 import { FileName } from "@/components/file-name";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ByteSize } from "@/lib/byte-size";
 import { Input } from "@/components/ui/input";
 import { FieldLabel } from "@/components/ui/field";
@@ -81,7 +82,20 @@ export function PublicShare({ token }: { token: string }) {
         <ThemeToggle />
       </header>
       {share.isPending ? (
-        <p>Loading shared files…</p>
+        <div
+          role="status"
+          aria-label="Loading shared files"
+          className="flex flex-1 flex-col gap-6"
+        >
+          <div aria-hidden className="space-y-2.5 py-1">
+            <Skeleton className="h-6 w-56 max-w-full motion-reduce:animate-none" />
+            <Skeleton className="h-3.5 w-24 motion-reduce:animate-none" />
+          </div>
+          <Skeleton
+            aria-hidden
+            className="min-h-[28rem] flex-1 rounded-lg motion-reduce:animate-none"
+          />
+        </div>
       ) : unavailable !== null ||
         !share.data ||
         share.data.kind === "unavailable" ? (
