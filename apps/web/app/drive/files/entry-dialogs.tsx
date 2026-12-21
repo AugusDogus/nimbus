@@ -153,7 +153,9 @@ function TrashDialog({
           </AlertDialogTitle>
           <AlertDialogDescription>
             {subject(entries)} will stay in trash for 30 days.{" "}
-            {entries.length === 1 ? "Its" : "Their"} share links and direct
+            {entries.length === 1 ? "It leaves" : "They leave"} every public
+            link for good, even if restored, and a link left with nothing is
+            turned off. {entries.length === 1 ? "Its" : "Their"} direct
             permissions stop working until{" "}
             {entries.length === 1 ? "it is" : "they are"} restored.
           </AlertDialogDescription>

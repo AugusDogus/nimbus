@@ -51,8 +51,9 @@ export function trashFilters(
 export function TrashIntro() {
   return (
     <p className="text-pretty text-sm text-muted-foreground">
-      Items are kept for 30 days. Restoring an item brings back its share links
-      and direct permissions.
+      Items are kept for 30 days. Restoring an item brings back its direct
+      permissions, not its public links: moving an item to trash removes it from
+      every link for good.
     </p>
   );
 }
