@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
 import {
   Select,
@@ -250,7 +251,14 @@ export function UpdateSettings() {
       }
     >
       {panel.isPending ? (
-        <p className="px-4 py-4 text-sm sm:px-5">Loading update status…</p>
+        <div
+          role="status"
+          aria-label="Loading update status"
+          className="space-y-3 px-4 py-4 sm:px-5"
+        >
+          <Skeleton className="h-4 w-48 motion-reduce:animate-none" />
+          <Skeleton className="h-3 w-64 max-w-full motion-reduce:animate-none" />
+        </div>
       ) : panel.error ? (
         <p
           role="alert"

@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, Download, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Dialog,
   DialogContent,
@@ -102,17 +103,24 @@ function IconSetCard({
           )}
         </span>
         <span className="pr-9 text-pretty text-xs text-muted-foreground">
-          {busy
-            ? "Downloading from Open VSX…"
-            : set.state === "download"
-              ? "Downloads from Open VSX when chosen."
-              : set.state === "unavailable"
-                ? set.problem
-                : set.id === "lucide"
-                  ? "Nimbus's own icons, tinted by type."
-                  : "Nimbus's icons fill in types it lacks."}
+          {set.state === "download"
+            ? "Downloads from Open VSX when chosen."
+            : set.state === "unavailable"
+              ? set.problem
+              : set.id === "lucide"
+                ? "Nimbus's own icons, tinted by type."
+                : "Nimbus's icons fill in types it lacks."}
         </span>
       </button>
+      {busy && (
+        <span
+          role="status"
+          className="pointer-events-none absolute right-3 top-3 text-muted-foreground"
+        >
+          <Spinner />
+          <span className="sr-only">Downloading from Open VSX</span>
+        </span>
+      )}
       {set.state === "download" && !busy && (
         <Download
           aria-hidden

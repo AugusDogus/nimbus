@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUp, ChevronRight, Folder } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { DriveRoot } from "@nimbus/api/drive-root";
 import { fileListQueryOptions } from "@/app/drive/files/use-file-list";
 
@@ -57,7 +58,9 @@ export function FolderChooser({
         className="max-h-72 divide-y divide-border/50 overflow-y-auto rounded-xl border border-border/60"
       >
         {listing.isPending ? (
-          <li className="px-3 py-3 text-sm text-muted-foreground">Loading…</li>
+          <li role="status" aria-label="Loading folders" className="px-3 py-3">
+            <Skeleton className="h-3.5 w-40 motion-reduce:animate-none" />
+          </li>
         ) : listing.isError ? (
           <li role="alert" className="px-3 py-3 text-sm text-destructive">
             This folder could not be listed. Go up and try another.

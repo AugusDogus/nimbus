@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import * as z from "zod/mini";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ByteSize } from "@/lib/byte-size";
 import { queryClient } from "@/lib/trpc";
 import { SettingsSection } from "../settings-section";
@@ -75,7 +76,14 @@ export function BackupSettings() {
         </p>
       )}
       {list.isPending ? (
-        <p className="px-4 py-4 text-sm sm:px-5">Loading backups…</p>
+        <div
+          role="status"
+          aria-label="Loading backups"
+          className="space-y-3 px-4 py-4 sm:px-5"
+        >
+          <Skeleton className="h-4 w-48 motion-reduce:animate-none" />
+          <Skeleton className="h-3 w-64 max-w-full motion-reduce:animate-none" />
+        </div>
       ) : list.data?.backups.length === 0 ? (
         <p className="px-4 py-4 text-pretty text-sm text-muted-foreground sm:px-5">
           No backups yet. The first one is made within an hour of startup.
