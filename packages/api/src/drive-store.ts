@@ -135,7 +135,12 @@ export type DriveStore = {
   listGroups(): Promise<Group[]>;
   saveGroup(group: Group): Promise<void>;
   removeGroup(id: string): Promise<void>;
-  createShare(share: Share): Promise<void>;
+  /**
+   * Record a link: true when recorded. With `accessEpoch`, the epoch its creator's right to share
+   * was checked at, only while that is still the epoch, so a grant removed since cannot let the
+   * link in; false, recording nothing, otherwise.
+   */
+  createShare(share: Share, accessEpoch?: number): Promise<boolean>;
   getShare(token: string): Promise<Share | null>;
   /** The live link with this id, whoever made it. */
   shareById(id: string): Promise<Share | null>;

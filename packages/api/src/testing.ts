@@ -153,8 +153,10 @@ export function createTestDriveStore() {
         if (grant.subject.type === "group" && grant.subject.id === id)
           grants.delete(key);
     },
+    // The epoch changes on every read here, so a creation never waits on it.
     async createShare(share) {
       shares.set(share.token, { ...share, targets: [...share.targets] });
+      return true;
     },
     async getShare(token) {
       const share = shares.get(token);

@@ -86,7 +86,8 @@ const publishLink = Effect.fn("Sharing.publishLink")(function* (
   input: LinkInput,
   passwordHash: string | null,
 ) {
-  const access = yield* lookupAccess(drive, userId);
+  const epoch = yield* io("read access epoch", () => drive.accessEpoch());
+  const access = yield* lookupAccess(drive, userId, Effect.succeed(epoch));
   for (const path of targets) {
     yield* authorize(access, path, "admin");
     yield* existing(path);
@@ -95,15 +96,18 @@ const publishLink = Effect.fn("Sharing.publishLink")(function* (
   for (const path of targets)
     yield* share(drive, path, "link", acknowledgeAllHomeFolders, Effect.void);
   const link = yield* newLink(access, input, passwordHash);
-  yield* io("create public share", () =>
-    drive.createShare({
-      ...link,
-      targets,
-      mode,
-      maxDownloads,
-      downloadCount: 0,
-    }),
+  const created = yield* io("create public share", () =>
+    drive.createShare(
+      { ...link, targets, mode, maxDownloads, downloadCount: 0 },
+      epoch,
+    ),
   );
+  if (!created)
+    return yield* new DriveRefusal({
+      code: "CONFLICT",
+      message:
+        "Your access to these items changed while the link was being created, so no link was created. Try again.",
+    });
   const host = yield* Sharing;
   for (const path of targets)
     yield* host.activity(access.user, path, {

@@ -21,6 +21,7 @@ import {
 } from "./audit";
 import { FileVersions } from "./file-versions";
 import { FileListing } from "./file-listing";
+import type { Share } from "./drive-store";
 
 // bun-types declares asymmetric matchers as returning any; typing it unknown keeps any out of the assertions.
 const anyString: unknown = expect.any(String);
@@ -794,6 +795,45 @@ describe("drive workflows", () => {
         maxDownloads: null,
         mode: "download",
       });
+    });
+    it("a link is not created when its creator's access changes after it was checked", async () => {
+      await caller().access.grant({
+        path: "docs",
+        subject: { type: "user", id: "reader" },
+        permission: "admin",
+      });
+      let epoch = 1;
+      const created: number[] = [];
+      const drive = {
+        ...memory.store,
+        accessEpoch: async () => epoch,
+        // Checked for each item before the link is recorded: the grant goes meanwhile.
+        async listHomeContainers() {
+          for (const grant of await memory.store.grantsForPath("docs"))
+            await memory.store.removeGrant(grant.id);
+          epoch++;
+          return memory.store.listHomeContainers();
+        },
+        async createShare(share: Share, checkedAt?: number) {
+          if (checkedAt !== undefined) created.push(checkedAt);
+          return checkedAt === epoch && memory.store.createShare(share);
+        },
+      };
+      const racing = appRouter.createCaller({
+        headers: new Headers(),
+        session: { user: { id: "reader" } },
+        sessionStillValid: async () => true,
+        drive,
+        preferences: {
+          getUserPreferences: async () => null,
+          setUserPreferences: async (_id, value) => value,
+        },
+      });
+      await expect(
+        racing.shares.create({ path: "docs", expiresAt: null }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(created).toEqual([1]);
+      expect(await memory.store.listShares("reader")).toEqual([]);
     });
     it("a link's creator sees only the items they can still open, and can still turn it off", async () => {
       for (const path of ["docs", "private.txt"])

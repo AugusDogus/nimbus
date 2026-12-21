@@ -985,3 +985,19 @@ test("trash rows saved when a link had one path restore it with that target", as
     "legacy",
   ]);
 });
+
+test("a link is created only while access is as it was checked", async () => {
+  const checked = await store.accessEpoch();
+  await store.saveGrant(grant("revoked", "shared"));
+  expect(await store.createShare(share("stale", "shared"), checked)).toBe(
+    false,
+  );
+  expect(await store.getShare("token-stale")).toBeNull();
+  expect(
+    await store.createShare(
+      share("current", "shared"),
+      await store.accessEpoch(),
+    ),
+  ).toBe(true);
+  expect(await store.getShare("token-current")).not.toBeNull();
+});

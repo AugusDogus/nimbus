@@ -381,8 +381,20 @@ export function createDriveStore(database: Database): DriveStore {
         tx.delete(groups).where(eq(groups.id, id)).run();
       });
     },
-    async createShare(share) {
-      database.transaction((tx) => ShareRecords.create(tx, share));
+    async createShare(share, accessEpoch) {
+      return database.transaction(
+        (tx) => {
+          if (accessEpoch !== undefined) {
+            const [row] = tx.all<{ value: number }>(
+              sql`SELECT value FROM nimbus_access_epoch WHERE id = 0`,
+            );
+            if (row?.value !== accessEpoch) return false;
+          }
+          ShareRecords.create(tx, share);
+          return true;
+        },
+        { behavior: "immediate" },
+      );
     },
     async getShare(token) {
       return ShareRecords.byToken(database, token);
