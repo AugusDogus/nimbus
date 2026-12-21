@@ -150,9 +150,9 @@ export function PublicShare({ token }: { token: string }) {
             </p>
           )}
           {/* Before hydration a click would submit the form natively and reload the page. */}
-          <Button type="submit" disabled={!hydrated || busy}>
+          <Button loading={busy} type="submit" disabled={!hydrated || busy}>
             {/* A link with many recent attempts checks one every few seconds. */}
-            {busy ? "Unlocking…" : "Unlock"}
+            Unlock
           </Button>
         </form>
       ) : (
