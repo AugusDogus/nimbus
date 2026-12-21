@@ -57,6 +57,8 @@ test("Foliate's Kindle books decode within a budget, through loops that end", as
     "throw damaged('a HUFF dictionary entry holds itself')",
     "throw damaged('its HUFF tables lie past their record')",
     "throw damaged('its HUFF dictionary has too many entries')",
+    "throw new DecodeLimitError('A text record holds too many HUFF symbols.')",
+    "if (result.length) chunks.push(result)",
     "this.budget.charge(text.length, this.budget.recordBytes",
     "font = await unzlib(array, budget.resourceBytes)",
     "throw damaged('its record list runs past the file')",
@@ -65,6 +67,8 @@ test("Foliate's Kindle books decode within a budget, through loops that end", as
     "throw damaged('an index has too many strings')",
     "throw damaged('an index lists more entries than its record holds')",
     "throw damaged('an index entry has too many values')",
+    "throw damaged('an index has too many tags to read')",
+    "new Uint8Array(tagxBuffer, 12 + i * 4, 4)",
     "const { value, length } = readVarLen(array, pos)",
     "filter(x => !placed.has(x))",
     "throw damaged('its FDST record lists more flows than it holds')",
@@ -99,6 +103,7 @@ test("Foliate's Kindle books decode within a budget, through loops that end", as
     "array = concatTypedArray(array, await this.mobi.loadText(i))",
     "fileposRegex",
     "replaceSeries(str, regex, this.loadResource.bind(this))",
+    "new Uint8Array(tagxBuffer.slice(",
   ])
     expect(source).not.toContain(upstream);
 });

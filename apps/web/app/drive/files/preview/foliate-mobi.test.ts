@@ -193,6 +193,49 @@ describe("Foliate's MOBI reader", () => {
     expect(await run(itself)).toMatchObject({ ended: "rejected" });
   });
 
+  test("stops HUFF/CDIC text past its symbols, even symbols that decode to nothing", async () => {
+    const book = await huffBook(
+      [{ bytes: new Uint8Array(0), literal: true }],
+      new Uint8Array(1024 * 1024),
+    );
+    expect(await run(book)).toMatchObject({
+      ended: "rejected",
+      name: "DecodeLimitError",
+    });
+  });
+
+  test("stops an index whose tag table, walked for every entry, is too much work", async () => {
+    const tags = 60_000;
+    const entries = 1 << 17;
+    const book = withRecords(await mobi({ format: "azw3" }), (records) => {
+      const header = new Uint8Array(192 + 12 + 4 * tags);
+      header.set(ascii("INDX"));
+      view(header).setUint32(4, 192);
+      view(header).setUint32(24, 1);
+      view(header).setUint32(28, 65001);
+      header.set(ascii("TAGX"), 192);
+      view(header).setUint32(192 + 4, 12 + 4 * tags);
+      view(header).setUint32(192 + 8, 1);
+      // Every tag only ends a control byte, so the walk itself is the work.
+      for (let n = 0; n < tags; n++) header[192 + 12 + n * 4 + 3] = 1;
+      // Every entry is the same one-letter name, listed again and again.
+      const idxt = 192 + 3;
+      const data = new Uint8Array(idxt + 4 + 2 * entries);
+      data.set(ascii("INDX"));
+      view(data).setUint32(4, 192);
+      view(data).setUint32(20, idxt);
+      view(data).setUint32(24, entries);
+      data.set([1, 0x41, 0], 192);
+      data.set(ascii("IDXT"), idxt);
+      for (let n = 0; n < entries; n++)
+        view(data).setUint16(idxt + 4 + n * 2, 192);
+      records[records.length - fromEnd.skelData - 1] = header;
+      records[records.length - fromEnd.skelData] = data;
+      return records;
+    });
+    expect(await run(book)).toMatchObject({ ended: "rejected" });
+  });
+
   test("refuses EXTH records that never advance", async () => {
     const book = withRecords(await mobi(), (records) => {
       const [record0] = records;
