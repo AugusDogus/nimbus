@@ -1,0 +1,94 @@
+diff --git a/fixed-layout.js b/fixed-layout.js
+index b648a0da4c07a85d04c53b9be5dbdc0c60b7d47a..a9bd143d84ec0cef45d961bb05376ad641134fb7 100644
+--- a/fixed-layout.js
++++ b/fixed-layout.js
+@@ -82,9 +82,8 @@ export class FixedLayout extends HTMLElement {
+             display: 'none',
+             overflow: 'hidden',
+         })
+-        // `allow-scripts` is needed for events because of WebKit bug
+-        // https://bugs.webkit.org/show_bug.cgi?id=218086
+-        iframe.setAttribute('sandbox', 'allow-same-origin allow-scripts')
++        // Nimbus: a book's scripts never run (see paginator.js).
++        iframe.setAttribute('sandbox', 'allow-same-origin')
+         iframe.setAttribute('scrolling', 'no')
+         iframe.setAttribute('part', 'filter')
+         this.#root.append(element)
+@@ -312,7 +311,7 @@ export class FixedLayout extends HTMLElement {
+         }))
+     }
+     destroy() {
+-        this.#observer.unobserve(this)
++        this.#observer.disconnect()
+     }
+ }
+ 
+diff --git a/paginator.js b/paginator.js
+index 95c4d0dae16bd96c3ace91bbd87fd1bea1c9f571..bfd10b58afb6fbba332cd78e195e2d5fe805aecd 100644
+--- a/paginator.js
++++ b/paginator.js
+@@ -198,6 +198,7 @@ const setStylesImportant = (el, styles) => {
+ }
+ 
+ class View {
++    #destroyed = false
+     #observer = new ResizeObserver(() => this.expand())
+     #element = document.createElement('div')
+     #iframe = document.createElement('iframe')
+@@ -229,9 +230,10 @@ class View {
+             display: 'none',
+             width: '100%', height: '100%',
+         })
+-        // `allow-scripts` is needed for events because of WebKit bug
+-        // https://bugs.webkit.org/show_bug.cgi?id=218086
+-        this.#iframe.setAttribute('sandbox', 'allow-same-origin allow-scripts')
++        // Nimbus: a book's scripts never run. Upstream adds `allow-scripts` for events in
++        // WebKit (https://bugs.webkit.org/show_bug.cgi?id=218086); `allow-same-origin` stays
++        // so the reader can lay out and listen to the book's document.
++        this.#iframe.setAttribute('sandbox', 'allow-same-origin')
+         this.#iframe.setAttribute('scrolling', 'no')
+     }
+     get element() {
+@@ -352,6 +354,8 @@ class View {
+         }
+     }
+     expand() {
++        // Nimbus: a font or resize that settles after the book closed has nothing to lay out.
++        if (this.#destroyed || !this.document) return
+         const { documentElement } = this.document
+         if (this.#column) {
+             const side = this.#vertical ? 'height' : 'width'
+@@ -408,7 +412,8 @@ class View {
+         return this.#overlayer
+     }
+     destroy() {
+-        if (this.document) this.#observer.unobserve(this.document.body)
++        this.#destroyed = true
++        this.#observer.disconnect()
+     }
+ }
+ 
+@@ -1145,18 +1150,19 @@ export class Paginator extends HTMLElement {
+ 
+         // NOTE: needs `requestAnimationFrame` in Chromium
+         requestAnimationFrame(() => {
+-            this.#replaceBackground(this.#view.docBackground, this.columnCount)
++            if (this.#view)
++                this.#replaceBackground(this.#view.docBackground, this.columnCount)
+         })
+ 
+         // needed because the resize observer doesn't work in Firefox
+-        this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())
++        this.#view?.document?.fonts?.ready?.then(() => this.#view?.expand())
+     }
+     focusView() {
+         this.#view.document.defaultView.focus()
+     }
+     destroy() {
+-        this.#observer.unobserve(this)
+-        this.#view.destroy()
++        this.#observer.disconnect()
++        this.#view?.destroy()
+         this.#view = null
+         this.sections[this.#index]?.unload?.()
+         this.#mediaQuery.removeEventListener('change', this.#mediaQueryListener)

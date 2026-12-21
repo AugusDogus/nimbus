@@ -57,6 +57,7 @@
     "vitest": "5.0.1"
   },
   "patchedDependencies": {
-    "yazl@3.3.1": "patches/yazl@3.3.1.patch"
+    "yazl@3.3.1": "patches/yazl@3.3.1.patch",
+    "foliate-js@1.0.1": "patches/foliate-js@1.0.1.patch"
   }
 }
