@@ -1,10 +1,18 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { check, DriveRefusal, existing, io } from "@nimbus/api/drive-runtime";
+import type { Access } from "@nimbus/api/access";
+import {
+  check,
+  DriveRefusal,
+  existing,
+  io,
+  type DriveFailure,
+} from "@nimbus/api/drive-runtime";
 import { DriveRoot } from "@nimbus/api/drive-root";
-import type { DriveStore } from "@nimbus/api/drive-store";
+import type { DriveStore, Share } from "@nimbus/api/drive-store";
 import { entryAtEffect, readDirectoryEffect } from "@nimbus/api/file-browser";
 import { FileRequest, reservationLifetimeMs } from "@nimbus/api/file-request";
+import type { LinkTargets } from "@nimbus/api/link-targets";
 import {
   FileRequestPasswordAttempts,
   fileRequestCookies,
@@ -21,7 +29,13 @@ import {
   isShareUnlocked,
   shareCookies,
 } from "../public-share";
-import type { ArchiveAccess } from "../routes/archive-entries";
+import {
+  archiveEntries,
+  resolveArchiveRootsEffect,
+  type ArchiveAccess,
+} from "../routes/archive-entries";
+import { ContentDisposition } from "../content-disposition";
+import { zipStream } from "../zip-stream";
 import { FileKind } from "@/lib/file-kind";
 import { FileDetailsEffects } from "../file-details";
 import { FileVersion } from "../file-version";
@@ -162,6 +176,89 @@ const sorted = <A extends { type: string; name: string }>(entries: A[]) =>
       a.name.localeCompare(b.name),
   );
 
+const openItems = Effect.fn("PublicLinks.openItems")(function* (
+  request: Request,
+  share: Share,
+  open: LinkTargets,
+  access: Access,
+  transfer: {
+    download: boolean;
+    bytes: boolean;
+    claim: Effect.Effect<boolean, DriveFailure>;
+    recheck: ArchiveAccess;
+  },
+) {
+  const found = yield* Effect.forEach(SharedPaths.listed(open), (target) =>
+    entryAtEffect(target).pipe(
+      Effect.map((entry) =>
+        access.can(target, "read") ? [{ target, entry }] : [],
+      ),
+      Effect.catchTags({
+        DriveRefusal: (error) =>
+          error.code === "NOT_FOUND" ? Effect.succeed([]) : error,
+      }),
+    ),
+  ).pipe(Effect.map((lists) => lists.flat()));
+  if (found.length === 0) return yield* missing();
+  if (transfer.bytes) {
+    if (share.mode === "view")
+      return Transfer.refuse(
+        403,
+        "This link allows previews only. Ask the owner for a download link.",
+      );
+    const roots = yield* resolveArchiveRootsEffect(
+      found.map(({ target }) => target),
+      access,
+    );
+    const response = yield* check(
+      "start ZIP download",
+      () =>
+        new Response(
+          zipStream(
+            archiveEntries(roots, transfer.recheck),
+            null,
+            `${roots.length} shared items`,
+          ),
+          {
+            headers: {
+              "Content-Type": "application/zip",
+              "Content-Disposition": ContentDisposition.header(
+                "attachment",
+                "Shared items.zip",
+              ),
+              "Cache-Control": "private, no-store",
+            },
+          },
+        ),
+    );
+    return yield* Transfer.authorize(
+      request,
+      response,
+      share,
+      "",
+      null,
+      transfer.claim,
+    );
+  }
+  const mtime = Math.max(...found.map(({ entry }) => entry.mtime));
+  return Response.json(
+    {
+      entry: { name: "Shared items", path: "", type: "dir", size: 0, mtime },
+      entries: sorted(
+        found.map(({ target, entry }) => ({
+          ...entry,
+          path: SharedPaths.visible(share, target, target),
+        })),
+      ),
+      expiresAt: share.expiresAt,
+      mode: share.mode,
+      book: null,
+      items: true,
+    },
+    { headers: noStore },
+  );
+});
+
 export const open = Effect.fn("PublicLinks.open")(function* (
   request: Request,
   token: string,
@@ -183,7 +280,13 @@ export const open = Effect.fn("PublicLinks.open")(function* (
     return locked(noStore);
   const child = search.get("path") ?? "";
   const scoped = yield* sharedTargetEffect(share, open, access, child);
-  if (scoped.place.kind === "items") return yield* missing();
+  if (scoped.place.kind === "items")
+    return yield* openItems(request, share, open, scoped.access, {
+      download,
+      bytes,
+      claim: io("claim public download", () => store.claimDownload(share.id)),
+      recheck: recheck(child),
+    });
   const relative = scoped.place.target.relative;
   const within = scoped.place.within;
   const entry = yield* entryAtEffect(relative);
