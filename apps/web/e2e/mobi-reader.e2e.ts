@@ -4,8 +4,20 @@ import { expect, type Frame } from "@playwright/test";
 import { bookFrame, open, position, shelf, visitorOf } from "./book-shelf";
 import { epub } from "./epub-files";
 import { test } from "./helpers";
-import { mobi, withRecords } from "./mobi-files";
+import { mobi, recordStart, withRecords } from "./mobi-files";
 import { dataRoot } from "./pdf-files";
+
+declare global {
+  interface Window {
+    /** Set by the test that closes a book mid-read: holds reads and lists live blob addresses. */
+    bookGate?: {
+      pending: number;
+      hold: () => void;
+      release: () => void;
+      live: () => string[];
+    };
+  }
+}
 
 test("reads MOBI and AZW3 books in place from their covers and keeps the place", async ({
   page,
@@ -143,6 +155,74 @@ test("a MOBI book whose text is larger than the reader decodes says so once aske
   await expect(
     preview.getByRole("region", { name: "Reading Endless.mobi" }),
   ).toBeHidden();
+});
+
+test("an AZW3 preview closed while a picture is still being read leaves none of the book's addresses", async ({
+  page,
+  context,
+}) => {
+  const book = await mobi({ format: "azw3" });
+  const firstImage = new DataView(book.buffer, book.byteOffset).getUint32(
+    recordStart(book, 0) + 108,
+  );
+  const pictureBytes =
+    recordStart(book, firstImage + 1) - recordStart(book, firstImage);
+  const { folder } = await shelf(context, { "Mill.azw3": book });
+  // Every blob address the page makes and revokes, and reads of the picture's size held at a
+  // gate until the test lets them go.
+  await page.addInitScript((held: number) => {
+    const live = new Map<string, string>();
+    let release = () => {};
+    let opened = Promise.resolve();
+    const gate = {
+      closed: false,
+      pending: 0,
+      hold() {
+        gate.closed = true;
+        opened = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      },
+      release() {
+        gate.closed = false;
+        release();
+      },
+      live: () => [...live.values()],
+    };
+    window.bookGate = gate;
+    const create = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (object: Blob | MediaSource) => {
+      const address = create(object);
+      live.set(address, object instanceof Blob ? object.type : "media");
+      return address;
+    };
+    URL.revokeObjectURL = (address: string) => {
+      live.delete(address);
+      revoke(address);
+    };
+    const arrayBuffer = Blob.prototype.arrayBuffer;
+    Blob.prototype.arrayBuffer = async function (this: Blob) {
+      if (gate.closed && this.size === held) {
+        gate.pending += 1;
+        await opened;
+      }
+      return arrayBuffer.call(this);
+    };
+  }, pictureBytes);
+  const preview = await open(page, folder, "Mill.azw3");
+  await page.evaluate(() => window.bookGate?.hold());
+  await preview.getByRole("button", { name: "Start reading" }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.bookGate?.pending ?? 0))
+    .toBeGreaterThan(0);
+  // Stop reading, then close the preview, while the first page's picture is still being read.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+  await page.evaluate(() => window.bookGate?.release());
+  await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => window.bookGate?.live())).toEqual([]);
 });
 
 test("a copy-protected book shows its card and says why it cannot be opened, never loading it", async ({

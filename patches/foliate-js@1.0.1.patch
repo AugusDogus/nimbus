@@ -24,7 +24,7 @@ index b648a0da4c07a85d04c53b9be5dbdc0c60b7d47a..a9bd143d84ec0cef45d961bb05376ad6
  }
  
 diff --git a/mobi.js b/mobi.js
-index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a924bb11c 100644
+index 116477d46aa5782f4082f11c543735818c84e64f..f91ab4e6a8db0e7a6607f9383b00548cb89bfc49 100644
 --- a/mobi.js
 +++ b/mobi.js
 @@ -5,6 +5,133 @@ const unescapeHTML = str => {
@@ -625,7 +625,17 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
              .map(filepos => ({ filepos, number: Number(filepos) }))
              .sort((a, b) => a.number - b.number)
  
-@@ -814,15 +1075,17 @@ class MOBI6 {
+@@ -774,6 +1035,9 @@ class MOBI6 {
+     async loadResource(index) {
+         if (this.#resourceCache.has(index)) return this.#resourceCache.get(index)
+         const raw = await this.mobi.loadResource(index)
++        // Nimbus: a book closed meanwhile makes no address, and one made meanwhile is kept
++        this.mobi.budget.check()
++        if (this.#resourceCache.has(index)) return this.#resourceCache.get(index)
+         const url = URL.createObjectURL(new Blob([raw]))
+         this.#resourceCache.set(index, url)
+         return url
+@@ -814,15 +1078,17 @@ class MOBI6 {
              .filter(({ number }) => number >= section.start && number < section.end)
              .map(obj => ({ ...obj, offset: obj.number - section.start }))
          let arr = raw
@@ -647,7 +657,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
          this.#textCache.set(section, str)
          return str
      }
-@@ -832,6 +1095,7 @@ class MOBI6 {
+@@ -832,6 +1098,7 @@ class MOBI6 {
      }
      async loadSection(section) {
          if (this.#cache.has(section)) return this.#cache.get(section)
@@ -655,7 +665,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
          const doc = await this.createDocument(section)
  
          // inject default stylesheet
-@@ -848,22 +1112,23 @@ class MOBI6 {
+@@ -848,22 +1115,25 @@ class MOBI6 {
          }`))
  
          await this.replaceResources(doc)
@@ -663,6 +673,8 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
 -        const url = URL.createObjectURL(new Blob([result], { type: this.#type }))
 +        const [result, type] = await transform(this.transformTarget,
 +            this.serializer.serializeToString(doc), this.#type, `section:${section.start}`)
++        this.mobi.budget.check()
++        if (this.#cache.has(section)) return this.#cache.get(section)
 +        const url = URL.createObjectURL(new Blob([result], { type }))
          this.#cache.set(section, url)
          return url
@@ -683,7 +695,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
          return [index, `filepos${filepos}`]
      }
      getTOCFragment(doc, id) {
-@@ -873,6 +1138,7 @@ class MOBI6 {
+@@ -873,6 +1143,7 @@ class MOBI6 {
          return /^(?!blob|filepos)\w+:/i.test(uri)
      }
      destroy() {
@@ -691,7 +703,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
          for (const url of this.#resourceCache.values()) URL.revokeObjectURL(url)
          for (const url of this.#cache.values()) URL.revokeObjectURL(url)
      }
-@@ -923,6 +1189,7 @@ const getPageSpread = properties => {
+@@ -923,6 +1194,7 @@ const getPageSpread = properties => {
  }
  
  class KF8 {
@@ -699,7 +711,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
      parser = new DOMParser()
      serializer = new XMLSerializer()
      #cache = new Map()
-@@ -930,9 +1197,14 @@ class KF8 {
+@@ -930,9 +1202,14 @@ class KF8 {
      #fragmentSelectors = new Map()
      #tables = {}
      #sections
@@ -716,7 +728,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
      #lastLoadedHead = -1
      #lastLoadedTail = -1
      #type = MIME.XHTML
-@@ -948,6 +1220,9 @@ class KF8 {
+@@ -948,6 +1225,9 @@ class KF8 {
              const fdstBuffer = await loadRecord(kf8.fdst)
              const fdst = getStruct(FDST_HEADER, fdstBuffer)
              if (fdst.magic !== 'FDST') throw new Error('Missing FDST record')
@@ -726,7 +738,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
              const fdstTable = Array.from({ length: fdst.numEntries },
                  (_, i) => 12 + i * 8)
                  .map(offset => [
-@@ -975,14 +1250,23 @@ class KF8 {
+@@ -975,14 +1255,23 @@ class KF8 {
          this.#tables.skelTable = skelTable
          this.#tables.fragTable = fragTable
  
@@ -751,7 +763,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
  
          const resources = await this.getResourcesByMagic(['RESC', 'PAGE'])
          const pageSpreads = new Map()
-@@ -1065,30 +1349,43 @@ class KF8 {
+@@ -1065,30 +1354,46 @@ class KF8 {
              }))
          }
      }
@@ -784,13 +796,16 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
 +    // only once those it names are, so one naming a resource in its chain would never finish:
 +    // it is refused, as is a chain past `MAX_RESOURCE_DEPTH`. Closing the book stops it.
 +    async loadResource(str, chain = []) {
-         if (this.#cache.has(str)) return this.#cache.get(str)
--        const [blob, inline] = await this.loadResourceBlob(str)
++        if (this.#cache.has(str)) return this.#cache.get(str)
 +        this.mobi.budget.check()
 +        if (chain.includes(str)) throw damaged(`${str} refers back to itself`)
 +        if (chain.length >= MAX_RESOURCE_DEPTH)
 +            throw damaged('its resources refer to one another too deeply')
 +        const [blob, inline] = await this.loadResourceBlob(str, [...chain, str])
++        // Nimbus: a book closed meanwhile makes no address, and one made meanwhile is kept
++        this.mobi.budget.check()
+         if (this.#cache.has(str)) return this.#cache.get(str)
+-        const [blob, inline] = await this.loadResourceBlob(str)
          const url = inline ? str : URL.createObjectURL(blob)
          if (inline) this.#inlineMap.set(url, inline)
          this.#cache.set(str, url)
@@ -804,7 +819,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
      }
      // NOTE: there doesn't seem to be a way to access text randomly?
      // how to know the decompressed size of the records without decompressing?
-@@ -1096,27 +1393,30 @@ class KF8 {
+@@ -1096,27 +1401,30 @@ class KF8 {
      async loadRaw(start, end) {
          // here we load either from the front or back until we have reached the
          // required offsets; at worst you'd have to load half the book at once
@@ -844,7 +859,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
      }
      loadFlow(index) {
          if (index < 0xffffffff)
-@@ -1125,23 +1425,34 @@ class KF8 {
+@@ -1125,23 +1433,34 @@ class KF8 {
      async loadText(section) {
          const { skel, frags, length } = section
          const raw = await this.loadRaw(skel.offset, skel.offset + length)
@@ -889,7 +904,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
      }
      async createDocument(section) {
          const str = await this.loadText(section)
-@@ -1149,6 +1460,7 @@ class KF8 {
+@@ -1149,6 +1468,7 @@ class KF8 {
      }
      async loadSection(section) {
          if (this.#cache.has(section)) return this.#cache.get(section)
@@ -897,7 +912,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
          const str = await this.loadText(section)
          const replaced = await this.replaceResources(str)
  
-@@ -1162,14 +1474,14 @@ class KF8 {
+@@ -1162,14 +1482,16 @@ class KF8 {
              for (const el of doc.querySelectorAll(`img[src="${url}"]`))
                  el.replaceWith(node)
          }
@@ -905,6 +920,8 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
 -            new Blob([this.serializer.serializeToString(doc)], { type: this.#type }))
 +        const [result, type] = await transform(this.transformTarget,
 +            this.serializer.serializeToString(doc), this.#type, `section:${section.skel.index}`)
++        this.mobi.budget.check()
++        if (this.#cache.has(section)) return this.#cache.get(section)
 +        const url = URL.createObjectURL(new Blob([result], { type }))
          this.#cache.set(section, url)
          return url
@@ -916,7 +933,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
      }
      #setFragmentSelector(id, offset, selector) {
          const map = this.#fragmentSelectors.get(id)
-@@ -1192,7 +1504,7 @@ class KF8 {
+@@ -1192,7 +1514,7 @@ class KF8 {
          const frag = frags.find(frag => frag.index === fid)
          const offset = skel.offset + skel.length + frag.offset
          const fragRaw = await this.loadRaw(offset, offset + frag.length)
@@ -925,7 +942,7 @@ index 116477d46aa5782f4082f11c543735818c84e64f..903bad318027c34e821b44a03bd1db6a
          const selector = getFragmentSelector(str)
          this.#setFragmentSelector(fid, off, selector)
          const anchor = doc => doc.querySelector(selector)
-@@ -1211,6 +1523,7 @@ class KF8 {
+@@ -1211,6 +1533,7 @@ class KF8 {
          return /^(?!blob|kindle)\w+:/i.test(uri)
      }
      destroy() {

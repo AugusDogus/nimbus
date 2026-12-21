@@ -95,6 +95,13 @@ test("Foliate's Kindle books decode within a budget, through loops that end", as
     "if (e instanceof ProtectedBookError) throw e",
   ])
     expect(source).toContain(mark);
+  // Every resource and section checks the book is still open, after its last wait and before
+  // it makes an address, which closing the book revokes.
+  expect(
+    source.match(
+      /this\.mobi\.budget\.check\(\)\n\s+if \(this\.#(?:resourceCache|cache)\.has\((?:index|section|str)\)\)/g,
+    ),
+  ).toHaveLength(4);
   for (const upstream of [
     "output = concatTypedArray(output, result)",
     "return arr.concat(",
