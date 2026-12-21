@@ -17,10 +17,10 @@ export const book = Effect.fn("Reading.book")(function* (
   },
   userId: string,
 ) {
-  if (FileKind.of(target.relative).type !== "epub")
+  if (FileKind.of(target.relative).type !== "book")
     return yield* new DriveRefusal({
       code: "BAD_REQUEST",
-      message: "Choose an EPUB book to save a reading position.",
+      message: "Choose a book to save a reading position.",
     });
   return {
     path: target.relative,

@@ -171,7 +171,7 @@ const read = Effect.fn("FileDetails.read")(function* (
     kind !== "audio" &&
     kind !== "image" &&
     kind !== "pdf" &&
-    kind !== "epub"
+    kind !== "book"
   )
     return none;
   const source = descriptorPaths
@@ -185,7 +185,7 @@ const read = Effect.fn("FileDetails.read")(function* (
       ? imageDetails(source, deadline)
       : kind === "pdf"
         ? pdfDetails(file, deadline)
-        : kind === "epub"
+        : kind === "book"
           ? epubDetails(file, deadline)
           : mediaDetails(kind, source, deadline);
   return yield* limit(Effect.uninterruptible(task), deadline).pipe(

@@ -304,7 +304,7 @@ function kindRows(
       row("Page size", FileFacts.pageSize(media.pageSize)),
       row("Title", media.title),
     );
-  else if (kind.type === "epub")
+  else if (kind.type === "book")
     rows.push(
       row("Title", media?.kind === "epub" ? media.title : null),
       row("Author", media?.kind === "epub" ? media.author : null),

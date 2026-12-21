@@ -177,7 +177,7 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
       );
     case "font":
       return <FontView name={name} url={url} />;
-    case "epub":
+    case "book":
       return (
         <BookPreview
           key={url}

@@ -190,7 +190,7 @@ export const open = Effect.fn("PublicLinks.open")(function* (
         )
       : [];
   const book =
-    entry.type === "file" && FileKind.of(entry.name).type === "epub"
+    entry.type === "file" && FileKind.of(entry.name).type === "book"
       ? yield* bookFacts(relative)
       : null;
   const publicPath = (requested: string) =>

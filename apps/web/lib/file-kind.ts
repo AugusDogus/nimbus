@@ -75,13 +75,20 @@ export type ArchiveFormat =
   | "xz"
   | "bzip2";
 
+/** Books the reader opens: EPUB, read from byte ranges of the file. */
+export type BookFormat = "epub";
+
+const bookMime: Record<BookFormat, string> = {
+  epub: "application/epub+zip",
+};
+
 export type FileKind =
   | { type: "image"; mime: string }
   | { type: "video"; mime: string }
   | { type: "audio"; mime: string }
   | { type: "pdf" }
-  /** An EPUB book, read in the browser from byte ranges of the file. */
-  | { type: "epub" }
+  /** A book, read in the browser by the book reader. */
+  | { type: "book"; format: BookFormat }
   | { type: "font"; mime: string }
   | { type: "office"; format: OfficeFormat }
   | { type: "markdown" }
@@ -152,7 +159,7 @@ const byExtension: Record<string, FileKind> = {
   opus: audio("audio/ogg"),
   weba: audio("audio/webm"),
   pdf: { type: "pdf" },
-  epub: { type: "epub" },
+  epub: { type: "book", format: "epub" },
   ttf: font("font/ttf"),
   otf: font("font/otf"),
   woff: font("font/woff"),
@@ -512,8 +519,8 @@ export const FileKind = {
         return kind.mime;
       case "pdf":
         return "application/pdf";
-      case "epub":
-        return "application/epub+zip";
+      case "book":
+        return bookMime[kind.format];
       case "office":
         return officeMime[kind.format];
       case "markdown":

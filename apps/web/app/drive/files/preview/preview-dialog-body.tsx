@@ -70,7 +70,7 @@ export function prefetchPreviewDetails(entry: FileEntry, row: HTMLElement) {
       DetailsQueries.prefetch(entry.path);
     const type = FileKind.of(entry.name).type;
     // A book's card waits for its title and author, so they load ahead too.
-    if (type === "epub")
+    if (type === "book")
       void previewCache.prefetchQuery(DetailsQueries.media(entry));
     if (type !== "audio") return;
     void previewCache.prefetchQuery(DetailsQueries.media(entry));
@@ -192,7 +192,7 @@ export default function PreviewDialog({
       kind.type === "audio" ||
       kind.type === "image" ||
       kind.type === "pdf" ||
-      kind.type === "epub",
+      kind.type === "book",
   });
   // What the text preview loaded, read from its query without loading it again.
   const text = useQuery({
@@ -608,7 +608,7 @@ export default function PreviewDialog({
                     ) : undefined
                   }
                   book={
-                    kind.type === "epub"
+                    kind.type === "book"
                       ? {
                           kind: "drive",
                           path: entry.path,

@@ -228,12 +228,13 @@ export function createThumbnailer({
       kind === "image" ||
       kind === "pdf" ||
       kind === "video" ||
-      kind === "office" ||
-      kind === "epub"
+      kind === "office"
         ? renderers[kind]
-        : source.kind.type === "unplayable" && source.kind.media === "video"
-          ? renderers.video
-          : undefined;
+        : source.kind.type === "book"
+          ? renderers.epub
+          : source.kind.type === "unplayable" && source.kind.media === "video"
+            ? renderers.video
+            : undefined;
     const draw = render && renders.get(render);
     if (!draw) return { type: "unavailable" } as const;
     const service = Context.get(yield* runtime.contextEffect, Thumbnails);

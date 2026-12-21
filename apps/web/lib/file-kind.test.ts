@@ -240,7 +240,10 @@ describe("FileKind", () => {
   });
 
   it("serves EPUB books inline as EPUB, for the reader and view-only links", () => {
-    expect(FileKind.of("Novel.EPUB")).toEqual({ type: "epub" });
+    expect(FileKind.of("Novel.EPUB")).toEqual({
+      type: "book",
+      format: "epub",
+    });
     expect(FileKind.previewContentType(FileKind.of("novel.epub"))).toBe(
       "application/epub+zip",
     );
@@ -312,7 +315,7 @@ describe("FileKind", () => {
         "video",
         "pdf",
         "office",
-        "epub",
+        "book",
       ]);
     }
     expect(hasThumbnail("Novel.epub")).toBe(true);
