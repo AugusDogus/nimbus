@@ -56,7 +56,7 @@ const server = Bun.serve({
 afterAll(() => server.stop(true));
 
 const load = (name: string, kind?: FileKind) =>
-  TextContent.load(`${server.url.origin}${name}`, undefined, kind);
+  TextContent.load(`${server.url.origin}${name}`, kind);
 const unknown = FileKind.of("README");
 
 describe("TextContent.load", () => {

@@ -197,7 +197,7 @@ export default function PreviewDialog({
   // What the text preview loaded, read from its query without loading it again.
   const text = useQuery({
     queryKey: ["preview", previewUrl],
-    queryFn: ({ signal }) => TextContent.load(previewUrl, signal),
+    queryFn: () => TextContent.load(previewUrl),
     enabled: false,
   });
   // Small and quick: the file's dates, star, size and history count, for the meta line too.

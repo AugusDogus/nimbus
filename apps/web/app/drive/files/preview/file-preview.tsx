@@ -380,7 +380,7 @@ function TextPreview({
   };
   const content = useQuery({
     queryKey,
-    queryFn: ({ signal }) => TextContent.load(url, signal, kind),
+    queryFn: () => TextContent.load(url, kind),
     staleTime: 0,
     gcTime: 0,
     // The editor works from the text it started with; refetches would only be discarded.

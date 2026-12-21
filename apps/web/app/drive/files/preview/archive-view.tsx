@@ -203,8 +203,7 @@ function EntryView({
   const view = FileInspection.entryView(node.name);
   const content = useQuery({
     queryKey: ["inspect", "entry", url],
-    queryFn: ({ signal }) =>
-      TextContent.load(url, signal, FileKind.of(node.name)),
+    queryFn: () => TextContent.load(url, FileKind.of(node.name)),
     staleTime: 0,
     gcTime: 0,
     enabled: view === "text",

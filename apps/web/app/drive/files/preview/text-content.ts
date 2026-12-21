@@ -56,18 +56,16 @@ export const TextContent = {
   /**
    * Load the start of the file at `url`, decoded as its `kind` needs. For a file whose name says
    * nothing, the server decides from its first bytes whether it is text: anything not served as
-   * text/plain, including a link's refusal to send bytes it cannot preview, is `not-text`.
+   * text/plain, including a link's refusal to send bytes it cannot preview, is `not-text`. On a
+   * public link this request is the counted view, so it takes no abort signal: a view mounted
+   * again while it loads, as React's StrictMode does in development, waits for the same request
+   * instead of sending another that counts again.
    */
-  async load(
-    url: string,
-    signal?: AbortSignal,
-    kind?: FileKind,
-  ): Promise<TextContent> {
+  async load(url: string, kind?: FileKind): Promise<TextContent> {
     const sniffed = kind?.type === "unknown";
     const response = await fetch(url, {
       headers: { Range: `bytes=0-${TEXT_LIMIT - 1}` },
       cache: "no-store",
-      signal,
     });
     const etag = response.headers.get("etag");
     if (

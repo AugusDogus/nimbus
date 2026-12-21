@@ -190,11 +190,23 @@ test("one public link opens several selected items, lists them at its top and st
     // Browsing between the items opens nothing, so it counts nothing.
     expect(await opens(page, link.token)).toBe(0);
 
+    // The text is asked for once, also when React mounts its view twice in development.
+    const asked: string[] = [];
+    visitor.on("request", (sent) => {
+      const url = new URL(sent.url());
+      if (
+        url.pathname === `/api/share/${link.token}` &&
+        url.searchParams.get("path") === "notes.txt" &&
+        url.searchParams.has("preview")
+      )
+        asked.push(sent.url());
+    });
     await visitor
       .getByRole("button", { name: "notes.txt", exact: true })
       .click();
     await expect(visitor.locator("pre")).toHaveText("Notes body");
     await expect.poll(() => opens(page, link.token)).toBe(1);
+    expect(asked).toHaveLength(1);
     await (await crumb(visitor, "Shared items")).click();
     await expect(listed(visitor)).toHaveCount(3);
     expect(await opens(page, link.token)).toBe(1);
