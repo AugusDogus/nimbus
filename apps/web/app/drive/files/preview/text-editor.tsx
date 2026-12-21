@@ -135,8 +135,8 @@ export default function TextEditor({
         <Button type="button" variant="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button type="submit" disabled={saving || !dirty}>
-          {saving ? "Saving…" : "Save"}
+        <Button loading={saving} type="submit" disabled={saving || !dirty}>
+          Save
         </Button>
       </div>
     </form>
