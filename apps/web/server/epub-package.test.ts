@@ -67,6 +67,23 @@ describe.skipIf(!ArchiveContents.available())("EpubPackage", () => {
     expect(bytes?.subarray(1, 4).toString()).toBe("PNG");
   });
 
+  test("reads no cover whose bytes are not a picture format thumbnails decode", async () => {
+    const svg = strToU8(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450"/>',
+    );
+    const tiff = Uint8Array.from([0x49, 0x49, 0x2a, 0x00, 8, 0, 0, 0]);
+    for (const picture of [svg, tiff]) {
+      const book = await epub({
+        extra: { "OEBPS/images/cover.png": picture },
+      });
+      expect(
+        await withBook(book, (file) =>
+          EpubPackage.cover(file, new AbortController().signal),
+        ),
+      ).toBeNull();
+    }
+  });
+
   test("has no facts for a file that is not a book", async () => {
     const empty = { title: null, author: null, cover: null };
     expect(await facts(strToU8("not a zip at all"))).toEqual(empty);

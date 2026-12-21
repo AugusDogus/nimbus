@@ -2,6 +2,7 @@ import path from "node:path";
 import * as Effect from "effect/Effect";
 import { io, type DriveFailure } from "@nimbus/api/drive-runtime";
 import { XmlTree, type XmlElement } from "@nimbus/documents/xml-tree";
+import { FileSignature, type SignatureId } from "@/lib/file-signature";
 import { ArchiveContentsEffects, type OpenedArchive } from "./archive-contents";
 import { previewPromise } from "./preview-runtime";
 
@@ -152,12 +153,20 @@ function resolve(base: string, href: string) {
   return joined === "." || joined.startsWith("../") ? null : joined;
 }
 
-/** Pictures thumbnails are drawn from. */
+/** Pictures thumbnails are drawn from, as the manifest names them. */
 const coverTypes = new Set([
   "image/jpeg",
   "image/png",
   "image/gif",
   "image/webp",
+]);
+
+/** The same pictures, as their bytes name them: the manifest's type is only a claim. */
+const coverSignatures: ReadonlySet<SignatureId> = new Set([
+  "jpeg",
+  "png",
+  "gif",
+  "webp",
 ]);
 
 /** The title, authors and cover entry a package document at `opfPath` names. */
@@ -271,14 +280,27 @@ const read = Effect.fn("EpubPackage.read")(function* (
   };
 });
 
-/** The cover picture's bytes, or null when the book has none within `maxCoverBytes`. */
+/**
+ * The cover picture's bytes, or null when the book has none within `maxCoverBytes` whose bytes
+ * are a format thumbnails decode.
+ */
 const cover = Effect.fn("EpubPackage.cover")(function* (
   file: OpenedArchive,
   signal: AbortSignal,
 ) {
   const { facts: found, entries } = yield* read(file, signal);
   if (found.cover === null) return null;
-  return yield* entryBytes(file, entries, found.cover, maxCoverBytes, signal);
+  const bytes = yield* entryBytes(
+    file,
+    entries,
+    found.cover,
+    maxCoverBytes,
+    signal,
+  );
+  return bytes !== null &&
+    coverSignatures.has(FileSignature.identify(bytes, "").id)
+    ? bytes
+    : null;
 });
 
 export const EpubPackage = {
