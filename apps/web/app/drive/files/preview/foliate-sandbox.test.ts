@@ -19,3 +19,19 @@ test("Foliate's book frames are sandboxed without scripts", async () => {
     expect(source).not.toContain("allow-scripts'");
   }
 });
+
+/**
+ * Foliate's Kindle books (mobi.js) make their pages, style sheets and SVGs into addresses
+ * themselves, without the EPUB loader's hook, so the patch offers each one to the book's
+ * `transformTarget` first, where the reader cleans it. An upgrade that drops that fails here.
+ */
+test("Foliate's Kindle books offer every page and text resource for cleaning", async () => {
+  const source = await readFile(
+    new URL(import.meta.resolve("foliate-js/mobi.js")),
+    "utf8",
+  );
+  // MOBI 6 sections, KF8 sections and KF8 flows and embedded resources.
+  expect(source.match(/transform\(this\.transformTarget,/g)).toHaveLength(3);
+  expect(source).not.toMatch(/new Blob\(\[this\.serializer/);
+  expect(source).not.toMatch(/\{ type: this\.#type \}/);
+});
