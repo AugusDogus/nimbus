@@ -16,6 +16,7 @@ import { omit } from "@/lib/omit";
 import { useShape } from "@/lib/shape-context";
 import { useSizeVariant } from "@/lib/size-context";
 import { KeyCaps, ariaKeyShortcuts } from "@/lib/key-cap";
+import { Spinner } from "@/components/ui/spinner";
 
 const buttonVariants = cva(
   [
@@ -281,29 +282,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
                 {shortcutCaps}
               </span>
               <span className="absolute inset-0 flex items-center justify-center">
-                {/* Two arcs on one eased lap per second: they stretch while
-                    turning fast and shrink back into 2 dots as they settle.
-                    The offset moves half the growth so both ends move. The
-                    dashes sit at 25% and 75% of the path so neither crosses
-                    its start: a dash split there gets 2 extra caps and draws
-                    1.5px too long. rotate(-90) puts the dots back at 3 and
-                    9 o'clock. The 0.01 dash (not 0) keeps Safari drawing
-                    the round caps as dots. */}
-                <svg width={iconSize} height={iconSize} viewBox="0 0 16 16" fill="none">
-                  <g className="origin-center [transform-box:fill-box] animate-[spinner-turn_1s_cubic-bezier(0.65,0,0.35,1)_infinite] motion-reduce:[animation-duration:2s]">
-                    <circle
-                      cx="8"
-                      cy="8"
-                      r="6.25"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                      pathLength="100"
-                      transform="rotate(-90 8 8)"
-                      className="animate-[spinner-breathe_1s_cubic-bezier(0.65,0,0.35,1)_infinite] motion-reduce:[animation-duration:2s]"
-                    />
-                  </g>
-                </svg>
+                <Spinner size={iconSize} />
               </span>
             </>
           ) : isIconOnly ? (
