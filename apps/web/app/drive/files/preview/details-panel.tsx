@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { Tooltip } from "@/components/ui/tooltip";
 import { FileKind } from "@/lib/file-kind";
 import { toast } from "@/lib/toast";
@@ -162,7 +164,11 @@ function PlaceRow({ path }: { path: string }) {
   return (
     <span className="flex flex-wrap items-center gap-x-1.5">
       {place.isPending ? (
-        <Muted>Loading…</Muted>
+        <Skeleton
+          role="status"
+          aria-label="Loading where this photo was taken"
+          className="h-3.5 w-36 motion-reduce:animate-none"
+        />
       ) : place.isError ? (
         <Muted>Could not load</Muted>
       ) : value ? (
@@ -189,7 +195,16 @@ function HashRow({ path, enabled }: { path: string; enabled: boolean }) {
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   });
-  if (hash.isPending) return <Muted>Computing…</Muted>;
+  if (hash.isPending)
+    return (
+      <span
+        role="status"
+        className="flex h-5 items-center text-muted-foreground"
+      >
+        <Spinner size={14} />
+        <span className="sr-only">Computing SHA-256</span>
+      </span>
+    );
   if (hash.isError) return <Muted>Could not compute</Muted>;
   const result = hash.data;
   if (result.kind === "too-large")
@@ -531,7 +546,20 @@ function SharingSection({
           Sharing could not be loaded.
         </p>
       ) : !sharing ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <ul role="status" aria-label="Loading sharing" className="grid gap-0.5">
+          {["w-28", "w-20"].map((width) => (
+            <li
+              key={width}
+              aria-hidden
+              className="flex min-h-10 items-center gap-2.5 pointer-coarse:min-h-12"
+            >
+              <Skeleton className="size-7 shrink-0 rounded-full motion-reduce:animate-none" />
+              <Skeleton
+                className={cn("h-3.5", width, "motion-reduce:animate-none")}
+              />
+            </li>
+          ))}
+        </ul>
       ) : sharing.kind === "viewer" ? (
         <ul className="grid gap-0.5">
           <ListRow
@@ -694,7 +722,29 @@ function ActivitySection({
           Activity could not be loaded.
         </p>
       ) : pages.isPending ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <ul
+          role="status"
+          aria-label="Loading activity"
+          className="grid gap-0.5"
+        >
+          {["w-40", "w-32", "w-36"].map((width) => (
+            <li
+              key={width}
+              aria-hidden
+              className="grid grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-2.5 py-1 text-sm leading-[18px]"
+            >
+              <Skeleton className="size-4 motion-reduce:animate-none" />
+              <Skeleton
+                className={cn(
+                  "h-3.5",
+                  width,
+                  "max-w-full motion-reduce:animate-none",
+                )}
+              />
+              <Skeleton className="h-3 w-8 motion-reduce:animate-none" />
+            </li>
+          ))}
+        </ul>
       ) : events.length === 0 ? (
         <p className="text-sm text-muted-foreground">No activity recorded</p>
       ) : (
@@ -745,13 +795,15 @@ function ActivitySection({
               <button
                 type="button"
                 disabled={pages.isFetchingNextPage}
+                aria-busy={pages.isFetchingNextPage || undefined}
                 className={cn(
                   inlineButton,
-                  "justify-self-start text-sm text-muted-foreground",
+                  "inline-flex items-center gap-1.5 justify-self-start text-sm text-muted-foreground",
                 )}
                 onClick={() => void pages.fetchNextPage()}
               >
-                {pages.isFetchingNextPage ? "Loading…" : "Earlier activity"}
+                Earlier activity
+                {pages.isFetchingNextPage && <Spinner size={12} />}
               </button>
             )
           )}
