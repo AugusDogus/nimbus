@@ -158,9 +158,9 @@ export type DriveStore = {
   ): Promise<"detached" | "deleted" | null>;
   /**
    * Delete a link and remember that its owner turned it off, unless it is gone or its targets
-   * changed.
+   * changed: true when this call deleted it.
    */
-  revokeShare(link: ShareRef): Promise<void>;
+  revokeShare(link: ShareRef): Promise<boolean>;
   /** Whether `token` belonged to a link its owner revoked, within the records' retention. */
   wasShareRevoked(token: string): Promise<boolean>;
   /** Remove revoked-link records older than their retention at `now`. */

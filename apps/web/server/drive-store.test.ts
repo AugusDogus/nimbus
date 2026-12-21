@@ -952,14 +952,14 @@ test("a link changes only while it still has the targets it was checked with", a
     password: { kind: "keep" as const },
   };
   expect(await store.updateShare(checked, settings)).toBeNull();
-  await store.revokeShare(checked);
+  expect(await store.revokeShare(checked)).toBe(false);
   expect(await store.getShare("token-items")).not.toBeNull();
   const current = share("items", "a", "c");
   expect(await store.updateShare(current, settings)).toMatchObject({
     maxDownloads: 5,
     targets: ["a", "c"],
   });
-  await store.revokeShare(current);
+  expect(await store.revokeShare(current)).toBe(true);
   expect(await store.getShare("token-items")).toBeNull();
   expect(await store.wasShareRevoked("token-items")).toBe(true);
 });

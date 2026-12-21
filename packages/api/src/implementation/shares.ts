@@ -234,12 +234,18 @@ export const update = Effect.fn("Shares.update")(function* (
 });
 
 export const remove = Effect.fn("Shares.remove")(function* (
-  drive: DriveStore,
+  drive: Pick<DriveStore, "revokeShare">,
   access: Access,
   share: Share,
 ) {
   const host = yield* Sharing;
-  yield* io("revoke public share", () => drive.revokeShare(share));
+  const revoked = yield* io("revoke public share", () =>
+    drive.revokeShare(share),
+  );
+  if (!revoked)
+    return yield* unchanged(
+      "This link was already turned off, or its items changed while you turned it off.",
+    );
   for (const target of share.targets)
     yield* host.activity(access.user, target, {
       action: "link_removed",

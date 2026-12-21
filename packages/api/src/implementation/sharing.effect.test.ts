@@ -136,3 +136,35 @@ it.effect(
       expect(writes).toEqual(["created"]);
     }),
 );
+
+it.effect(
+  "reports a link turned off only once the store deleted it, with no success records otherwise",
+  () =>
+    Effect.gen(function* () {
+      const link = {
+        ...stored,
+        targets: linkTargets(stored.path),
+        downloadCount: 0,
+        maxDownloads: null,
+        mode: "view" as const,
+      };
+      const refused = yield* Shares.remove(
+        { revokeShare: async () => false },
+        owner,
+        link,
+      ).pipe(Effect.provideService(Sharing, denied), Effect.flip);
+      expect(refused).toMatchObject({ code: "NOT_FOUND" });
+      expect(refused.message).toContain("The link is unchanged.");
+      const recorded: string[] = [];
+      yield* Shares.remove({ revokeShare: async () => true }, owner, link).pipe(
+        Effect.provideService(Sharing, {
+          ...denied,
+          audit: (_user, event) =>
+            Effect.sync(() => recorded.push(event.action)),
+          activity: (_user, _path, activity) =>
+            Effect.sync(() => recorded.push(activity.action)),
+        }),
+      );
+      expect(recorded).toEqual(["link_removed", "share.revoked"]);
+    }),
+);

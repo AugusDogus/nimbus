@@ -203,7 +203,9 @@ export function createTestDriveStore() {
         if (matchesShare(share, link)) {
           shares.delete(token);
           revokedShares.add(token);
+          return true;
         }
+      return false;
     },
     async wasShareRevoked(token) {
       return revokedShares.has(token);

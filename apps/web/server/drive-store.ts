@@ -422,9 +422,9 @@ export function createDriveStore(database: Database): DriveStore {
     async revokeShare(link) {
       const now = Date.now();
       const userId = link.createdBy;
-      database.transaction((tx) => {
+      return database.transaction((tx) => {
         const found = ShareRecords.matching(tx, link);
-        if (!found) return;
+        if (!found) return false;
         tx.delete(shares).where(eq(shares.id, found.id)).run();
         tx.insert(revokedShares)
           .values({
@@ -452,6 +452,7 @@ export function createDriveStore(database: Database): DriveStore {
             ),
           )
           .run();
+        return true;
       });
     },
     async wasShareRevoked(token) {
