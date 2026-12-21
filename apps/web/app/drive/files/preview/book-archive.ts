@@ -1,5 +1,6 @@
 import { BlobReader, configure, ZipReader } from "foliate-js/vendor/zip.js";
 import type { ZipEntry } from "foliate-js/vendor/zip.js";
+import { BookBudget } from "./book-budget";
 
 /**
  * An EPUB read from its preview URL a byte range at a time, so a large illustrated book shows
@@ -14,9 +15,10 @@ import type { ZipEntry } from "foliate-js/vendor/zip.js";
  *
  * Books are hostile: the directory is refused past `MAX_ENTRIES` entries or
  * `MAX_DIRECTORY_BYTES`, as its end record claims and as the ZIP reader then reads it: listing
- * reads at most `MAX_LISTING_BYTES`, from ranges or from a book the server sent whole. An entry
- * is refused past `MAX_ENTRY_BYTES` once extracted, and the book once it has extracted
- * `MAX_TOTAL_BYTES` in all, whatever its entries claim.
+ * reads at most `MAX_LISTING_BYTES`, from ranges or from a book the server sent whole. What it
+ * extracts is held to the book budget, as a Kindle book's decoding is: an entry is refused past
+ * `BookBudget.resourceBytes` once extracted, and the book once it has extracted
+ * `BookBudget.totalBytes` of its size in all, whatever its entries claim.
  */
 const TAIL_BYTES = 64 * 1024;
 const READ_AHEAD = 64 * 1024;
@@ -28,8 +30,6 @@ const MAX_DIRECTORY_BYTES = 8 * 1024 * 1024;
  * last megabyte, and the archive comment.
  */
 const MAX_LISTING_BYTES = MAX_DIRECTORY_BYTES + 1024 * 1024 + 128 * 1024;
-export const MAX_ENTRY_BYTES = 64 * 1024 * 1024;
-export const MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
 
 configure({ useWebWorkers: false });
 
@@ -247,13 +247,14 @@ async function open(url: string, signal: AbortSignal): Promise<BookArchive> {
   }
   source.listed();
   let extracted = 0;
+  const totalBytes = BookBudget.totalBytes(found.size);
   const tooLarge = () =>
     new BookUnreadable(
       "Part of this book is larger than the reader opens. Download it to read it in a book app.",
     );
   /** One entry's bytes, stopped as soon as they pass either cap. */
   const bytes = async (entry: ZipEntry) => {
-    if (entry.uncompressedSize > MAX_ENTRY_BYTES) throw tooLarge();
+    if (entry.uncompressedSize > BookBudget.resourceBytes) throw tooLarge();
     const chunks: Uint8Array<ArrayBuffer>[] = [];
     let size = 0;
     let refused = false;
@@ -261,7 +262,7 @@ async function open(url: string, signal: AbortSignal): Promise<BookArchive> {
       write(chunk) {
         size += chunk.byteLength;
         extracted += chunk.byteLength;
-        if (size > MAX_ENTRY_BYTES || extracted > MAX_TOTAL_BYTES) {
+        if (size > BookBudget.resourceBytes || extracted > totalBytes) {
           refused = true;
           throw tooLarge();
         }

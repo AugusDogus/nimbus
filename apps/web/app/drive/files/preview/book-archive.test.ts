@@ -93,6 +93,22 @@ describe("BookArchive.open", () => {
     expect(sent.bytes).toBeLessThan(1024 * 1024);
   });
 
+  it("refuses a book once it extracts four times its size, and at least 256 MB, in all", async () => {
+    const entry = new Uint8Array(60 * 1024 * 1024);
+    const names = Array.from({ length: 5 }, (_, n) => `${n}.bin`);
+    serve(
+      zipSync(Object.fromEntries(names.map((name) => [name, entry])), {
+        level: 1,
+      }),
+    );
+    const archive = await BookArchive.open(url(), signal());
+    for (const name of names.slice(0, 4))
+      expect((await archive.loadBlob(name))?.size).toBe(entry.byteLength);
+    await expect(archive.loadBlob("4.bin")).rejects.toBeInstanceOf(
+      BookUnreadable,
+    );
+  });
+
   it("refuses the same directory in a book sent whole", async () => {
     serve(misdirected(20 * 1024 * 1024), true);
     expect(await refusal()).toBeInstanceOf(BookUnreadable);
