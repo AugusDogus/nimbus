@@ -82,6 +82,8 @@ declare module "foliate-js/mobi.js" {
     constructor(options: {
       /** Inflates a font; it may stop once its output passes `limit` bytes. */
       unzlib: (data: Uint8Array, limit: number) => Promise<Uint8Array>;
+      /** Stops reading and decoding the book, as closing it does. */
+      signal: AbortSignal;
       limits: {
         recordBytes: number;
         resourceBytes: number;

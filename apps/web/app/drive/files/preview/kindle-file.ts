@@ -206,8 +206,9 @@ const open = (url: string, signal: AbortSignal): Promise<KindleFile> =>
  * `book`, read whole, opened with Foliate's MOBI reader within the book budget, its fonts
  * inflated by the browser. Past the budget, it rejects with Foliate's `DecodeLimitError`.
  */
-const decode = (book: Blob) =>
+const decode = (book: Blob, signal: AbortSignal) =>
   new MOBI({
+    signal,
     unzlib: Inflate.zlib,
     limits: {
       recordBytes: BookBudget.recordBytes,

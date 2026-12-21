@@ -1,7 +1,8 @@
 /**
  * Opens the Kindle book on stdin as the reader does, in a process of its own, for
  * foliate-mobi.test.ts, which kills it if it never ends. The first argument says what to do
- * once it is open: `open` nothing more, `sections` load every page, `cover` load the cover.
+ * once it is open: `open` nothing more, `sections` load every page, `cover` load the cover,
+ * `closed` close it and then load every page. `aborted` opens it with its signal aborted.
  * Prints how that ended as one line of JSON, with the text of every page parsed.
  *
  * Foliate shapes pages with the DOM, which Bun lacks. The stand-ins below only keep the text they
@@ -40,8 +41,11 @@ const action = process.argv[2] ?? "open";
 const bytes = await Bun.stdin.bytes();
 
 async function run() {
-  const book = await KindleFile.decode(new Blob([bytes]));
-  if (action === "sections")
+  const controller = new AbortController();
+  if (action === "aborted") controller.abort();
+  const book = await KindleFile.decode(new Blob([bytes]), controller.signal);
+  if (action === "closed") book.destroy();
+  if (action === "sections" || action === "closed")
     for (const section of book.sections) await section.load?.();
   if (action === "cover") await book.getCover();
   book.destroy();

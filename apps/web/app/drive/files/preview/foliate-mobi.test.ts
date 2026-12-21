@@ -212,6 +212,20 @@ describe("Foliate's MOBI reader", () => {
     expect(await run(book)).toMatchObject({ ended: "resolved" });
   });
 
+  test("stops decoding once its signal aborts, and loads no page once closed", async () => {
+    for (const format of ["mobi", "azw3"] as const) {
+      const book = await mobi({ format });
+      expect(await run(book, "aborted")).toMatchObject({
+        ended: "rejected",
+        name: "AbortError",
+      });
+      expect(await run(book, "closed")).toMatchObject({
+        ended: "rejected",
+        name: "AbortError",
+      });
+    }
+  });
+
   test("stops a compressed font past its decoded budget, without inflating it whole", async () => {
     const data = zlibSync(new Uint8Array(80 * 1024 * 1024));
     const font = new Uint8Array(24 + data.length);

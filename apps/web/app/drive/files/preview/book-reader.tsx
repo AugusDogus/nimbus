@@ -39,6 +39,8 @@ export type ReaderSheet = "contents" | "settings";
 /** How the book is doing, for the cover beside it. */
 export type ReaderState =
   | { kind: "opening" }
+  /** Fetched and checked, and decoded only once the viewer asks to read it. */
+  | { kind: "waiting" }
   | { kind: "ready"; contents: boolean; cover: string | null }
   | { kind: "failed"; message: string }
   /** A Kindle book whose text is encrypted, which is never decrypted or shown. */
@@ -50,8 +52,13 @@ export type BookReaderProps = {
   url: string;
   name: string;
   format: BookFormat;
-  /** `cover`: the book opens hidden behind its cover, ready to show. */
+  /** `cover`: the book is fetched hidden behind its cover, ready to open. */
   mode: "cover" | "reading";
+  /**
+   * Whether the viewer asked to read the book or see its contents. Until then the book is only
+   * fetched and checked, never decoded, so a preview merely visited costs no decoding.
+   */
+  requested: boolean;
   full: boolean;
   sheet: ReaderSheet | null;
   /** The CFI to open at, or null for the start of the text. */
@@ -101,58 +108,60 @@ function bookStyles(
   `;
 }
 
-/** A book Foliate opened, with what its pages are cleaned by and what closing it releases. */
+/** A book Foliate opened, with what its pages are cleaned by. */
 type OpenedBook = {
   book: Book | KindleBook;
   /** Pages shown empty, whatever the book holds there. */
   emptied: ReadonlySet<string>;
   links: BookLinks;
+};
+
+/** A book fetched and checked: `decode` opens it with Foliate, and `close` releases it. */
+type Fetched = {
+  decode: (signal: AbortSignal) => Promise<OpenedBook>;
   close: () => Promise<void>;
 };
 
-type Opening =
-  | { type: "ready"; opened: OpenedBook }
+type Fetching =
+  | { type: "fetched"; fetched: Fetched }
   | { type: "protected" }
   | { type: "too-large"; limit: number }
   | { type: "unreadable"; message: string };
 
 /**
- * The book at `url`: an EPUB from byte ranges, or a Kindle book read whole, whose reader loads
- * only for MOBI and AZW3 files.
+ * The book at `url`, fetched as far as its first request, which a view-only link counts, and
+ * checked: an EPUB's directory from byte ranges, or a Kindle book read whole, whose reader loads
+ * only for MOBI and AZW3 files. Nothing in it is decoded until `decode`.
  */
-async function openBook(
+async function fetchBook(
   format: BookFormat,
   url: string,
   signal: AbortSignal,
-): Promise<Opening> {
+): Promise<Fetching> {
   if (format === "epub") {
     const archive = await BookArchive.open(url, signal);
-    try {
-      const book = await new EPUB(archive).init();
-      return {
-        type: "ready",
-        opened: {
-          book,
-          emptied: BookMarkup.prepare(book),
-          links: "epub",
-          close: () => archive.close(),
+    return {
+      type: "fetched",
+      fetched: {
+        decode: async () => {
+          const book = await new EPUB(archive).init();
+          return { book, emptied: BookMarkup.prepare(book), links: "epub" };
         },
-      };
-    } catch (error) {
-      await archive.close();
-      throw error;
-    }
+        close: () => archive.close(),
+      },
+    };
   }
   const { KindleFile } = await import("./kindle-file");
   const file = await KindleFile.open(url, signal);
   if (file.type !== "ready") return file;
-  const book = await KindleFile.decode(file.book);
   return {
-    type: "ready",
-    opened: {
-      book,
-      emptied: new Set(),
-      links: "kindle",
+    type: "fetched",
+    fetched: {
+      decode: async (decoding) => ({
+        book: await KindleFile.decode(file.book, decoding),
+        emptied: new Set(),
+        links: "kindle",
+      }),
       close: () => Promise.resolve(),
     },
   };
@@ -168,7 +177,8 @@ export default function BookReader(props: BookReaderProps) {
   const host = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLElement>(null);
   const [view, setView] = useState<View | null>(null);
-  const [toc, setToc] = useState<readonly TocItem[]>([]);
+  /** The book's contents, or null until it is decoded. */
+  const [toc, setToc] = useState<readonly TocItem[] | null>(null);
   const [where, setWhere] = useState<{
     fraction: number;
     chapter: string | null;
@@ -258,12 +268,20 @@ export default function BookReader(props: BookReaderProps) {
       window.removeEventListener("keydown", listener, { capture: true });
   }, [mode]);
 
-  // Open the book once per address; closing it releases its frames, ranges and resources.
+  // The book, fetched and waiting, decodes once the viewer asks for it.
+  const wake = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (props.requested) wake.current?.();
+  }, [props.requested]);
+
+  // Fetch the book once per address, and decode it once asked; closing it stops either, and
+  // releases its frames, ranges and resources.
   useEffect(() => {
     const element = host.current;
     if (!element) return;
     const controller = new AbortController();
     let closed = false;
+    let fetched: Fetched | null = null;
     let opened: OpenedBook | null = null;
     let reader: View | null = null;
     let cover: string | null = null;
@@ -338,23 +356,41 @@ export default function BookReader(props: BookReaderProps) {
     // Links out of the book are never followed or opened.
     const onExternal = (event: Event) => event.preventDefault();
     void (async () => {
-      const opening = await openBook(format, url, controller.signal);
-      if (opening.type === "ready" && closed) {
-        opening.opened.book.destroy();
-        await opening.opened.close();
+      const fetching = await fetchBook(format, url, controller.signal);
+      if (fetching.type === "fetched") {
+        // Closed meanwhile: its cleanup had nothing to release yet.
+        if (closed) await fetching.fetched.close();
+        else fetched = fetching.fetched;
       }
       if (closed) return;
-      if (opening.type === "protected" || opening.type === "too-large") {
+      if (fetching.type === "protected" || fetching.type === "too-large") {
         latest.current.onState(
-          opening.type === "protected"
+          fetching.type === "protected"
             ? { kind: "protected" }
-            : { kind: "too-large", limit: opening.limit },
+            : { kind: "too-large", limit: fetching.limit },
         );
         return;
       }
-      if (opening.type === "unreadable")
-        throw new BookUnreadable(opening.message);
-      opened = opening.opened;
+      if (fetching.type === "unreadable")
+        throw new BookUnreadable(fetching.message);
+      if (!latest.current.requested) {
+        latest.current.onState({ kind: "waiting" });
+        await new Promise<void>((resolve) => {
+          wake.current = resolve;
+          controller.signal.addEventListener("abort", () => resolve(), {
+            once: true,
+          });
+        });
+        wake.current = null;
+        if (closed) return;
+        latest.current.onState({ kind: "opening" });
+      }
+      const decoded = await fetching.fetched.decode(controller.signal);
+      if (closed) {
+        decoded.book.destroy();
+        return;
+      }
+      opened = decoded;
       const { book } = opened;
       book.transformTarget.addEventListener("data", clean);
       const created = document.createElement("foliate-view");
@@ -398,7 +434,7 @@ export default function BookReader(props: BookReaderProps) {
       reader?.close();
       reader?.remove();
       opened?.book.destroy();
-      void opened?.close();
+      void fetched?.close();
       if (cover) URL.revokeObjectURL(cover);
       setView(null);
     };
@@ -530,7 +566,7 @@ export default function BookReader(props: BookReaderProps) {
           variant="ghost"
           size="icon"
           aria-label="Contents"
-          disabled={toc.length === 0}
+          disabled={!toc?.length}
           className={iconButton}
           onClick={() => props.onSheet("contents")}
         >
@@ -614,15 +650,27 @@ export default function BookReader(props: BookReaderProps) {
         title="Contents"
         onClose={() => props.onSheet(null)}
       >
-        <Contents
-          items={toc}
-          current={where?.href ?? null}
-          onPick={(href) => {
-            props.onSheet(null);
-            if (latest.current.mode === "cover") props.onStart();
-            jump((reader) => reader.goTo(href));
-          }}
-        />
+        {toc === null || toc.length === 0 ? (
+          <p
+            role={failed === null ? "status" : "alert"}
+            className="px-3 py-2 text-sm text-pretty text-muted-foreground"
+          >
+            {failed ??
+              (toc === null
+                ? "Opening the book…"
+                : "This book has no contents.")}
+          </p>
+        ) : (
+          <Contents
+            items={toc}
+            current={where?.href ?? null}
+            onPick={(href) => {
+              props.onSheet(null);
+              if (latest.current.mode === "cover") props.onStart();
+              jump((reader) => reader.goTo(href));
+            }}
+          />
+        )}
       </Sheet>
       <Sheet
         open={sheet === "settings"}

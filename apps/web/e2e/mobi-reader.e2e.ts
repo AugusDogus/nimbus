@@ -31,8 +31,15 @@ test("reads MOBI and AZW3 books in place from their covers and keeps the place",
       ),
   ).toBeGreaterThan(0);
 
-  // A MOBI book's contents come from the guide its first page names.
-  await preview.getByRole("button", { name: "Contents", exact: true }).click();
+  // The book was only fetched: nothing is decoded or shown until the reader opens, here by
+  // its contents, which a MOBI book takes from the guide its first page names.
+  const contents = preview.getByRole("button", {
+    name: "Contents",
+    exact: true,
+  });
+  await expect(contents).toBeEnabled();
+  await expect(preview.locator("foliate-view")).toHaveCount(0);
+  await contents.click();
   await page.getByRole("button", { name: "Chapter 3", exact: true }).click();
   const reader = preview.getByRole("region", { name: "Reading Mill.mobi" });
   await expect(reader).toBeVisible();

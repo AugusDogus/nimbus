@@ -112,6 +112,7 @@ function refusal(state: ReaderState, download: boolean) {
       return `This book is larger than the ${Math.round(state.limit / (1024 * 1024))} MB the reader opens here.${download ? " Download it to read it in a book app." : ""}`;
     case "protected":
     case "opening":
+    case "waiting":
     case "ready":
       return null;
   }
@@ -125,8 +126,9 @@ const STARTED = 0.005;
 
 /**
  * A book in the preview: its cover, title and author, with Start reading and Contents. The
- * book opens behind the cover meanwhile, so reading starts at once, in place of the cover and
- * inside the preview, until Stop reading or Escape brings the cover back.
+ * book is fetched and checked behind the cover meanwhile, and decoded only once the viewer
+ * starts reading or opens its contents. Reading goes on in place of the cover and inside the
+ * preview, until Stop reading or Escape brings the cover back.
  */
 export default function BookPreview({
   name,
@@ -142,6 +144,12 @@ export default function BookPreview({
   const source = resolve(book);
   const reading = useReading(source.place);
   const [mode, setMode] = useState<"cover" | "reading">("cover");
+  /** Whether the viewer asked for the book: until then it is never decoded. */
+  const [requested, setRequested] = useState(false);
+  const read = () => {
+    setRequested(true);
+    setMode("reading");
+  };
   const [full, setFull] = useState(false);
   const [sheet, setSheet] = useState<ReaderSheet | null>(null);
   const [state, setState] = useState<ReaderState>({ kind: "opening" });
@@ -209,15 +217,21 @@ export default function BookPreview({
                     ref={start}
                     className="pointer-coarse:h-11"
                     disabled={refused !== null}
-                    onClick={() => setMode("reading")}
+                    onClick={read}
                   >
                     {started ? "Continue reading" : "Start reading"}
                   </Button>
                   <Button
                     variant="secondary"
                     className="pointer-coarse:h-11"
-                    disabled={state.kind !== "ready" || !state.contents}
-                    onClick={() => setSheet("contents")}
+                    disabled={
+                      state.kind !== "waiting" &&
+                      (state.kind !== "ready" || !state.contents)
+                    }
+                    onClick={() => {
+                      setRequested(true);
+                      setSheet("contents");
+                    }}
                   >
                     Contents
                   </Button>
@@ -240,12 +254,13 @@ export default function BookPreview({
             name={name}
             format={format}
             mode={mode}
+            requested={requested}
             full={full}
             sheet={sheet}
             opened={reading.opened?.location ?? null}
             message={reading.message}
             onSheet={setSheet}
-            onStart={() => setMode("reading")}
+            onStart={read}
             onStop={stop}
             onFull={setFull}
             onMove={reading.move}

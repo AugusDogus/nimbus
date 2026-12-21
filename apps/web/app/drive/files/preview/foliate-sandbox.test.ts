@@ -49,7 +49,6 @@ test("Foliate's Kindle books decode within a budget, through loops that end", as
   );
   for (const mark of [
     "export class DecodeLimitError",
-    "this.budget = new Budget(limits)",
     "decompressPalmDOC(array, budget.recordBytes)",
     "await huffcdic(mobi, this.loadRecord.bind(this), budget)",
     "throw damaged('a HUFF code reads no bits')",
@@ -75,6 +74,11 @@ test("Foliate's Kindle books decode within a budget, through loops that end", as
     "this.#fileposList = [...new Set(getFileposList(str))]",
     "const mbpPagebreakRegex = /<\\s*(?:mbp:)?pagebreak[^<>]*>/gi",
     "const str = latin1(array)",
+    "this.budget = new Budget(limits, signal)",
+    "this.#signal?.throwIfAborted()",
+    "this.budget?.check()",
+    "this.mobi.budget.check()",
+    "this.mobi.budget.close()",
   ])
     expect(source).toContain(mark);
   for (const upstream of [

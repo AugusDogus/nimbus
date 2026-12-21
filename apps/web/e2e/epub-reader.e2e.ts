@@ -34,6 +34,8 @@ test("reads a book in place from its cover, keeps the place and still changes fi
   const before = await title.boundingBox();
   await expect(contents).toBeEnabled();
   const after = await title.boundingBox();
+  // The book was only fetched: nothing is decoded or shown until the reader opens.
+  await expect(preview.locator("foliate-view")).toHaveCount(0);
   for (const side of ["x", "y", "width", "height"] as const)
     expect(
       Math.abs((after?.[side] ?? 0) - (before?.[side] ?? -9)),
@@ -47,6 +49,7 @@ test("reads a book in place from its cover, keeps the place and still changes fi
   }
 
   await start.click();
+  await expect(preview.locator("foliate-view")).toHaveCount(1);
   const reader = preview.getByRole("region", { name: "Reading Mill.epub" });
   await expect(reader).toBeVisible();
   await bookFrame(page, "Paragraph 1 of chapter 1");
