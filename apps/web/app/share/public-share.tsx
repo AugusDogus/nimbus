@@ -208,6 +208,7 @@ export function PublicShare({ token }: { token: string }) {
                           token,
                           entry: share.data.entry,
                           facts: share.data.book,
+                          download: share.data.mode === "download",
                         }
                   }
                 />

@@ -1,5 +1,5 @@
 import { expect, type Frame } from "@playwright/test";
-import { bookFrame, open, position, shelf } from "./book-shelf";
+import { bookFrame, open, position, shelf, visitorOf } from "./book-shelf";
 import { test } from "./helpers";
 import { mobi } from "./mobi-files";
 
@@ -160,6 +160,97 @@ test("a copy-protected book shows its card and says why it cannot be opened, nev
   ).toHaveCount(0);
   await page.waitForTimeout(500);
   expect(loaded).toEqual([]);
+});
+
+test("a view-only link with one view reads a Kindle book without spending another", async ({
+  browser,
+  context,
+}) => {
+  // Larger than the first request's 64 KB, so the rest comes from a second range.
+  const { folder, rpc } = await shelf(context, {
+    "Mill.azw3": await mobi({ format: "azw3", padding: 256 * 1024 }),
+  });
+  const { token } = await rpc.shares.create.mutate({
+    path: `${folder}/Mill.azw3`,
+    expiresAt: null,
+    maxDownloads: 1,
+    mode: "view",
+  });
+  const visitor = await visitorOf(browser);
+  const late = await visitorOf(browser);
+  try {
+    const page = await visitor.newPage();
+    const requested: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (
+        url.pathname === `/api/share/${token}` &&
+        url.searchParams.has("preview")
+      )
+        requested.push(request.headers()["range"] ?? "whole");
+    });
+    await page.goto(`/s/${token}`);
+    await expect(
+      page.getByRole("heading", { name: "The Mill on the River" }),
+    ).toBeVisible();
+    await expect(page.getByText("Preview only")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Download" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Start reading" }).click();
+    await bookFrame(page, "Paragraph 1 of chapter 1");
+    await page.keyboard.press("ArrowRight");
+    // The first range was the counted view; the rest continued it.
+    expect(requested).toEqual([
+      "bytes=0-65535",
+      expect.stringMatching(/^bytes=65536-\d+$/),
+    ]);
+    expect(
+      (await late.request.get(`/api/share/${token}?path=&preview=1`)).status(),
+    ).toBe(404);
+  } finally {
+    await visitor.close();
+    await late.close();
+  }
+});
+
+test("a copy-protected book on a view-only link says why without offering a download, spending no view", async ({
+  browser,
+  context,
+}) => {
+  const { folder, rpc } = await shelf(context, {
+    "Locked.mobi": await mobi({ title: "A Locked Book", encryption: 2 }),
+  });
+  const { token } = await rpc.shares.create.mutate({
+    path: `${folder}/Locked.mobi`,
+    expiresAt: null,
+    maxDownloads: 1,
+    mode: "view",
+  });
+  const visitor = await visitorOf(browser);
+  try {
+    const page = await visitor.newPage();
+    await page.goto(`/s/${token}`);
+    await expect(
+      page.getByRole("heading", { name: "A Locked Book" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "This book is copy-protected, so it can't be opened here.",
+        {
+          exact: true,
+        },
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Start reading" }),
+    ).toHaveCount(0);
+    await page.waitForTimeout(500);
+    expect(
+      (await rpc.shares.list.query()).find((share) => share.token === token)
+        ?.downloadCount,
+    ).toBe(0);
+  } finally {
+    await visitor.close();
+  }
 });
 
 const remote = "http://remote.nimbus.test";

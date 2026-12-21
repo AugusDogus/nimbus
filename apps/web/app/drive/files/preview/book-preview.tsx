@@ -22,8 +22,9 @@ const noFacts: BookFacts = { title: null, author: null, protected: false };
  * Where a book's title, author and cover come from, and where its reader's place is kept.
  * `drive`: the signed-in drive's file details, undefined until they arrive, which the card waits
  * for so nothing shifts, and the account keeps the place. `link`: what a public link's page
- * received with the link, parsed here rather than at the page's startup, and no place is kept.
- * `unknown`: neither, so the card shows the file name.
+ * received with the link, parsed here rather than at the page's startup, and no place is kept;
+ * `download` says whether the link lets its visitors download the book. `unknown`: neither, so
+ * the card shows the file name.
  */
 export type BookSource =
   | {
@@ -38,6 +39,7 @@ export type BookSource =
       token: string;
       entry: Parameters<typeof thumbnailSrc>[0];
       facts: unknown;
+      download: boolean;
     }
   | { kind: "unknown" };
 
@@ -53,6 +55,8 @@ function resolve(book: BookSource): {
   facts: BookFacts | undefined;
   cover: string | undefined;
   place: PlaceStore;
+  /** Whether the card can point to a download: a view-only link has none. */
+  download: boolean;
 } {
   switch (book.kind) {
     case "drive":
@@ -60,6 +64,7 @@ function resolve(book: BookSource): {
         facts: book.facts,
         cover: book.cover,
         place: { kind: "account", path: book.path },
+        download: true,
       };
     case "link": {
       const parsed = linkFacts.safeParse(book.facts);
@@ -71,6 +76,7 @@ function resolve(book: BookSource): {
             : undefined,
         // A visitor's place is not saved: they have no account here.
         place: { kind: "none" },
+        download: book.download,
       };
     }
     case "unknown":
@@ -78,6 +84,7 @@ function resolve(book: BookSource): {
         facts: noFacts,
         cover: undefined,
         place: { kind: "none" },
+        download: false,
       };
   }
 }
@@ -92,14 +99,17 @@ const formatLabel: Record<BookFormat, string> = {
 
 /**
  * Why the book could not be opened, as its card says under its buttons, or null while it can
- * be. A copy-protected book says so in place of the buttons instead.
+ * be. A copy-protected book says so in place of the buttons instead. Where the book cannot be
+ * downloaded, as on a view-only link, the card does not suggest it.
  */
-function refusal(state: ReaderState) {
+function refusal(state: ReaderState, download: boolean) {
   switch (state.kind) {
     case "failed":
-      return `${state.message} You can still download it.`;
+      return download
+        ? `${state.message} You can still download it.`
+        : state.message;
     case "too-large":
-      return `This book is larger than the ${Math.round(state.limit / (1024 * 1024))} MB the reader opens here. Download it to read it in a book app.`;
+      return `This book is larger than the ${Math.round(state.limit / (1024 * 1024))} MB the reader opens here.${download ? " Download it to read it in a book app." : ""}`;
     case "protected":
     case "opening":
     case "ready":
@@ -107,8 +117,8 @@ function refusal(state: ReaderState) {
   }
 }
 
-const protectedMessage =
-  "This book is copy-protected, so it can't be opened here. Download it to read it in an app that holds its license.";
+const protectedMessage = (download: boolean) =>
+  `This book is copy-protected, so it can't be opened here.${download ? " Download it to read it in an app that holds its license." : ""}`;
 
 /** Shown above this, a book counts as started: its cover says how far, and offers to go on. */
 const STARTED = 0.005;
@@ -148,7 +158,7 @@ export default function BookPreview({
   };
   const picture =
     state.kind === "ready" && state.cover !== null ? state.cover : source.cover;
-  const refused = refusal(state);
+  const refused = refusal(state, source.download);
   // Encrypted, as the server read it, or as the reader found it: never decrypted or shown.
   const locked = source.facts?.protected === true || state.kind === "protected";
   return (
@@ -190,7 +200,9 @@ export default function BookPreview({
                 </p>
               )}
               {locked ? (
-                <p className="mt-3 text-sm text-pretty">{protectedMessage}</p>
+                <p className="mt-3 text-sm text-pretty">
+                  {protectedMessage(source.download)}
+                </p>
               ) : (
                 <div className="mt-3 flex flex-wrap gap-2 max-md:justify-center">
                   <Button
