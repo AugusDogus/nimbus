@@ -32,14 +32,27 @@ const limit = (max: number) =>
   );
 const maxDownloads = limit(1_000_000);
 const mode = Schema.Literals(shareModeSchema.options);
+const linkSettings = {
+  password: create.password,
+  acknowledgeAllHomeFolders: create.acknowledgeAllHomeFolders,
+  expiresAt,
+  maxDownloads: maxDownloads.pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  mode: mode.pipe(Schema.withDecodingDefault(Effect.succeed("download"))),
+};
 export const createShare = Schema.toStandardSchemaV1(
+  Schema.Struct({ path: create.path, ...linkSettings }),
+);
+/** Most items one link is created for at once, as a selection rarely holds more. */
+export const maxLinkItems = 1_000;
+/** One public link to several items; see `Sharing.createForItems`. */
+export const createItemsShare = Schema.toStandardSchemaV1(
   Schema.Struct({
-    ...create,
-    expiresAt,
-    maxDownloads: maxDownloads.pipe(
-      Schema.withDecodingDefault(Effect.succeed(null)),
+    paths: Schema.NonEmptyArray(Schema.String).check(
+      Schema.isMaxLength(maxLinkItems),
     ),
-    mode: mode.pipe(Schema.withDecodingDefault(Effect.succeed("download"))),
+    ...linkSettings,
   }),
 );
 export const updateShare = Schema.toStandardSchemaV1(

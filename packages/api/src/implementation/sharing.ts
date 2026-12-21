@@ -7,7 +7,11 @@ import type * as Redacted from "effect/Redacted";
 import { lookupAccess, type Access } from "../access";
 import type { AuditEvent } from "../audit";
 import { DriveRefusal, type DriveFailure } from "../contracts/drive";
-import type { createRequest, createShare } from "../contracts/sharing";
+import type {
+  createItemsShare,
+  createRequest,
+  createShare,
+} from "../contracts/sharing";
 import type { DriveStore, DriveUser } from "../drive-store";
 import type { FileActivity } from "../file-activity";
 import { withMutation } from "../file-mutations";
@@ -204,5 +208,31 @@ export const create = Effect.fn("Sharing.create")(function* (
     { userId },
     publish(drive, userId, path, creation, hash),
     { sharing: [path] },
+  );
+});
+
+export const createForItems = Effect.fn("Sharing.createForItems")(function* (
+  drive: DriveStore,
+  access: Access,
+  input: typeof createItemsShare.Type,
+) {
+  const paths = yield* Effect.forEach(input.paths, (requested) =>
+    manageablePath(access, requested),
+  );
+  const parsed = LinkTargets.parse(paths);
+  if (parsed.kind === "invalid")
+    return yield* new DriveRefusal({
+      code: "BAD_REQUEST",
+      message: `Nimbus did not create the link: ${parsed.reason} Nothing was shared. Choose each item once and try again.`,
+    });
+  yield* requireFutureExpiry(input.expiresAt);
+  const host = yield* Sharing;
+  const hash = input.password ? yield* host.hash(input.password) : null;
+  const userId = access.user.id;
+  return yield* withMutation(
+    [],
+    { userId },
+    publishLink(drive, userId, parsed.targets, input, hash),
+    { sharing: parsed.targets },
   );
 });

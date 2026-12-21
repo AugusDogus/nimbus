@@ -646,6 +646,82 @@ describe("drive workflows", () => {
       caller("reader").shares.create({ path: "docs", expiresAt: null }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
+  describe("links to several items", () => {
+    it("one link opens several items and is listed with each of them", async () => {
+      const { token } = await caller().shares.createForItems({
+        paths: ["private.txt", "docs"],
+        expiresAt: null,
+        mode: "view",
+      });
+      const link = await memory.store.getShare(token);
+      expect([...(link?.targets ?? [])]).toEqual(["docs", "private.txt"]);
+      expect(link).toMatchObject({ mode: "view", maxDownloads: null });
+      const [listed] = await caller().shares.forItem({ path: "private.txt" });
+      expect(listed?.targets).toEqual(["docs", "private.txt"]);
+      const [again] = await caller().shares.forItem({ path: "docs" });
+      expect(again?.id).toBe(listed?.id);
+    });
+    it("refuses an empty, repeated or nested set of items, or one the caller cannot share", async () => {
+      const create = (paths: [string, ...string[]], id = "user-1") =>
+        caller(id).shares.createForItems({ paths, expiresAt: null });
+      await expect(create(["docs", "docs"])).rejects.toThrow(
+        '"docs" is listed more than once.',
+      );
+      await expect(create(["docs", "docs/report.txt"])).rejects.toThrow(
+        '"docs/report.txt" is inside "docs"',
+      );
+      await expect(create(["docs", "./docs/"])).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+      await expect(create(["docs", "missing.txt"])).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+      await expect(
+        caller().shares.createForItems({
+          // @ts-expect-error The contract refuses an empty set before any check.
+          paths: [],
+          expiresAt: null,
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await caller().access.grant({
+        path: "docs",
+        subject: { type: "user", id: "reader" },
+        permission: "admin",
+      });
+      await expect(
+        create(["docs", "private.txt"], "reader"),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(await memory.store.listShares("reader")).toEqual([]);
+      expect(await memory.store.listShares("user-1")).toEqual([]);
+    });
+    it("a link to several items is managed only by someone who manages all of them", async () => {
+      const { token } = await caller().shares.createForItems({
+        paths: ["docs", "private.txt"],
+        expiresAt: null,
+      });
+      const link = await memory.store.getShare(token);
+      if (!link) throw new Error("Expected the link to several items");
+      await caller().access.grant({
+        path: "docs",
+        subject: { type: "user", id: "reader" },
+        permission: "admin",
+      });
+      await expect(
+        caller("reader").shares.update({
+          id: link.id,
+          expiresAt: null,
+          maxDownloads: 5,
+          mode: "view",
+          password: { kind: "keep" },
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await caller("reader").shares.revoke({ id: link.id });
+      expect(await memory.store.getShare(token)).not.toBeNull();
+      await caller().shares.revoke({ id: link.id });
+      expect(await memory.store.getShare(token)).toBeNull();
+    });
+  });
+
   describe("links made by others", () => {
     const makeManager = () =>
       caller().access.grant({
