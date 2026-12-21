@@ -93,7 +93,7 @@ describe("activity backfill", () => {
     expect(await activity("owner", "team/report.pdf")).toEqual([
       { kind: "access_added", subject: "carol", permission: "read" },
       { kind: "access_added", subject: "bob", permission: "write" },
-      { kind: "link_created", mode: "view" },
+      { kind: "link_created", mode: "view", others: 0 },
     ]);
     // Anyone who can open it sees that its sharing changed, not who has it or the links.
     expect(await activity("alice", "team/report.pdf")).toEqual([
@@ -167,7 +167,7 @@ describe("activity backfill", () => {
       skipped: { "moved-meanwhile": 1 },
     });
     expect(await activity("owner", "b.txt")).toEqual([
-      { kind: "link_created", mode: "download" },
+      { kind: "link_created", mode: "download", others: 0 },
     ]);
     expect(await activity("owner", "a.txt")).toEqual([]);
   });
@@ -187,7 +187,7 @@ describe("activity backfill", () => {
     expect(await activity("owner", "notes.txt")).toEqual([
       { kind: "restored" },
       { kind: "trashed" },
-      { kind: "link_created", mode: "download" },
+      { kind: "link_created", mode: "download", others: 0 },
     ]);
   });
 

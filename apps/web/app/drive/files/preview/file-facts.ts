@@ -1,6 +1,7 @@
 import type { WebRouter } from "@/server/web-router";
 import type { inferRouterOutputs } from "@trpc/server";
 import { ByteSize } from "@/lib/byte-size";
+import { LinkReach } from "@/lib/link-reach";
 import type { TextContent } from "./text-content";
 
 type Outputs = inferRouterOutputs<WebRouter>["details"];
@@ -270,11 +271,11 @@ function activityText(event: ActivityEntry["event"]) {
     case "access_removed":
       return `removed ${event.subject}’s access`;
     case "link_created":
-      return `created ${aLink(event.mode)}`;
+      return `created ${aLink(event.mode)}${LinkReach.fromItem(event.others)}`;
     case "link_updated":
-      return `changed ${aLink(event.mode)}`;
+      return `changed ${aLink(event.mode)}${LinkReach.fromItem(event.others)}`;
     case "link_removed":
-      return `turned off ${aLink(event.mode)}`;
+      return `turned off ${aLink(event.mode)}${LinkReach.fromItem(event.others)}`;
   }
 }
 

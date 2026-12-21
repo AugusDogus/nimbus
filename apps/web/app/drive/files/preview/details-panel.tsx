@@ -24,6 +24,7 @@ import { DriveRoot } from "@nimbus/api/drive-root";
 import { FolderLink } from "../folder-link";
 import type { FileEntry } from "../types";
 import { DetailsQueries } from "./details-queries";
+import { LinkReach } from "@/lib/link-reach";
 import {
   FileFacts,
   type ActivityEntry,
@@ -578,7 +579,7 @@ function SharingSection({
           ))}
           {sharing.links.map((link) => {
             const expired = link.expiresAt !== null && link.expiresAt <= now;
-            const name = `${FileFacts.linkMode(link.mode)} link`;
+            const name = `${FileFacts.linkMode(link.mode)} link${LinkReach.fromItem(link.others)}`;
             return (
               <ListRow
                 key={link.id}

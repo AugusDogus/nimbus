@@ -75,7 +75,7 @@ describe("file panel access", () => {
     expect(
       (await activity("owner", "team/plan.txt")).map((entry) => entry.event),
     ).toEqual([
-      { kind: "link_created", mode: "view" },
+      { kind: "link_created", mode: "view", others: 0 },
       { kind: "access_added", subject: "bob", permission: "write" },
     ]);
   });
@@ -92,7 +92,7 @@ describe("file panel access", () => {
     ]);
     expect(
       (await activity("owner", "team/plan.txt")).map((entry) => entry.event),
-    ).toEqual([{ kind: "link_removed", mode: null }]);
+    ).toEqual([{ kind: "link_removed", mode: null, others: 0 }]);
   });
 
   test("a reader sees their own access, not who else has it or the links", async () => {

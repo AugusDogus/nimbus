@@ -21,6 +21,7 @@ import {
 import { MenuItem } from "@/components/ui/menu-item";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ByteSize } from "@/lib/byte-size";
+import { LinkReach } from "@/lib/link-reach";
 import { queryClient, trpcClient } from "@/lib/trpc";
 import { toast } from "@/lib/toast";
 import type { WebRouter } from "@/server/web-router";
@@ -79,6 +80,9 @@ function LinkFacts({ row, now }: { row: LinkRow; now: number }) {
   const limits = row.kind === "upload" ? uploadLimits(row.link) : null;
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
+      {row.kind === "share" && row.link.targets.length > 1 && (
+        <span>Link{LinkReach.fromItem(row.link.targets.length - 1)}</span>
+      )}
       {row.kind === "share" && row.link.creator.kind === "person" && (
         <span className="max-w-full truncate">By {row.link.creator.name}</span>
       )}
@@ -170,7 +174,9 @@ function TurnOffConfirm({
         <span className="font-medium">Turn off this link?</span>{" "}
         {row.kind === "upload"
           ? "Files already received stay."
-          : "Its address stops working for good."}
+          : row.link.targets.length > 1
+            ? `Its address stops working for good, for all ${row.link.targets.length} items.`
+            : "Its address stops working for good."}
       </p>
       <Button
         ref={cancel}

@@ -108,12 +108,19 @@ test("describes events without naming what the reader may not see", () => {
       permission: "write",
     }),
   ).toBe("gave Sam edit access");
-  expect(FileFacts.activityText({ kind: "link_created", mode: "view" })).toBe(
-    "created a view-only link",
-  );
-  expect(FileFacts.activityText({ kind: "link_removed", mode: null })).toBe(
-    "turned off a link",
-  );
+  expect(
+    FileFacts.activityText({ kind: "link_created", mode: "view", others: 0 }),
+  ).toBe("created a view-only link");
+  expect(
+    FileFacts.activityText({ kind: "link_removed", mode: null, others: 0 }),
+  ).toBe("turned off a link");
+  expect(
+    FileFacts.activityText({
+      kind: "link_created",
+      mode: "download",
+      others: 2,
+    }),
+  ).toBe("created a download link to this and 2 other items");
 });
 
 test("states a link's expiry, password and use", () => {
@@ -129,6 +136,7 @@ test("states a link's expiry, password and use", () => {
         downloadCount: 3,
         maxDownloads: 10,
         madeBy: null,
+        others: 0,
       },
       now,
     ),
@@ -143,6 +151,7 @@ test("states a link's expiry, password and use", () => {
         passwordProtected: false,
         downloadCount: 12,
         maxDownloads: null,
+        others: 0,
         madeBy: "Sam",
       },
       now,

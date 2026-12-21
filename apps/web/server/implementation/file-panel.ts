@@ -188,7 +188,11 @@ function viewOf(
     activity.action === "link_removed"
   )
     return manages
-      ? { kind: activity.action, mode: activity.mode }
+      ? {
+          kind: activity.action,
+          mode: activity.mode,
+          others: activity.others ?? 0,
+        }
       : { kind: "sharing_changed" };
   return { kind: activity.action };
 }
@@ -240,6 +244,7 @@ export const sharingOf = Effect.fn("FilePanel.sharingOf")(function* (
       downloadCount: link.downloadCount,
       maxDownloads: link.maxDownloads,
       madeBy: madeBy(link.createdBy),
+      others: link.targets.length - 1,
     })),
   };
 });
