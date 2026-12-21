@@ -62,6 +62,13 @@ export const MediaDetails = Schema.Union([
     pageSize: Schema.Struct({ width: Schema.Finite, height: Schema.Finite }),
     title: text,
   }),
+  Schema.Struct({
+    kind: Schema.Literal("epub"),
+    title: text,
+    author: text,
+    /** Whether the book names a cover picture, which its thumbnail shows. */
+    cover: Schema.Boolean,
+  }),
   Schema.Struct({ kind: Schema.Literal("none") }),
 ]);
 export type MediaDetails = typeof MediaDetails.Type;

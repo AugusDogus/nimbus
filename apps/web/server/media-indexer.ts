@@ -104,7 +104,8 @@ const make = Effect.fn("MediaIndexer.make")(function* (
         kind !== "audio" &&
         kind !== "video" &&
         kind !== "image" &&
-        kind !== "pdf"
+        kind !== "pdf" &&
+        kind !== "epub"
       )
         return;
       try {

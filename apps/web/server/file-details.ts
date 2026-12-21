@@ -12,6 +12,8 @@ import { MediaProbe } from "./media-probe";
 import { PdfRender, PdfRenderEffects } from "./pdf-render";
 import { ThumbnailDecoders } from "./thumbnail-decoders";
 import { decodeError, MAX_INPUT_PIXELS, THUMBNAIL_SIZE } from "./thumbnails";
+import { ArchiveContents } from "./archive-contents";
+import { EpubPackageEffects } from "./epub-package";
 
 const none: Read = { details: { kind: "none" }, place: null };
 
@@ -139,6 +141,24 @@ const pdfDetails = Effect.fn("FileDetails.pdfDetails")(function* (
   };
 });
 
+/** A book's title, author and whether it names a cover, from its package document. */
+const epubDetails = Effect.fn("FileDetails.epubDetails")(function* (
+  file: OpenedDriveFile,
+  signal: AbortSignal,
+): Effect.fn.Return<Read, DriveFailure> {
+  if (!ArchiveContents.available()) return none;
+  const { facts } = yield* EpubPackageEffects.read(file, signal);
+  return {
+    details: {
+      kind: "epub",
+      title: facts.title,
+      author: facts.author,
+      cover: facts.cover !== null,
+    },
+    place: null,
+  };
+});
+
 /** Reads one opened version. Failures the file causes are `none`; a full queue throws. */
 const read = Effect.fn("FileDetails.read")(function* (
   name: string,
@@ -150,7 +170,8 @@ const read = Effect.fn("FileDetails.read")(function* (
     kind !== "video" &&
     kind !== "audio" &&
     kind !== "image" &&
-    kind !== "pdf"
+    kind !== "pdf" &&
+    kind !== "epub"
   )
     return none;
   const source = descriptorPaths
@@ -164,7 +185,9 @@ const read = Effect.fn("FileDetails.read")(function* (
       ? imageDetails(source, deadline)
       : kind === "pdf"
         ? pdfDetails(file, deadline)
-        : mediaDetails(kind, source, deadline);
+        : kind === "epub"
+          ? epubDetails(file, deadline)
+          : mediaDetails(kind, source, deadline);
   return yield* limit(Effect.uninterruptible(task), deadline).pipe(
     Effect.catch((error) => {
       if (
