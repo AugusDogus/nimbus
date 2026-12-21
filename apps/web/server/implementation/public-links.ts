@@ -24,6 +24,7 @@ import {
 import type { ArchiveAccess } from "../routes/archive-entries";
 import { FileKind } from "@/lib/file-kind";
 import { FileDetailsEffects } from "../file-details";
+import { FileVersion } from "../file-version";
 import { MediaCache } from "../media-cache";
 import { SharePolicy } from "../share-policy";
 import { archiveAccessEffect, sharedTargetEffect } from "../shared-target";
@@ -169,6 +170,7 @@ export const open = Effect.fn("PublicLinks.open")(function* (
             scoped.access,
             !download,
             SharePolicy.servedBody(request, share, relative),
+            { etag: FileVersion.etag },
           );
     return yield* Transfer.authorize(
       request,

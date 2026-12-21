@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { readFile, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   expect,
@@ -296,6 +296,50 @@ test("a view-only link with one view reads the book without spending another", a
   } finally {
     await visitor.close();
     await late.close();
+  }
+});
+
+test("a range of a book replaced with the same size and time fails before spending a view", async ({
+  browser,
+  context,
+}) => {
+  const { folder, rpc } = await shelf(context, {
+    "Mill.epub": await epub(),
+  });
+  const file = path.join(await dataRoot(), folder, "Mill.epub");
+  // A whole second, which the replacement can be given back exactly.
+  const time = 1_700_000_000;
+  await utimes(file, time, time);
+  const { token } = await rpc.shares.create.mutate({
+    path: `${folder}/Mill.epub`,
+    expiresAt: null,
+    maxDownloads: 2,
+    mode: "view",
+  });
+  const views = async () =>
+    (await rpc.shares.list.query()).find((share) => share.token === token)
+      ?.downloadCount;
+  const visitor = await visitorOf(browser);
+  try {
+    const book = `/api/share/${token}?path=&preview=1`;
+    const opened = await visitor.request.get(book, {
+      headers: { range: "bytes=-1024" },
+    });
+    expect(opened.status()).toBe(206);
+    const etag = opened.headers()["etag"] ?? "";
+    expect(await views()).toBe(1);
+    // New content, given the old size and modification time.
+    const bytes = await readFile(file);
+    bytes[bytes.byteLength - 2048] ^= 0xff;
+    await writeFile(file, bytes);
+    await utimes(file, time, time);
+    const stale = await visitor.request.get(book, {
+      headers: { range: "bytes=0-1023", "if-range": etag, "if-match": etag },
+    });
+    expect(stale.status()).toBe(412);
+    expect(await views()).toBe(1);
+  } finally {
+    await visitor.close();
   }
 });
 
