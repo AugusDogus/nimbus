@@ -1,11 +1,12 @@
 import { expect, setSystemTime, test } from "bun:test";
+import { linkTargets } from "@nimbus/api/testing";
 import type { Share } from "@nimbus/api/drive-store";
 import { SharePolicy } from "./share-policy";
 
 const share: Share = {
   id: "share",
   token: "token",
-  path: "docs",
+  targets: linkTargets("docs"),
   createdBy: "owner",
   createdAt: 0,
   expiresAt: null,

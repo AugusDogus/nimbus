@@ -15,7 +15,7 @@ import {
   setScopeAuthority,
 } from "./file-mutations";
 import { appRouter } from "./routers";
-import { createTestDriveStore, transferredOf } from "./testing";
+import { createTestDriveStore, linkTargets, transferredOf } from "./testing";
 import { TransferReceipt } from "./transfer-receipt";
 
 describe("undoing moves and copies", () => {
@@ -81,7 +81,7 @@ describe("undoing moves and copies", () => {
     await memory.store.createShare({
       id: "link",
       token: "link",
-      path: "docs/sub",
+      targets: linkTargets("docs/sub"),
       createdBy: "user-1",
       createdAt: 1,
       expiresAt: null,
@@ -91,13 +91,17 @@ describe("undoing moves and copies", () => {
       mode: "download",
     });
     const moved = await move("docs/sub", "archive");
-    expect((await memory.store.getShare("link"))?.path).toBe("archive/sub");
+    expect([...((await memory.store.getShare("link"))?.targets ?? [])]).toEqual(
+      ["archive/sub"],
+    );
     expect(await undo([moved.receipt])).toMatchObject([{ kind: "undone" }]);
     expect(await readFile(path.join(root, "docs/sub/inner.txt"), "utf8")).toBe(
       "inner",
     );
     expect(await exists("archive/sub")).toBe(false);
-    expect((await memory.store.getShare("link"))?.path).toBe("docs/sub");
+    expect([...((await memory.store.getShare("link"))?.targets ?? [])]).toEqual(
+      ["docs/sub"],
+    );
   });
 
   it("sends a copy to trash and leaves the original", async () => {

@@ -88,9 +88,18 @@ try {
         details && JSON.stringify(details),
       );
     };
-    const share = sqlite.query(
-      "INSERT INTO nimbus_share (id, token, path, created_by, created_at, mode) VALUES (?, ?, ?, 'user-1', ?, ?)",
+    const shareRow = sqlite.query(
+      "INSERT INTO nimbus_share (id, token, created_by, created_at, mode) VALUES (?, ?, 'user-1', ?, ?)",
     );
+    const shareTarget = sqlite.query(
+      "INSERT INTO nimbus_share_target (share_id, path) VALUES (?, ?)",
+    );
+    const share = {
+      run(id: string, token: string, path: string, at: number, mode: string) {
+        shareRow.run(id, token, at, mode);
+        shareTarget.run(id, path);
+      },
+    };
     const grant = sqlite.query(
       "INSERT INTO nimbus_grant (id, subject_type, subject_id, path, permission) VALUES (?, 'user', ?, ?, 'read')",
     );

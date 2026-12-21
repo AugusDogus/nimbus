@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { getAccess } from "@nimbus/api/access";
-import { createTestDriveStore } from "@nimbus/api/testing";
+import { createTestDriveStore, linkTargets } from "@nimbus/api/testing";
 import { BufferSource, Input, MP4 } from "mediabunny";
 import { videoEncoder } from "./video-encoder";
 import { VideoRoute } from "./video-route";
@@ -30,7 +30,7 @@ describe.skipIf(!videoEncoder())(
       await store.createShare({
         id: "link",
         token: "token",
-        path: relative,
+        targets: linkTargets(relative),
         createdBy: "user-1",
         createdAt: 0,
         expiresAt: null,

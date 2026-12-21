@@ -4,6 +4,7 @@ import { useState } from "react";
 import { lazyComponent } from "@/components/lazy-component";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient, trpcClient, trpc } from "@/lib/trpc";
+import { LinkReach } from "@/lib/link-reach";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +19,16 @@ import {
 } from "@/components/alert-dialog";
 import type { EditableLink } from "./edit-link-dialog";
 import { BreadcrumbTrail } from "../files/breadcrumb-trail";
+
+/** A link's items as its buttons name them: its first, and how many others. */
+const itemsOf = (
+  share: { targets: readonly [string, ...string[]] },
+  top: string,
+) =>
+  LinkReach.named(
+    BreadcrumbTrail.name(share.targets[0], top),
+    share.targets.length - 1,
+  );
 
 // The editor is only needed after a click; keep it out of the page's first load.
 const EditLinkDialog = lazyComponent(() => import("./edit-link-dialog"));
@@ -74,7 +85,14 @@ export function PublicLinks() {
                   href={`/s/${share.token}`}
                   className="flex text-sm font-medium underline underline-offset-4"
                 >
-                  <FileName name={BreadcrumbTrail.spell(share.path, top)} />
+                  <FileName
+                    name={BreadcrumbTrail.spell(share.targets[0], top)}
+                  />
+                  {share.targets.length > 1 && (
+                    <span className="shrink-0 whitespace-pre">
+                      {LinkReach.named("", share.targets.length - 1)}
+                    </span>
+                  )}
                 </a>
                 <p className="mt-1 text-xs tabular-nums text-muted-foreground">
                   {share.passwordProtected
@@ -110,10 +128,7 @@ export function PublicLinks() {
                 }
               >
                 Copy link
-                <span className="sr-only">
-                  {" "}
-                  to {BreadcrumbTrail.name(share.path, top)}
-                </span>
+                <span className="sr-only"> to {itemsOf(share, top)}</span>
               </Button>
               <Button
                 size="compact"
@@ -121,10 +136,7 @@ export function PublicLinks() {
                 onClick={() => setEditing(share)}
               >
                 Edit
-                <span className="sr-only">
-                  {" "}
-                  link to {BreadcrumbTrail.name(share.path, top)}
-                </span>
+                <span className="sr-only"> link to {itemsOf(share, top)}</span>
               </Button>
               <Button
                 size="compact"
@@ -132,10 +144,7 @@ export function PublicLinks() {
                 onClick={() => setRevoking(share.id)}
               >
                 Revoke
-                <span className="sr-only">
-                  {" "}
-                  link to {BreadcrumbTrail.name(share.path, top)}
-                </span>
+                <span className="sr-only"> link to {itemsOf(share, top)}</span>
               </Button>
             </li>
           ))}

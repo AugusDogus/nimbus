@@ -276,6 +276,31 @@ test("upgrading keeps folders ungrouped for an account that had turned grouping 
   ]);
 });
 
+test("upgrading gives each existing public link its one path as its only target", async () => {
+  const files = (await readdir(migrationsFolder))
+    .filter((name) => name.endsWith(".sql"))
+    .sort();
+  const targets = files.findIndex((name) => name.includes("multi_target"));
+  for (const name of files.slice(0, targets)) await runMigration(name);
+  client.run(
+    "INSERT INTO user (id, name, email, role) VALUES ('sam', 'Sam', 'sam@example.test', 'admin')",
+  );
+  client.run(
+    "INSERT INTO nimbus_share (id, token, path, created_by, created_at, mode, max_downloads, download_count) VALUES ('one', 't1', 'docs/report.pdf', 'sam', 1, 'view', 3, 2), ('two', 't2', '', 'sam', 2, 'download', NULL, 0)",
+  );
+  for (const name of files.slice(targets)) await runMigration(name);
+  expect(
+    client
+      .query(
+        "SELECT s.id, t.path, s.mode, s.max_downloads, s.download_count FROM nimbus_share s JOIN nimbus_share_target t ON t.share_id = s.id ORDER BY s.id",
+      )
+      .values(),
+  ).toEqual([
+    ["one", "docs/report.pdf", "view", 3, 2],
+    ["two", "", "download", null, 0],
+  ]);
+});
+
 test("the schema declares every table the migrations create", () => {
   migrateDatabase(client);
   const created = client

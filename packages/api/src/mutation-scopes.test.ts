@@ -116,7 +116,7 @@ test("a sharing policy change waits for grants but leaves unrelated writes free"
       await finish.promise;
       order.push("shared");
     },
-    { sharing: "docs" },
+    { sharing: ["docs"] },
   );
   await entered.promise;
   const changing = HomeContainerSharing.setAllowed(
@@ -145,7 +145,7 @@ test("a share waiting on recovery cannot stall policy changes and unrelated writ
   setScopeAuthority(locks);
   const credentials = { userId: "user-1" };
   const share = (sharing: string) =>
-    mutateFiles([], credentials, async () => sharing, { sharing });
+    mutateFiles([], credentials, async () => sharing, { sharing: [sharing] });
   const fenced = share("users");
   const policy = HomeContainerSharing.setAllowed(memory.store, true, "user-1");
   const photos = share("photos");

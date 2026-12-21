@@ -131,7 +131,7 @@ export const grant = Effect.fn("Management.grant")(function* (
     [],
     { userId },
     addGrant(store, userId, relative, input),
-    { sharing: relative },
+    { sharing: [relative] },
   );
 });
 

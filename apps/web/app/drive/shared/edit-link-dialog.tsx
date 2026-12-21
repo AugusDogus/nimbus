@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { LinkReach } from "@/lib/link-reach";
 import { queryClient, trpcClient, trpc } from "@/lib/trpc";
 import { LinkSettingsDraft, LinkSettingsFields } from "./link-settings";
 import { LinkKindToggle } from "./link-kind";
@@ -18,7 +19,7 @@ import { BreadcrumbTrail } from "../files/breadcrumb-trail";
 
 export type EditableLink = {
   id: string;
-  path: string;
+  targets: readonly [string, ...string[]];
   expiresAt: number | null;
   maxDownloads: number | null;
   mode: ShareMode;
@@ -77,7 +78,11 @@ export default function EditLinkDialog({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle className="min-w-0 break-words pr-6 text-balance">
-            Edit link to {BreadcrumbTrail.name(link.path, top)}
+            Edit link to{" "}
+            {LinkReach.named(
+              BreadcrumbTrail.name(link.targets[0], top),
+              link.targets.length - 1,
+            )}
           </DialogTitle>
           <DialogDescription>Keeps the same address.</DialogDescription>
         </DialogHeader>

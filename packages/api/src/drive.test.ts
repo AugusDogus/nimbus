@@ -441,10 +441,12 @@ describe("drive workflows", () => {
       path: "docs/report.txt",
       newName: "renamed.txt",
     });
-    expect((await memory.store.getShare(moved.token))?.path).toBe(
-      "docs/renamed.txt",
-    );
-    expect((await memory.store.getShare(kept.token))?.path).toBe("private.txt");
+    expect([
+      ...((await memory.store.getShare(moved.token))?.targets ?? []),
+    ]).toEqual(["docs/renamed.txt"]);
+    expect([
+      ...((await memory.store.getShare(kept.token))?.targets ?? []),
+    ]).toEqual(["private.txt"]);
     expect(
       (await caller("reader").catalog.shared()).map((entry) => entry.path),
     ).toEqual(["docs/renamed.txt"]);
@@ -567,7 +569,9 @@ describe("drive workflows", () => {
     if (!item) throw new Error("Expected a trash item");
     expect(JSON.stringify(item)).not.toContain(link.token);
     await caller().trash.restore({ id: item.id });
-    expect((await memory.store.getShare(link.token))?.path).toBe("docs");
+    expect([
+      ...((await memory.store.getShare(link.token))?.targets ?? []),
+    ]).toEqual(["docs"]);
     expect(
       (await caller("reader").catalog.shared()).map((entry) => entry.path),
     ).toEqual(["docs/report.txt"]);
@@ -787,7 +791,7 @@ describe("drive workflows", () => {
           async shareById(id: string) {
             const share = await memory.store.shareById(id);
             const read = share && { ...share };
-            if (share?.path === "docs")
+            if (share?.targets[0] === "docs")
               await caller().files.rename({ path: "docs", newName: "moved" });
             return read;
           },
@@ -801,7 +805,7 @@ describe("drive workflows", () => {
         moving.shares.update({ id: link.id, ...settings }),
       ).rejects.toMatchObject({ code: "CONFLICT" });
       expect(await memory.store.getShare(token)).toMatchObject({
-        path: "moved",
+        targets: ["moved"],
         maxDownloads: null,
       });
     });

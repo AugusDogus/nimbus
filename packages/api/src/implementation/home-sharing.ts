@@ -58,7 +58,8 @@ export const review = Effect.fn("HomeSharing.review")(function* (
       })),
       links: records.links.map((link) => ({
         id: link.id,
-        path: link.path,
+        path: link.targets[0],
+        others: link.targets.length - 1,
         createdBy: email(link.createdBy),
         createdAt: link.createdAt,
       })),

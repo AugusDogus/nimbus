@@ -13,7 +13,7 @@ import { getAccess } from "./access";
 import type { TrashItem } from "./drive-store";
 import { copyItem, moveItem, restoreItem, trashItem } from "./file-operations";
 import { FileVersions } from "./file-versions";
-import { createTestDriveStore } from "./testing";
+import { createTestDriveStore, linkTargets } from "./testing";
 import { forgetFileMutationsForTest } from "./file-mutations";
 
 describe("moving and copying onto existing destinations", () => {
@@ -27,7 +27,7 @@ describe("moving and copying onto existing destinations", () => {
     memory.store.createShare({
       id,
       token: id,
-      path: sharedPath,
+      targets: linkTargets(sharedPath),
       createdBy: "user-1",
       createdAt: 1,
       expiresAt: null,
@@ -103,7 +103,7 @@ describe("moving and copying onto existing destinations", () => {
       removePendingChange: async (id: string) => {
         expect(await memory.store.listTrash(null)).toEqual([]);
         expect(await memory.store.getShare("original")).toMatchObject({
-          path: "draft.tmp",
+          targets: ["draft.tmp"],
         });
         await memory.store.removePendingChange(id);
       },
@@ -165,7 +165,9 @@ describe("moving and copying onto existing destinations", () => {
     expect(result).toMatchObject({ path: "docs/report.txt", replaced: true });
     expect(await read("docs/report.txt")).toBe("edited");
     expect(await readdir(root)).not.toContain("draft.tmp");
-    expect((await memory.store.getShare("kept"))?.path).toBe("docs/report.txt");
+    expect([...((await memory.store.getShare("kept"))?.targets ?? [])]).toEqual(
+      ["docs/report.txt"],
+    );
     expect(await memory.store.getShare("temporary")).toBeNull();
     expect(await memory.store.listTrash(null)).toEqual([]);
   });
@@ -206,8 +208,10 @@ describe("moving and copying onto existing destinations", () => {
     });
     expect(await readdir(path.join(root, "shallow"))).toEqual([]);
     expect(
-      (await memory.store.listShares("user-1")).map((entry) => entry.path),
-    ).toEqual(["docs"]);
+      (await memory.store.listShares("user-1")).map((entry) => [
+        ...entry.targets,
+      ]),
+    ).toEqual([["docs"]]);
     expect(await readdir(path.join(root, ".nimbus/uploads"))).toEqual([]);
   });
 

@@ -68,7 +68,7 @@ test("public folder links require passwords, confine downloads and honor revocat
     sharing.getByRole("button", { name: "Close", exact: true }),
   ).toBeInViewport();
   const token = (await rpc.shares.list.query()).find(
-    (share) => share.path === folder,
+    (share) => share.targets[0] === folder,
   )?.token;
   if (!token) throw new Error("The share UI created no link to the folder.");
   const publicURL = `${origin}/s/${token}`;

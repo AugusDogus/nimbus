@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { Drive, DriveFailure } from "@nimbus/api/drive-runtime";
 import type { OpenedDriveFile } from "@nimbus/api/drive-file";
+import { linkTargets } from "@nimbus/api/link-targets-testing";
 import { requestClock } from "../testing/request-clock";
 import { PreviewViews, view } from "./preview-views";
 
@@ -13,15 +14,15 @@ function fixture() {
   const share = {
     id: "share",
     token: "token",
-    path: relative,
+    targets: linkTargets(relative),
     createdBy: "user",
     createdAt: 0,
     expiresAt: null,
     passwordHash: null,
     downloadCount: 0,
     maxDownloads: 1,
-    mode: "download",
-  } as const;
+    mode: "download" as const,
+  };
   const account = {
     share,
     relative,

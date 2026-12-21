@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { FileRequest, FileRequestStore } from "./file-request";
 import type { FileVersionStore } from "./file-versions";
+import type { LinkTargets } from "./link-targets";
 
 export const permissionSchema = z.enum(["read", "write", "admin"]);
 export type Permission = z.infer<typeof permissionSchema>;
@@ -29,7 +30,8 @@ export type Group = { id: string; name: string; memberIds: string[] };
 export type Share = {
   id: string;
   token: string;
-  path: string;
+  /** The items the link opens; a link to one item has one. */
+  targets: LinkTargets;
   createdBy: string;
   createdAt: number;
   expiresAt: number | null;
@@ -38,8 +40,8 @@ export type Share = {
   maxDownloads: number | null;
   mode: ShareMode;
 };
-/** A link as it was checked: a write to it applies only while it still has this path. */
-export type ShareRef = Pick<Share, "id" | "createdBy" | "path">;
+/** A link as it was checked: a write to it applies only while it still has these targets. */
+export type ShareRef = Pick<Share, "id" | "createdBy" | "targets">;
 /**
  * A link's new settings. Its password is kept as stored when saved, never copied from an
  * earlier read, so a concurrent change to it is not undone.
@@ -138,11 +140,11 @@ export type DriveStore = {
   /** The live link with this id, whoever made it. */
   shareById(id: string): Promise<Share | null>;
   listShares(userId: string): Promise<Share[]>;
-  /** Change a link's settings, or return null if it is gone or no longer at its path. */
+  /** Change a link's settings, or return null if it is gone or its targets changed. */
   updateShare(link: ShareRef, settings: ShareSettings): Promise<Share | null>;
   /**
-   * Delete a link and remember that its owner turned it off, unless it is gone or no longer at
-   * its path.
+   * Delete a link and remember that its owner turned it off, unless it is gone or its targets
+   * changed.
    */
   revokeShare(link: ShareRef): Promise<void>;
   /** Whether `token` belonged to a link its owner revoked, within the records' retention. */
@@ -170,7 +172,10 @@ export type DriveStore = {
   removeHomeContainer(path: string): Promise<void>;
   /** Every live path with a grant, public link, upload link, or bookmark, by kind. */
   sharedPaths(): Promise<SharedPaths>;
-  /** Live grants, public links and upload links recorded exactly at one of `paths`. */
+  /**
+   * Live grants, public links and upload links recorded exactly at one of `paths`: a link is
+   * included, with all its targets, when one of them is at one of `paths`.
+   */
   sharingAt(paths: readonly string[]): Promise<SharingRecords>;
   /** Whether administrators allowed sharing the home-folder container and folders above it. */
   homeContainerSharingAllowed(): Promise<boolean>;
@@ -190,9 +195,10 @@ export type DriveStore = {
   /** Replace the dead properties at or under `to` with copies of those at or under `from`. */
   copyDavProperties(from: string, to: string): Promise<void>;
   /**
-   * Record a trashed item and, in the same transaction, detach the public links, direct
-   * grants, bookmarks, and dead properties at or under its path. Detached records stay with the trash record
-   * and never match live paths, so content later created at that path cannot inherit them.
+   * Record a trashed item and, in the same transaction, detach the public link targets, direct
+   * grants, bookmarks, and dead properties at or under its path. A link left with no target is
+   * detached whole. Detached records stay with the trash record and never match live paths, so
+   * content later created at that path cannot inherit them.
    */
   addTrash(item: TrashItem): Promise<void>;
   getTrash(id: string): Promise<TrashItem | null>;

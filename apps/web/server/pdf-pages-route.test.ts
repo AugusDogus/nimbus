@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { getAccess } from "@nimbus/api/access";
 import type { Share } from "@nimbus/api/drive-store";
-import { createTestDriveStore } from "@nimbus/api/testing";
+import { createTestDriveStore, linkTargets } from "@nimbus/api/testing";
 import { hookFileHandle } from "./file-handle-testing";
 import { PdfPagesRoute } from "./pdf-pages-route";
 
@@ -54,7 +54,7 @@ describe.skipIf(!poppler)("a public link's counted PDF view", () => {
     const created: Share = {
       id: "link",
       token: "token",
-      path: "page.pdf",
+      targets: linkTargets("page.pdf"),
       createdBy: "user-1",
       createdAt: 0,
       expiresAt: null,
@@ -145,7 +145,7 @@ describe.skipIf(!poppler)("a public link's counted PDF view", () => {
     const share: Share = {
       id: "head",
       token: "head",
-      path: "page.pdf",
+      targets: linkTargets("page.pdf"),
       createdBy: "user-1",
       createdAt: 0,
       expiresAt: null,

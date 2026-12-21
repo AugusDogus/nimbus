@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import type { Access } from "@nimbus/api/access";
 import type { Share } from "@nimbus/api/drive-store";
 import { FileRequest } from "@nimbus/api/file-request";
+import { LinkTargets } from "@nimbus/api/link-targets";
 import {
   DriveRefusal,
   type DriveFailure,
@@ -35,19 +36,17 @@ const unavailableRequest =
 const unavailable = (message: string) =>
   new DriveRefusal({ code: "NOT_FOUND", message });
 
-const owner = Effect.fn("Links.owner")(function* (
-  link: Pick<Share, "createdBy" | "path">,
+const creator = Effect.fn("Links.creator")(function* (
+  createdBy: string,
   message: string,
 ) {
   const links = yield* Links;
-  const account = yield* links.access(link.createdBy).pipe(
+  return yield* links.access(createdBy).pipe(
     Effect.catchTags({
       DriveRefusal: (error) =>
         error.code === "UNAUTHORIZED" ? unavailable(message) : error,
     }),
   );
-  if (!account.can(link.path, "admin")) return yield* unavailable(message);
-  return account;
 });
 
 export const download = Effect.fn("Links.download")(function* (
@@ -71,8 +70,12 @@ export const download = Effect.fn("Links.download")(function* (
     (availability.kind === "exhausted" && exhausted === "refuse")
   )
     return yield* unavailable(DeadShareMessage[availability.kind]);
-  const access = yield* owner(share, unavailableShare);
-  return { share, access };
+  const access = yield* creator(share.createdBy, unavailableShare);
+  const open = LinkTargets.fromStored(
+    share.targets.filter((target) => access.can(target, "admin")),
+  );
+  if (!open) return yield* unavailable(unavailableShare);
+  return { share, access, open };
 });
 
 export const upload = Effect.fn("Links.upload")(function* (lookup: Lookup) {
@@ -84,7 +87,9 @@ export const upload = Effect.fn("Links.upload")(function* (lookup: Lookup) {
       "available"
   )
     return yield* unavailable(unavailableRequest);
-  const creator = yield* owner(request, unavailableRequest);
+  const owner = yield* creator(request.createdBy, unavailableRequest);
+  if (!owner.can(request.path, "admin"))
+    return yield* unavailable(unavailableRequest);
   const folder = yield* existing(request.path).pipe(
     Effect.catchTags({
       DriveRefusal: (error) =>
@@ -93,5 +98,5 @@ export const upload = Effect.fn("Links.upload")(function* (lookup: Lookup) {
   );
   if (!folder.stats.isDirectory())
     return yield* unavailable(unavailableRequest);
-  return { request, owner: creator };
+  return { request, owner };
 });

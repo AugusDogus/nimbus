@@ -4,14 +4,18 @@ import { DriveRefusal } from "../contracts/drive";
 import type { updateShare } from "../contracts/sharing";
 import type { DriveStore, Share } from "../drive-store";
 import { withMutation } from "../file-mutations";
+import { LinkTargets } from "../link-targets";
 import { authorize } from "./access";
 import { io } from "./drive";
 import { Sharing, manageablePath, requireFutureExpiry } from "./sharing";
 
-const publicShare = ({ passwordHash, ...share }: Share) => ({
-  ...share,
-  passwordProtected: passwordHash !== null,
-});
+const publicShare = ({ passwordHash, targets, ...share }: Share) => {
+  const paths: [string, ...string[]] = [targets[0], ...targets.slice(1)];
+  return { ...share, targets: paths, passwordProtected: passwordHash !== null };
+};
+
+const managesAll = (access: Access, share: Share) =>
+  share.targets.every((target) => access.can(target, "admin"));
 
 export const list = Effect.fn("Shares.list")(function* (
   drive: Pick<DriveStore, "listShares">,
@@ -52,19 +56,19 @@ const whileHeld = Effect.fn("Shares.whileHeld")(function* <A, E, R>(
   drive: DriveStore,
   userId: string,
   id: string,
-  held: string,
+  held: LinkTargets,
   operation: (share: Share, access: Access) => Effect.Effect<A, E, R>,
 ) {
   const share = yield* io("recheck public share", () => drive.shareById(id));
   if (!share) return null;
-  if (share.path !== held)
+  if (!LinkTargets.same(share.targets, held))
     return yield* new DriveRefusal({
       code: "CONFLICT",
       message:
-        "This link's item moved while you changed the link. Nothing was changed. Refresh and try again.",
+        "This link's items moved while you changed the link. Nothing was changed. Refresh and try again.",
     });
   const access = yield* lookupAccess(drive, userId);
-  if (share.createdBy !== access.user.id && !access.can(share.path, "admin"))
+  if (share.createdBy !== access.user.id && !managesAll(access, share))
     return null;
   return yield* operation(share, access);
 });
@@ -84,8 +88,8 @@ const withManageableShare = Effect.fn("Shares.withManageableShare")(function* <
   return yield* withMutation(
     [],
     { userId },
-    whileHeld(drive, userId, id, first.path, operation),
-    { within: [first.path] },
+    whileHeld(drive, userId, id, first.targets, operation),
+    { within: first.targets },
   );
 });
 
@@ -110,7 +114,8 @@ export const update = Effect.fn("Shares.update")(function* (
     share: Share,
     access: Access,
   ) {
-    yield* authorize(access, share.path, "admin");
+    for (const target of share.targets)
+      yield* authorize(access, target, "admin");
     const updated = yield* io("save public share", () =>
       drive.updateShare(share, {
         expiresAt: input.expiresAt,
@@ -125,13 +130,19 @@ export const update = Effect.fn("Shares.update")(function* (
         message:
           "This link was revoked while you edited it. Its settings were not saved.",
       });
-    yield* host.activity(access.user, updated.path, {
-      action: "link_updated",
-      mode: updated.mode,
-    });
+    for (const target of updated.targets)
+      yield* host.activity(access.user, target, {
+        action: "link_updated",
+        mode: updated.mode,
+        ...LinkTargets.others(updated.targets),
+      });
     yield* host.audit(access.user, {
       action: "share.updated",
-      target: { type: "share", id: updated.id, label: updated.path },
+      target: {
+        type: "share",
+        id: updated.id,
+        label: LinkTargets.label(updated.targets),
+      },
       details: {
         password: input.password.kind,
         expiresAt: updated.expiresAt,
@@ -158,13 +169,19 @@ export const remove = Effect.fn("Shares.remove")(function* (
 ) {
   const host = yield* Sharing;
   yield* io("revoke public share", () => drive.revokeShare(share));
-  yield* host.activity(access.user, share.path, {
-    action: "link_removed",
-    mode: share.mode,
-  });
+  for (const target of share.targets)
+    yield* host.activity(access.user, target, {
+      action: "link_removed",
+      mode: share.mode,
+      ...LinkTargets.others(share.targets),
+    });
   yield* host.audit(access.user, {
     action: "share.revoked",
-    target: { type: "share", id: share.id, label: share.path },
+    target: {
+      type: "share",
+      id: share.id,
+      label: LinkTargets.label(share.targets),
+    },
   });
 });
 

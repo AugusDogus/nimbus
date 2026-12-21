@@ -1,5 +1,6 @@
 import type { Share } from "@nimbus/api/drive-store";
 import { recordAudit } from "@nimbus/api/audit";
+import { LinkTargets } from "@nimbus/api/link-targets";
 import { LinkPasswordAttempts } from "./link-password-attempts";
 import { UnlockCookie } from "./unlock-cookie";
 
@@ -47,7 +48,11 @@ export const SharePasswordAttempts = {
     recordAudit({
       action: "share.password_failed",
       actor: { type: "anonymous" },
-      target: { type: "share", id: share.id, label: share.path },
+      target: {
+        type: "share",
+        id: share.id,
+        label: LinkTargets.label(share.targets),
+      },
     });
   },
 } as const;

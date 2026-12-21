@@ -1,6 +1,8 @@
 import { expect, it } from "@effect/vitest";
+import { linkTargets } from "@nimbus/api/link-targets-testing";
 import * as Effect from "effect/Effect";
 import { accessFor } from "@nimbus/api/access";
+import type { Share } from "@nimbus/api/drive-store";
 import { DriveFailure, DriveRefusal } from "@nimbus/api/drive-runtime";
 import { Links, download } from "./links";
 import { DeadShareMessage } from "../dead-share-message";
@@ -18,7 +20,7 @@ const creator = accessFor(
 const share = {
   id: "share",
   token: "token",
-  path: "private",
+  targets: linkTargets("private"),
   createdBy: "owner",
   createdAt: 0,
   expiresAt: null,
@@ -82,5 +84,74 @@ it.effect("checks revocation only when the share is gone", () =>
         resolve({ share: missing, revoked: () => Effect.succeed(true) }),
       )).message,
     ).toBe(DeadShareMessage.revoked);
+  }),
+);
+
+const member = (paths: readonly string[]) =>
+  accessFor(
+    {
+      id: "owner",
+      name: "Owner",
+      role: "user",
+      banned: false,
+      email: "owner@example.test",
+    },
+    paths.map((path) => ({
+      id: path,
+      path,
+      subject: { type: "user", id: "owner" },
+      permission: "admin",
+    })),
+  );
+const items: Share = {
+  ...share,
+  targets: linkTargets("docs", "photos/trip", "notes.txt"),
+  downloadCount: 0,
+  maxDownloads: null,
+};
+
+const itemsLink = (owner: ReturnType<typeof member>, link = items) =>
+  resolve({
+    share: () => Effect.succeed(link),
+    access: () => Effect.succeed(owner),
+  });
+
+it.effect(
+  "opens only the items of a link its creator may still share, and nothing once none is left",
+  () =>
+    Effect.gen(function* () {
+      const partly = yield* itemsLink(member(["docs", "notes.txt"]));
+      expect([...partly.open]).toEqual(["docs", "notes.txt"]);
+      expect(partly.share.targets).toHaveLength(3);
+      const inside = yield* itemsLink(member(["photos"]));
+      expect([...inside.open]).toEqual(["photos/trip"]);
+      expect(
+        yield* Effect.flip(itemsLink(member(["elsewhere", "photos/trips"]))),
+      ).toMatchObject({
+        code: "NOT_FOUND",
+        message: "This share link is no longer available.",
+      });
+    }),
+);
+
+it.effect("refuses an expired or used-up link to several items", () =>
+  Effect.gen(function* () {
+    const owner = member(["docs", "photos", "notes.txt"]);
+    expect(
+      (yield* Effect.flip(itemsLink(owner, { ...items, expiresAt: 0 })))
+        .message,
+    ).toBe(DeadShareMessage.expired);
+    const usedUp = { ...items, maxDownloads: 2, downloadCount: 2 };
+    expect(
+      (yield* Effect.flip(
+        resolve(
+          {
+            share: () => Effect.succeed(usedUp),
+            access: () => Effect.succeed(owner),
+          },
+          "refuse",
+        ),
+      )).message,
+    ).toBe(DeadShareMessage.exhausted);
   }),
 );

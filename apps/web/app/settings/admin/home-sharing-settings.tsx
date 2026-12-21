@@ -32,7 +32,7 @@ function entries(review: Review): Entry[] {
     ...review.records.links.map((link) => ({
       kind: "link" as const,
       id: link.id,
-      label: `Public link to ${place(link.path)}, created by ${link.createdBy}`,
+      label: `Public link to ${place(link.path)}${link.others === 0 ? "" : ` and ${link.others} other ${link.others === 1 ? "item" : "items"}`}, created by ${link.createdBy}`,
     })),
     ...review.records.fileRequests.map((request) => ({
       kind: "uploadLink" as const,

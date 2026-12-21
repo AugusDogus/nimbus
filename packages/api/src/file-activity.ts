@@ -7,6 +7,9 @@ import {
   type DriveUser,
 } from "./drive-store";
 
+/** How many other items a link opens besides the one whose history records it. */
+const linkOthers = z.number().int().positive().optional();
+
 /**
  * What happened to one file or folder, for the history its preview shows. Unlike the security
  * audit trail, events are kept with the item (see the server's FileActivityStore): they follow
@@ -38,16 +41,23 @@ export const fileActivitySchema = z.discriminatedUnion("action", [
   }),
   /**
    * `mode` is null where it is not known: the older audit log, which earlier history is read
-   * from, recorded a link's mode only when it was changed.
+   * from, recorded a link's mode only when it was changed. `others` counts the other items one
+   * link opens besides this one; absent for a link to this item alone.
    */
   z.object({
     action: z.literal("link_created"),
     mode: shareModeSchema.nullable(),
+    others: linkOthers,
   }),
-  z.object({ action: z.literal("link_updated"), mode: shareModeSchema }),
+  z.object({
+    action: z.literal("link_updated"),
+    mode: shareModeSchema,
+    others: linkOthers,
+  }),
   z.object({
     action: z.literal("link_removed"),
     mode: shareModeSchema.nullable(),
+    others: linkOthers,
   }),
 ]);
 export type FileActivity = z.infer<typeof fileActivitySchema>;

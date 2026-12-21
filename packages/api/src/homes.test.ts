@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { appRouter } from "./routers";
 import { Homes } from "./homes";
-import { createTestDriveStore } from "./testing";
+import { createTestDriveStore, linkTargets } from "./testing";
 import { FileListing } from "./file-listing";
 import { forgetFileMutationsForTest } from "./file-mutations";
 
@@ -196,7 +196,7 @@ describe("home folders", () => {
     await memory.store.createShare({
       id: "share-1",
       token: "stale-token",
-      path: "team",
+      targets: linkTargets("team"),
       createdBy: "user-1",
       createdAt: 0,
       expiresAt: null,
@@ -209,7 +209,7 @@ describe("home folders", () => {
     expect((await stat(path.join(root, "team/people"))).isDirectory()).toBe(
       true,
     );
-    expect([...memory.shares.values()].map((share) => share.path)).toEqual([]);
+    expect([...memory.shares.values()]).toEqual([]);
   });
 
   it("covers nothing before any home exists", async () => {
@@ -335,7 +335,7 @@ describe("home folders", () => {
     await memory.store.createShare({
       id: "link",
       token: "token",
-      path: "team/people/old",
+      targets: linkTargets("team/people/old"),
       createdBy: "user-1",
       createdAt: 1,
       expiresAt: null,
@@ -441,7 +441,7 @@ describe("home folders", () => {
     await memory.store.createShare({
       id: "link",
       token: "token",
-      path: "USERS",
+      targets: linkTargets("USERS"),
       createdBy: "user-1",
       createdAt: 1,
       expiresAt: null,
@@ -456,7 +456,7 @@ describe("home folders", () => {
     await memory.store.revokeShare({
       id: "link",
       createdBy: "user-1",
-      path: "USERS",
+      targets: linkTargets("USERS"),
     });
     await ready();
     await Homes.backfill(memory.store);

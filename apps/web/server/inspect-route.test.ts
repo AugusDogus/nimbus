@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { getAccess } from "@nimbus/api/access";
 import type { Share, ShareMode } from "@nimbus/api/drive-store";
-import { createTestDriveStore } from "@nimbus/api/testing";
+import { createTestDriveStore, linkTargets } from "@nimbus/api/testing";
 import { EditLimits } from "@/lib/edit-limits";
 import { FileInspection } from "@/lib/file-inspection";
 import { InspectRoute } from "./inspect-route";
@@ -77,7 +77,7 @@ describe("the inspect endpoint", () => {
     const created: Share = {
       id: "link",
       token: "token",
-      path: file,
+      targets: linkTargets(file),
       createdBy: "user-1",
       createdAt: 0,
       expiresAt: null,

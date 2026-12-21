@@ -13,6 +13,9 @@ import type {
   TrashItem,
 } from "./drive-store";
 import { isWithinPath } from "./safe-path";
+import { LinkTargets } from "./link-targets";
+
+export { linkTargets } from "./link-targets-testing";
 import { ServerRun } from "./server-run";
 import { createTestFileRequestStore } from "./file-request-testing";
 import { createTestFileVersionStore } from "./file-versions-testing";
@@ -28,7 +31,16 @@ import type { TransferOutcome } from "./routers";
 const matchesShare = (share: Share, link: ShareRef) =>
   share.id === link.id &&
   share.createdBy === link.createdBy &&
-  share.path === link.path;
+  LinkTargets.same(share.targets, link.targets);
+
+/** `share` with its targets passed through `change`, or null when none is left. */
+function retarget(
+  share: Share,
+  change: (targets: readonly string[]) => readonly string[],
+): Share | null {
+  const targets = LinkTargets.fromStored(change(share.targets));
+  return targets ? { ...share, targets } : null;
+}
 
 export function createTestDriveStore() {
   const users = new Map<string, DriveUser>([
@@ -65,7 +77,10 @@ export function createTestDriveStore() {
   const fileRequests = createTestFileRequestStore();
   type Detached = {
     grants: Grant[];
+    /** Links detached whole, with their last targets. */
     shares: Share[];
+    /** Targets detached from links that kept others. */
+    shareTargets: { token: string; path: string }[];
     bookmarks: [string, Bookmark][];
     properties: [string, DavProperty[]][];
   };
@@ -198,6 +213,12 @@ export function createTestDriveStore() {
       versions.relocate(FileVersions.trashLocation(item.id), item.path);
       for (const grant of records.grants) grants.set(grant.id, grant);
       for (const share of records.shares) shares.set(share.token, share);
+      for (const { token, path } of records.shareTargets) {
+        const share = shares.get(token);
+        const restored =
+          share && retarget(share, (targets) => [...targets, path]);
+        if (restored) shares.set(token, restored);
+      }
       for (const [userId, bookmark] of records.bookmarks)
         bookmarks.set(userId, [...(bookmarks.get(userId) ?? []), bookmark]);
       for (const [path, entries] of records.properties)
@@ -243,7 +264,9 @@ export function createTestDriveStore() {
       ).flat();
       return {
         grants: [...grants.values()].filter((grant) => at.has(grant.path)),
-        links: [...shares.values()].filter((share) => at.has(share.path)),
+        links: [...shares.values()].filter((share) =>
+          share.targets.some((path) => at.has(path)),
+        ),
         fileRequests: (
           await Promise.all(
             requests
@@ -269,7 +292,9 @@ export function createTestDriveStore() {
       ).flat();
       return {
         grants: [...grants.values()].map((grant) => grant.path),
-        links: [...shares.values()].map((share) => share.path),
+        links: [
+          ...new Set([...shares.values()].flatMap((share) => share.targets)),
+        ],
         fileRequests: requests.map((request) => request.path),
         bookmarks: [...bookmarks.values()]
           .flat()
@@ -365,7 +390,7 @@ export function createTestDriveStore() {
       const lower = path.toLowerCase();
       for (const recorded of [
         ...[...grants.values()].map((grant) => grant.path),
-        ...[...shares.values()].map((share) => share.path),
+        ...[...shares.values()].flatMap((share) => share.targets),
         ...[...bookmarks.values()].flat().map((bookmark) => bookmark.path),
         ...properties.keys(),
       ]) {
@@ -411,7 +436,10 @@ export function createTestDriveStore() {
       const moved = (value: string) =>
         isWithinPath(from, value) ? to + value.slice(from.length) : value;
       for (const grant of grants.values()) grant.path = moved(grant.path);
-      for (const share of shares.values()) share.path = moved(share.path);
+      for (const [token, share] of shares) {
+        const relocated = retarget(share, (targets) => targets.map(moved));
+        if (relocated) shares.set(token, relocated);
+      }
       for (const entries of bookmarks.values())
         for (const entry of entries) entry.path = moved(entry.path);
       for (const [path, entries] of [...properties])
@@ -426,6 +454,7 @@ export function createTestDriveStore() {
     const taken: Detached = {
       grants: [],
       shares: [],
+      shareTargets: [],
       bookmarks: [],
       properties: [],
     };
@@ -434,11 +463,23 @@ export function createTestDriveStore() {
         taken.grants.push(grant);
         grants.delete(id);
       }
-    for (const [token, share] of shares)
-      if (isWithinPath(path, share.path)) {
+    for (const [token, share] of shares) {
+      const under = share.targets.filter((target) =>
+        isWithinPath(path, target),
+      );
+      if (under.length === 0) continue;
+      const kept = retarget(share, (targets) =>
+        targets.filter((target) => !isWithinPath(path, target)),
+      );
+      if (kept) {
+        shares.set(token, kept);
+        for (const target of under)
+          taken.shareTargets.push({ token, path: target });
+      } else {
         taken.shares.push(share);
         shares.delete(token);
       }
+    }
     for (const [userId, entries] of bookmarks) {
       for (const entry of entries)
         if (isWithinPath(path, entry.path))

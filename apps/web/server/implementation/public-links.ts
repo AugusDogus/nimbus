@@ -1,6 +1,6 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { check, existing, io } from "@nimbus/api/drive-runtime";
+import { check, DriveRefusal, existing, io } from "@nimbus/api/drive-runtime";
 import { DriveRoot } from "@nimbus/api/drive-root";
 import type { DriveStore } from "@nimbus/api/drive-store";
 import { entryAtEffect, readDirectoryEffect } from "@nimbus/api/file-browser";
@@ -31,6 +31,13 @@ import { archiveAccessEffect, sharedTargetEffect } from "../shared-target";
 import { unlock } from "./link-password";
 import * as Links from "./links";
 import * as Transfer from "./public-transfer";
+import { SharedPaths } from "../shared-paths";
+
+const missing = () =>
+  new DriveRefusal({
+    code: "NOT_FOUND",
+    message: "This file or folder no longer exists. Refresh the drive.",
+  });
 
 const noStore = { "Cache-Control": "no-store" };
 
@@ -141,12 +148,19 @@ export const archiveAccess = Effect.fn("PublicLinks.archiveAccess")(function* (
   token: string,
   child: string,
 ) {
-  const { share, access } = yield* Links.download(token, "allow");
+  const { share, access, open } = yield* Links.download(token, "allow");
   const unlocked = yield* check("check archive password", () =>
     isShareUnlocked(share, request),
   );
-  return yield* archiveAccessEffect(share, access, unlocked, child);
+  return yield* archiveAccessEffect(share, open, access, unlocked, child);
 });
+
+const sorted = <A extends { type: string; name: string }>(entries: A[]) =>
+  entries.sort(
+    (a, b) =>
+      Number(b.type === "dir") - Number(a.type === "dir") ||
+      a.name.localeCompare(b.name),
+  );
 
 export const open = Effect.fn("PublicLinks.open")(function* (
   request: Request,
@@ -157,7 +171,7 @@ export const open = Effect.fn("PublicLinks.open")(function* (
   const search = new URL(request.url).searchParams;
   const download = search.get("download") === "1";
   const bytes = download || search.get("preview") === "1";
-  const { share, access } = yield* Links.download(
+  const { share, access, open } = yield* Links.download(
     token,
     bytes ? "allow" : "refuse",
   );
@@ -168,8 +182,10 @@ export const open = Effect.fn("PublicLinks.open")(function* (
   )
     return locked(noStore);
   const child = search.get("path") ?? "";
-  const scoped = yield* sharedTargetEffect(share, access, child);
-  const relative = scoped.target.relative;
+  const scoped = yield* sharedTargetEffect(share, open, access, child);
+  if (scoped.place.kind === "items") return yield* missing();
+  const relative = scoped.place.target.relative;
+  const within = scoped.place.within;
   const entry = yield* entryAtEffect(relative);
   if (bytes) {
     if (share.mode === "view" && (download || entry.type === "dir"))
@@ -199,20 +215,14 @@ export const open = Effect.fn("PublicLinks.open")(function* (
   }
   const entries =
     entry.type === "dir"
-      ? (yield* readDirectoryEffect(entry.path, scoped.access)).sort(
-          (a, b) =>
-            Number(b.type === "dir") - Number(a.type === "dir") ||
-            a.name.localeCompare(b.name),
-        )
+      ? sorted(yield* readDirectoryEffect(entry.path, scoped.access))
       : [];
   const book =
     entry.type === "file" && FileKind.of(entry.name).type === "book"
       ? yield* bookFacts(relative)
       : null;
   const publicPath = (requested: string) =>
-    share.path
-      ? requested.slice(share.path.length).replace(/^\//, "")
-      : requested;
+    SharedPaths.visible(share, within, requested);
   return Response.json(
     {
       entry: { ...entry, path: publicPath(entry.path) },

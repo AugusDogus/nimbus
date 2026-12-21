@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+import { linkTargets } from "@nimbus/api/link-targets-testing";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { DriveFailure } from "@nimbus/api/drive-runtime";
@@ -9,7 +10,7 @@ const share = {
   token: "link",
   id: "id",
   createdBy: "owner",
-  path: "private",
+  targets: linkTargets("private"),
   createdAt: 0,
   expiresAt: null,
   passwordHash: "hash",

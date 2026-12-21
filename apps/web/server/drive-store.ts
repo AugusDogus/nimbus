@@ -14,11 +14,9 @@ import {
 import { z } from "zod";
 import {
   permissionSchema,
-  shareModeSchema,
   type DriveStore,
   type Grant,
   type PendingChange,
-  type ShareRef,
 } from "@nimbus/api/drive-store";
 import { FileVersions } from "@nimbus/api/file-versions";
 import { ServerRun } from "@nimbus/api/server-run";
@@ -35,6 +33,7 @@ import { createFileVersionStore } from "./file-version-store";
 import { FileActivityStore } from "./file-activity-store";
 import { notifyContentMove } from "./content-index-bridge";
 import { atOrUnder, relocated } from "./db/path-prefix";
+import { ShareRecords } from "./share-records";
 import {
   appPasswords,
   bookmarks,
@@ -97,20 +96,7 @@ const detachedAccessSchema = z.object({
       permission: permissionSchema,
     }),
   ),
-  shares: z.array(
-    z.object({
-      id: z.string(),
-      token: z.string(),
-      path: z.string(),
-      createdBy: z.string(),
-      createdAt: z.number(),
-      expiresAt: z.number().nullable(),
-      passwordHash: z.string().nullable(),
-      downloadCount: z.number(),
-      maxDownloads: z.number().nullable(),
-      mode: shareModeSchema,
-    }),
-  ),
+  ...ShareRecords.detachedSchema,
   bookmarks: z.array(
     z.object({
       userId: z.string(),
@@ -148,14 +134,6 @@ export const RevokedShares = {
 } as const;
 
 /** Remove revoked-link records past their retention: one search of the `revoked_at` index. */
-/** The row of a link as it was checked: same id and creator, still at the same path. */
-const matchesShare = (link: ShareRef) =>
-  and(
-    eq(shares.id, link.id),
-    eq(shares.createdBy, link.createdBy),
-    eq(shares.path, link.path),
-  );
-
 function pruneRevoked(tx: Transaction, now: number) {
   tx.delete(revokedShares)
     .where(lte(revokedShares.revokedAt, now - RevokedShares.retentionMs))
@@ -170,12 +148,12 @@ const trashColumns = {
   expiresAt: trash.expiresAt,
 };
 
-/** Delete and return every link, file request, grant, bookmark, and dead property at or under a path. */
+/** Delete and return every link target, file request, grant, bookmark, and dead property at or under a path. */
 function detach(tx: Transaction, path: string): DetachedAccess {
   const detached = {
     fileRequests: FileRequestRecords.detach(tx, path),
     grants: tx.select().from(grants).where(atOrUnder(grants.path, path)).all(),
-    shares: tx.select().from(shares).where(atOrUnder(shares.path, path)).all(),
+    ...ShareRecords.detach(tx, path),
     bookmarks: tx
       .select()
       .from(bookmarks)
@@ -188,7 +166,6 @@ function detach(tx: Transaction, path: string): DetachedAccess {
       .all(),
   };
   tx.delete(grants).where(atOrUnder(grants.path, path)).run();
-  tx.delete(shares).where(atOrUnder(shares.path, path)).run();
   tx.delete(bookmarks).where(atOrUnder(bookmarks.path, path)).run();
   tx.delete(davProperties).where(atOrUnder(davProperties.path, path)).run();
   return detached;
@@ -217,7 +194,7 @@ const atOrUnderPath = (
  */
 const caseFoldedTables = [
   "nimbus_grant",
-  "nimbus_share",
+  "nimbus_share_target",
   "nimbus_file_request",
   "nimbus_bookmark",
   "nimbus_dav_property",
@@ -401,54 +378,49 @@ export function createDriveStore(database: Database): DriveStore {
       });
     },
     async createShare(share) {
-      await database.insert(shares).values(share);
+      database.transaction((tx) => ShareRecords.create(tx, share));
     },
     async getShare(token) {
-      return (
-        (
-          await database.select().from(shares).where(eq(shares.token, token))
-        )[0] ?? null
-      );
+      return ShareRecords.byToken(database, token);
     },
     async shareById(id) {
-      return (
-        (await database.select().from(shares).where(eq(shares.id, id)))[0] ??
-        null
-      );
+      return ShareRecords.byId(database, id);
     },
     async listShares(userId) {
-      return database.select().from(shares).where(eq(shares.createdBy, userId));
+      return ShareRecords.byCreator(database, userId);
     },
     async updateShare(link, { password, ...settings }) {
-      const [row] = await database
-        .update(shares)
-        .set(
-          password.kind === "keep"
-            ? settings
-            : { ...settings, passwordHash: password.hash },
-        )
-        .where(matchesShare(link))
-        .returning();
-      return row ?? null;
+      return database.transaction((tx) => {
+        const found = ShareRecords.matching(tx, link);
+        if (!found) return null;
+        const [row] = tx
+          .update(shares)
+          .set(
+            password.kind === "keep"
+              ? settings
+              : { ...settings, passwordHash: password.hash },
+          )
+          .where(eq(shares.id, found.id))
+          .returning()
+          .all();
+        return row ? { ...row, targets: found.targets } : null;
+      });
     },
     async revokeShare(link) {
       const now = Date.now();
       const userId = link.createdBy;
       database.transaction((tx) => {
-        const revoked = tx
-          .delete(shares)
-          .where(matchesShare(link))
-          .returning({ token: shares.token, owner: shares.createdBy })
-          .all();
-        for (const { token, owner } of revoked)
-          tx.insert(revokedShares)
-            .values({
-              tokenHash: revokedTokenHash(token),
-              owner,
-              revokedAt: now,
-            })
-            .onConflictDoNothing()
-            .run();
+        const found = ShareRecords.matching(tx, link);
+        if (!found) return;
+        tx.delete(shares).where(eq(shares.id, found.id)).run();
+        tx.insert(revokedShares)
+          .values({
+            tokenHash: revokedTokenHash(found.token),
+            owner: found.createdBy,
+            revokedAt: now,
+          })
+          .onConflictDoNothing()
+          .run();
         // Pruned on each write, so the table never outgrows its bounds between retention runs.
         pruneRevoked(tx, now);
         // The owner's records past the newest 1,000, found through the (owner, revoked_at) index.
@@ -609,14 +581,11 @@ export function createDriveStore(database: Database): DriveStore {
         const restoredGrants = parsed.data.grants.filter((row) =>
           (row.subjectType === "user" ? userIds : groupIds).has(row.subjectId),
         );
-        const restoredShares = parsed.data.shares.filter((row) =>
-          userIds.has(row.createdBy),
-        );
         const restoredBookmarks = parsed.data.bookmarks.filter((row) =>
           userIds.has(row.userId),
         );
         insertChunked(tx, grants, restoredGrants);
-        insertChunked(tx, shares, restoredShares);
+        ShareRecords.reattach(tx, parsed.data, userIds);
         insertChunked(tx, bookmarks, restoredBookmarks);
         insertChunked(tx, davProperties, parsed.data.properties);
         FileRequestRecords.reattach(tx, parsed.data.fileRequests, userIds);
@@ -705,9 +674,9 @@ export function createDriveStore(database: Database): DriveStore {
     async claimVacant(path) {
       // Deletes only: a vacant path usually has no records, and these are index range scans.
       database.transaction((tx) => {
+        ShareRecords.claim(tx, path);
         for (const table of [
           grants,
-          shares,
           bookmarks,
           davProperties,
           fileRequests,
@@ -779,7 +748,8 @@ export function createDriveStore(database: Database): DriveStore {
         detach(tx, to);
         relocateVersions(tx, from, to);
         FileActivityStore.relocate(tx, from, to);
-        for (const table of [grants, shares, bookmarks, davProperties])
+        ShareRecords.relocate(tx, from, to);
+        for (const table of [grants, bookmarks, davProperties])
           tx.update(table)
             .set({ path: relocated(table.path, from, to) })
             .where(atOrUnder(table.path, from))
@@ -864,11 +834,7 @@ export function createDriveStore(database: Database): DriveStore {
           .where(inArray(grants.path, at))
           .all()
           .map(toGrant),
-        links: database
-          .select()
-          .from(shares)
-          .where(inArray(shares.path, at))
-          .all(),
+        links: ShareRecords.at(database, at),
         fileRequests: database
           .select()
           .from(fileRequests)
@@ -927,7 +893,6 @@ export function createDriveStore(database: Database): DriveStore {
       const paths = (
         table:
           | typeof grants
-          | typeof shares
           | typeof fileRequests
           | typeof bookmarks
           | typeof libraryFolders,
@@ -939,7 +904,7 @@ export function createDriveStore(database: Database): DriveStore {
           .map((row) => row.path);
       return {
         grants: paths(grants),
-        links: paths(shares),
+        links: ShareRecords.paths(database),
         fileRequests: paths(fileRequests),
         bookmarks: paths(bookmarks),
         libraryFolders: paths(libraryFolders),

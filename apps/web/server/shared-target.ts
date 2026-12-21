@@ -1,13 +1,19 @@
 import { TRPCError } from "@trpc/server";
 import type { Access } from "@nimbus/api/access";
 import type { Share } from "@nimbus/api/drive-store";
+import { LinkTargets } from "@nimbus/api/link-targets";
 import * as Effect from "effect/Effect";
 import { runDrive } from "@nimbus/api/drive-runtime";
 import { resolveChild, resolveArchive } from "./implementation/shared-target";
-import { isWithinPath } from "@nimbus/api/safe-path";
 
-function scopedAccess(share: Share, access: Access): Access {
-  // Built field by field: a link grants reading inside its path and nothing of its creator's
+/**
+ * What a visitor reads through a link: inside one of `open`, the targets its creator can still
+ * share, and only what the creator can read there now.
+ */
+function scopedAccess(open: LinkTargets, access: Access): Access {
+  const within = (requested: string) =>
+    LinkTargets.covering(open, requested) !== undefined;
+  // Built field by field: a link grants reading inside its targets and nothing of its creator's
   // other rights, such as administration or grants elsewhere.
   return {
     user: access.user,
@@ -21,10 +27,10 @@ function scopedAccess(share: Share, access: Access): Access {
     },
     can: (requested, permission) =>
       permission === "read" &&
-      isWithinPath(share.path, requested) &&
+      within(requested) &&
       access.can(requested, "read"),
     canBrowse: (requested) =>
-      isWithinPath(share.path, requested) && access.can(requested, "read"),
+      within(requested) && access.can(requested, "read"),
     require(requested, permission) {
       if (!this.can(requested, permission))
         throw new TRPCError({
@@ -37,29 +43,36 @@ function scopedAccess(share: Share, access: Access): Access {
 
 export const sharedTargetEffect = (
   share: Share,
+  open: LinkTargets,
   access: Access,
   child: string,
 ) =>
-  resolveChild(share, child).pipe(
-    Effect.map((target) => ({ target, access: scopedAccess(share, access) })),
+  resolveChild(share, open, child).pipe(
+    Effect.map((place) => ({ place, access: scopedAccess(open, access) })),
   );
 
-export const sharedTarget = (share: Share, access: Access, child: string) =>
-  runDrive(sharedTargetEffect(share, access, child));
+export const sharedTarget = (
+  share: Share,
+  open: LinkTargets,
+  access: Access,
+  child: string,
+) => runDrive(sharedTargetEffect(share, open, access, child));
 
 export const archiveAccessEffect = (
   share: Share,
+  open: LinkTargets,
   access: Access,
   unlocked: boolean,
   child: string,
 ) =>
-  resolveArchive(share, unlocked, child).pipe(
-    Effect.map(() => scopedAccess(share, access)),
+  resolveArchive(share, open, unlocked, child).pipe(
+    Effect.map(() => scopedAccess(open, access)),
   );
 
 export const archiveAccess = (
   share: Share,
+  open: LinkTargets,
   access: Access,
   unlocked: boolean,
   child: string,
-) => runDrive(archiveAccessEffect(share, access, unlocked, child));
+) => runDrive(archiveAccessEffect(share, open, access, unlocked, child));

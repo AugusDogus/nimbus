@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { accessFor } from "../access";
 import { createShare, updateRequest } from "../contracts/sharing";
 import { createTestFileRequestStore } from "../file-request-testing";
+import { linkTargets } from "../link-targets-testing";
 import * as Requests from "./file-requests";
 import { share } from "./home-container-sharing";
 import * as Shares from "./shares";
@@ -62,7 +63,13 @@ it.effect("keeps passwords out of both link listings", () =>
     const links = yield* Shares.list(
       {
         listShares: async () => [
-          { ...stored, downloadCount: 0, maxDownloads: null, mode: "view" },
+          {
+            ...stored,
+            targets: linkTargets(stored.path),
+            downloadCount: 0,
+            maxDownloads: null,
+            mode: "view",
+          },
         ],
       },
       owner.user.id,

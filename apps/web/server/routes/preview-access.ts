@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { check, resolve } from "@nimbus/api/drive-runtime";
+import { check, DriveRefusal, resolve } from "@nimbus/api/drive-runtime";
 import { requestAccessEffect } from "../http-files";
 import { linksLayer } from "../link-access";
 import { download } from "../implementation/links";
@@ -18,7 +18,7 @@ export const shared = (
   kind: "thumbnail" | "view",
 ) =>
   Effect.fn("PreviewAccess.shared")(function* (url: URL) {
-    const { share, access } = yield* download(
+    const { share, access, open } = yield* download(
       token,
       kind === "thumbnail" ? "refuse" : "allow",
     ).pipe(Effect.provide(linksLayer));
@@ -40,8 +40,18 @@ export const shared = (
           );
     const scoped = yield* sharedTargetEffect(
       share,
+      open,
       access,
       url.searchParams.get("path") ?? "",
     );
-    return { access: scoped.access, relative: scoped.target.relative, share };
+    if (scoped.place.kind === "items")
+      return yield* new DriveRefusal({
+        code: "BAD_REQUEST",
+        message: "Choose one of the link's files to preview.",
+      });
+    return {
+      access: scoped.access,
+      relative: scoped.place.target.relative,
+      share,
+    };
   });

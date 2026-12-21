@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { getAccess } from "@nimbus/api/access";
+import { accessFor, getAccess } from "@nimbus/api/access";
 import type { Share } from "@nimbus/api/drive-store";
-import { createTestDriveStore } from "@nimbus/api/testing";
+import { createTestDriveStore, linkTargets } from "@nimbus/api/testing";
 import { archiveAccess, sharedTarget } from "./shared-target";
 
 let root: string;
@@ -14,6 +14,12 @@ beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), "nimbus-public-share-"));
   process.env.NIMBUS_DATA_ROOT = root;
   await mkdir(path.join(root, "docs"));
+  await mkdir(path.join(root, "a/b"), { recursive: true });
+  await mkdir(path.join(root, "a/bc"));
+  await writeFile(path.join(root, "a/b/x.txt"), "x");
+  await writeFile(path.join(root, "a/bc/y.txt"), "y");
+  await writeFile(path.join(root, "a/notes.txt"), "notes");
+  await writeFile(path.join(root, "secret.txt"), "secret");
 });
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
@@ -24,7 +30,7 @@ afterEach(async () => {
 const share: Share = {
   id: "share",
   token: "token",
-  path: "docs",
+  targets: linkTargets("docs"),
   createdBy: "user-1",
   createdAt: 0,
   expiresAt: null,
@@ -33,11 +39,13 @@ const share: Share = {
   maxDownloads: null,
   mode: "download",
 };
+const items: Share = { ...share, targets: linkTargets("a/b", "a/notes.txt") };
+const owner = () => getAccess(createTestDriveStore().store, "user-1");
 
 test("a link's access reads inside its path and carries none of its creator's other rights", async () => {
-  const creator = await getAccess(createTestDriveStore().store, "user-1");
+  const creator = await owner();
   expect(creator.isAdmin).toBe(true);
-  const { access } = await sharedTarget(share, creator, "");
+  const { access } = await sharedTarget(share, share.targets, creator, "");
   expect(access.isAdmin).toBe(false);
   expect(access.grants).toEqual([]);
   expect(() => access.requireAdmin()).toThrow();
@@ -47,13 +55,117 @@ test("a link's access reads inside its path and carries none of its creator's ot
 });
 
 test("a folder download stops once its link needs its password again or allows previews only", async () => {
-  const creator = await getAccess(createTestDriveStore().store, "user-1");
-  const access = await archiveAccess(share, creator, true, "");
+  const creator = await owner();
+  const access = await archiveAccess(share, share.targets, creator, true, "");
   expect(access.can("docs/a.txt", "read")).toBe(true);
-  await expect(archiveAccess(share, creator, false, "")).rejects.toThrow(
-    "password again",
-  );
   await expect(
-    archiveAccess({ ...share, mode: "view" }, creator, true, ""),
+    archiveAccess(share, share.targets, creator, false, ""),
+  ).rejects.toThrow("password again");
+  await expect(
+    archiveAccess({ ...share, mode: "view" }, share.targets, creator, true, ""),
   ).rejects.toThrow("previews only");
+});
+
+test("a link to several items lists them at its top and names each by its own name", async () => {
+  const creator = await owner();
+  const top = await sharedTarget(items, items.targets, creator, "");
+  expect(top.place).toEqual({ kind: "items" });
+  const inside = await sharedTarget(items, items.targets, creator, "b/x.txt");
+  expect(inside.place).toMatchObject({
+    kind: "entry",
+    within: "a/b",
+    target: { relative: "a/b/x.txt" },
+  });
+  const file = await sharedTarget(items, items.targets, creator, "notes.txt");
+  expect(file.place).toMatchObject({ target: { relative: "a/notes.txt" } });
+});
+
+test("a link to several items reads only within one of them", async () => {
+  const { access } = await sharedTarget(
+    items,
+    items.targets,
+    await owner(),
+    "",
+  );
+  expect(access.can("a/b", "read")).toBe(true);
+  expect(access.can("a/b/x.txt", "read")).toBe(true);
+  expect(access.can("a/notes.txt", "read")).toBe(true);
+  expect(access.canBrowse("a/b")).toBe(true);
+  // Outside every target: the parent, a sibling sharing a prefix, and elsewhere.
+  for (const outside of [
+    "",
+    "a",
+    "a/bc",
+    "a/bc/y.txt",
+    "a/notes.txt.bak",
+    "a/notes",
+    "secret.txt",
+  ]) {
+    expect(access.can(outside, "read")).toBe(false);
+    expect(access.canBrowse(outside)).toBe(false);
+  }
+  expect(access.can("a/b/x.txt", "write")).toBe(false);
+  expect(() => access.require("a/bc/y.txt", "read")).toThrow(
+    "does not grant access",
+  );
+});
+
+test("a visitor's path cannot leave the link's items by name, traversal or encoding", async () => {
+  const creator = await owner();
+  const open = (child: string) =>
+    sharedTarget(items, items.targets, creator, child);
+  for (const child of [
+    "bc",
+    "bc/y.txt",
+    "a",
+    "..",
+    "../secret.txt",
+    "b/../bc/y.txt",
+    "b/../../secret.txt",
+    "notes.txt/../b/x.txt",
+    "/secret.txt",
+    "./b",
+  ])
+    await expect(open(child)).rejects.toThrow("outside the shared folder");
+  // Encoded dots are a name, not a step up: they stay inside the item they start in.
+  for (const child of ["b/%2e%2e/bc", "b/..%2fbc", "b/%252e%252e"]) {
+    const { place } = await open(child);
+    expect(place).toMatchObject({ kind: "entry", within: "a/b" });
+    if (place.kind === "entry")
+      expect(place.target.relative.startsWith("a/b/")).toBe(true);
+  }
+});
+
+test("a link to one item keeps paths relative to it, so a sibling with a shared prefix stays out", async () => {
+  const creator = await owner();
+  const one: Share = { ...share, targets: linkTargets("a/b") };
+  const { place } = await sharedTarget(one, one.targets, creator, "x.txt");
+  expect(place).toMatchObject({ target: { relative: "a/b/x.txt" } });
+  await expect(
+    sharedTarget(one, one.targets, creator, "../bc/y.txt"),
+  ).rejects.toThrow("outside the shared folder");
+});
+
+test("an item its creator can no longer read does not open through the link", async () => {
+  // The creator manages a/b but has lost access to a/notes.txt.
+  const creator = accessFor(
+    {
+      id: "user-1",
+      name: "Owner",
+      role: "user",
+      banned: false,
+      email: "owner@example.test",
+    },
+    [
+      {
+        id: "grant",
+        path: "a/b",
+        subject: { type: "user", id: "user-1" },
+        permission: "admin",
+      },
+    ],
+  );
+  const { access } = await sharedTarget(items, items.targets, creator, "");
+  expect(access.can("a/b/x.txt", "read")).toBe(true);
+  expect(access.can("a/notes.txt", "read")).toBe(false);
 });

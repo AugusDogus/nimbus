@@ -296,8 +296,8 @@ export const FileMutations = {
 export type MutationScope = {
   /** Subtrees held without a WebDAV lock check, such as a folder in which a free name is chosen. */
   within?: readonly string[];
-  /** Creating a grant or link holds the item first, then its sharing scope. */
-  sharing?: string;
+  /** Creating a grant or link holds its items first, then their sharing scopes. */
+  sharing?: readonly [string, ...string[]];
   /** Trash items held by id, or "all" for the whole trash. */
   trash?: readonly string[] | "all";
 };
@@ -335,7 +335,7 @@ export function withMutation<A, E, R>(
 ) {
   const held: HeldScope[] = [
     ...[...paths, ...(scope.within ?? [])].map(driveScope),
-    ...(scope.sharing === undefined ? [] : [driveScope(scope.sharing)]),
+    ...(scope.sharing ?? []).map(driveScope),
     ...(scope.trash === "all"
       ? [trashScope("")]
       : (scope.trash ?? []).map(trashScope)),
@@ -350,7 +350,13 @@ export function withMutation<A, E, R>(
   const commit =
     scope.sharing === undefined
       ? operation
-      : Mutations.hold([sharingScope(scope.sharing)], operation);
+      : Mutations.hold(
+          [
+            sharingScope(scope.sharing[0]),
+            ...scope.sharing.slice(1).map(sharingScope),
+          ],
+          operation,
+        );
   return Mutations.commit([first, ...rest], paths, credentials, commit).pipe(
     Effect.provideService(Mutations.Mutations, coordinator),
   );

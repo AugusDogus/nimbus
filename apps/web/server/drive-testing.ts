@@ -3,6 +3,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { getAccess } from "@nimbus/api/access";
 import type { Grant, Permission } from "@nimbus/api/drive-store";
+import { linkTargets } from "@nimbus/api/testing";
 import { forgetFileMutationsForTest } from "@nimbus/api/file-mutations";
 import { appRouter } from "@nimbus/api/routers";
 import { createTestDatabase } from "./db/testing";
@@ -92,7 +93,7 @@ export async function openTestDrive() {
       await store.createShare({
         id,
         token: id,
-        path: relative,
+        targets: linkTargets(relative),
         createdBy: "owner",
         createdAt: Date.now(),
         expiresAt: null,

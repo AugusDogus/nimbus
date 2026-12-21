@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import {
   Details,
   Shares,
+  ShareTargets,
   Grants,
   MissingBackfillMarker,
 } from "./contracts/activity-backfill";
@@ -70,6 +71,17 @@ function claimMarker(client: SQLite, now: number): Backfill.Marker {
 
 const decodeDetails = Schema.decodeUnknownOption(Details);
 const decodeShares = Schema.decodeUnknownOption(Shares);
+const decodeShareTargets = Schema.decodeUnknownOption(ShareTargets);
+
+/** Each detached link at its path in trash: its own, or its first detached target's. */
+function detachedShares(shares: unknown, targets: unknown) {
+  const paths = Option.getOrElse(decodeShareTargets(targets), () => []);
+  return Option.getOrElse(decodeShares(shares), () => []).flatMap((share) => {
+    const path =
+      share.path ?? paths.find((target) => target.shareId === share.id)?.path;
+    return path === undefined ? [] : [{ id: share.id, path, mode: share.mode }];
+  });
+}
 const decodeGrants = Schema.decodeUnknownOption(Grants);
 
 /** Everything `AuditActivity.plan` reads, a table at a time so no read holds requests up long. */
@@ -93,7 +105,8 @@ const snapshotOf = Effect.fn("ActivityBackfill.snapshot")(function* (
   const records = yield* check("read activity records", () => {
     const shares = client
       .query<{ id: string; path: string; mode: string }, []>(
-        "SELECT id, path, mode FROM nimbus_share",
+        // A link with several targets is followed at its first.
+        "SELECT s.id AS id, min(t.path) AS path, s.mode AS mode FROM nimbus_share s JOIN nimbus_share_target t ON t.share_id = s.id GROUP BY s.id",
       )
       .all();
     const trash = client
@@ -108,7 +121,7 @@ const snapshotOf = Effect.fn("ActivityBackfill.snapshot")(function* (
         const parsed = Option.getOrNull(decodeDetails(detached));
         return {
           ...item,
-          shares: Option.getOrElse(decodeShares(parsed?.shares), () => []),
+          shares: detachedShares(parsed?.shares, parsed?.shareTargets),
           grants: Option.getOrElse(decodeGrants(parsed?.grants), () => []),
         };
       });

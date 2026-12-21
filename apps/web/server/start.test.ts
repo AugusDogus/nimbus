@@ -117,7 +117,10 @@ test("a server reads an older file's sharing from the audit log into its history
     "INSERT INTO user (id, name, email, role) VALUES ('owner', 'Owner', 'owner@example.test', 'admin')",
   );
   older.sqlite.run(
-    "INSERT INTO nimbus_share (id, token, path, created_by, created_at, mode) VALUES ('s1', 't1', 'report.pdf', 'owner', 1, 'view')",
+    "INSERT INTO nimbus_share (id, token, created_by, created_at, mode) VALUES ('s1', 't1', 'owner', 1, 'view')",
+  );
+  older.sqlite.run(
+    "INSERT INTO nimbus_share_target (share_id, path) VALUES ('s1', 'report.pdf')",
   );
   older.sqlite.run(
     "INSERT INTO nimbus_audit_event (at, action, actor_type, actor_id, actor_label, target_type, target_id, target_label) VALUES (?, 'share.created', 'user', 'owner', 'owner@example.test', 'share', 's1', 'report.pdf')",

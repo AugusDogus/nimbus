@@ -8,6 +8,7 @@ import {
 } from "bun:test";
 import type { Database as SQLite } from "bun:sqlite";
 import type { DriveStore } from "@nimbus/api/drive-store";
+import { linkTargets } from "@nimbus/api/testing";
 import { createDriveStore } from "./drive-store";
 import type { Database } from "./db/connection";
 import { createTestDatabase } from "./db/testing";
@@ -29,10 +30,10 @@ afterEach(() => {
   client.close();
 });
 
-const share = (id: string, path: string) => ({
+const share = (id: string, ...paths: [string, ...string[]]) => ({
   id,
   token: `token-${id}`,
-  path,
+  targets: linkTargets(...paths),
   createdBy: "owner",
   createdAt: 1,
   expiresAt: null,
@@ -49,7 +50,9 @@ const grant = (id: string, path: string) => ({
 });
 const paths = async () => ({
   grants: (await store.grantsForUser("reader")).map((row) => row.path).sort(),
-  shares: (await store.listShares("owner")).map((row) => row.path).sort(),
+  shares: (await store.listShares("owner"))
+    .flatMap((row) => row.targets)
+    .sort(),
   bookmarks: (await store.listBookmarks("reader"))
     .map((row) => row.path)
     .sort(),
@@ -276,7 +279,7 @@ test("a live link is found by its id whoever made it, and not once turned off", 
   await store.createShare(share("found", "docs"));
   expect(await store.shareById("found")).toMatchObject({
     id: "found",
-    path: "docs",
+    targets: ["docs"],
     createdBy: "owner",
   });
   expect(await store.shareById("missing")).toBeNull();
@@ -297,9 +300,12 @@ test("a link changes only as it was checked: same creator, still at the same pat
     await store.updateShare({ ...checked, createdBy: "reader" }, settings),
   ).toBeNull();
   expect(
-    await store.updateShare({ ...checked, path: "moved" }, settings),
+    await store.updateShare(
+      { ...checked, targets: linkTargets("moved") },
+      settings,
+    ),
   ).toBeNull();
-  await store.revokeShare({ ...checked, path: "moved" });
+  await store.revokeShare({ ...checked, targets: linkTargets("moved") });
   expect((await store.getShare("token-limited"))?.mode).toBe("download");
   expect(await store.updateShare(checked, settings)).toMatchObject({
     expiresAt: 5000,
@@ -436,7 +442,9 @@ test("trash rows saved without file requests still restore", async () => {
     `UPDATE nimbus_trash SET detached_access = json_remove(detached_access, '$.fileRequests') WHERE id = 'trash-legacy'`,
   );
   await store.restoreTrash("trash-legacy");
-  expect((await store.getShare("token-legacy"))?.path).toBe("legacy");
+  expect([...((await store.getShare("token-legacy"))?.targets ?? [])]).toEqual([
+    "legacy",
+  ]);
 });
 
 const version = (id: string, path: string) => ({
@@ -506,7 +514,7 @@ test("path prefix matches use the path indexes", async () => {
   for (const [table, index] of [
     ["nimbus_file_version", "nimbus_file_version_path"],
     ["nimbus_grant", "nimbus_grant_path"],
-    ["nimbus_share", "nimbus_share_path"],
+    ["nimbus_share_target", "nimbus_share_target_path"],
     ["nimbus_bookmark", "nimbus_bookmark_path"],
     ["nimbus_file_request", "nimbus_file_request_path"],
   ] as const) {
@@ -833,4 +841,108 @@ test("an owner keeps at most the 1,000 most recent revoked links", async () => {
   expect(await store.wasShareRevoked("token-s3")).toBe(true);
   expect(await store.wasShareRevoked("token-s1002")).toBe(true);
   setSystemTime();
+});
+
+test("a link to several items follows each through moves and trash, and goes with its last", async () => {
+  await store.createShare(share("items", "b.txt", "a", "c"));
+  const targets = async () => [
+    ...((await store.getShare("token-items"))?.targets ?? []),
+  ];
+  expect(await targets()).toEqual(["a", "b.txt", "c"]);
+  expect(
+    (await store.sharingAt(["b.txt"])).links.map((link) => [...link.targets]),
+  ).toEqual([["a", "b.txt", "c"]]);
+  expect((await store.sharedPaths()).links.sort()).toEqual(["a", "b.txt", "c"]);
+
+  await store.movePath("a", "moved/a");
+  expect(await targets()).toEqual(["b.txt", "c", "moved/a"]);
+
+  const trash = (id: string, path: string) =>
+    store.addTrash({
+      id,
+      path,
+      deletedBy: "owner",
+      deletedAt: 1,
+      expiresAt: 2,
+    });
+  await trash("trash-b", "b.txt");
+  expect(await targets()).toEqual(["c", "moved/a"]);
+  expect((await store.sharingAt(["b.txt"])).links).toEqual([]);
+  await trash("trash-moved", "moved");
+  await trash("trash-c", "c");
+  // Its last target in trash, the link waits there whole.
+  expect(await store.getShare("token-items")).toBeNull();
+  expect(await store.listShares("owner")).toEqual([]);
+
+  await store.restoreTrash("trash-b");
+  // Its other items still in trash, the item restored first waits for the link to return.
+  expect(await store.getShare("token-items")).toBeNull();
+  await store.restoreTrash("trash-c");
+  expect(await targets()).toEqual(["c"]);
+  await store.restoreTrash("trash-moved");
+  expect(await targets()).toEqual(["c", "moved/a"]);
+});
+
+test("a link loses only the items claimed at a vacant path, and is removed with its last", async () => {
+  await store.createShare(share("items", "a", "b"));
+  await store.claimVacant("a");
+  expect([...((await store.getShare("token-items"))?.targets ?? [])]).toEqual([
+    "b",
+  ]);
+  await store.claimVacant("b");
+  expect(await store.getShare("token-items")).toBeNull();
+  expect(
+    client
+      .query<{ n: number }, []>("SELECT count(*) AS n FROM nimbus_share_target")
+      .get()?.n,
+  ).toBe(0);
+});
+
+test("a link moved inside another of its items is opened through the outer one", async () => {
+  await store.createShare(share("items", "a", "b"));
+  await store.movePath("b", "a/b");
+  expect([...((await store.getShare("token-items"))?.targets ?? [])]).toEqual([
+    "a",
+  ]);
+});
+
+test("a link changes only while it still has the targets it was checked with", async () => {
+  await store.createShare(share("items", "a", "b"));
+  const checked = share("items", "a", "b");
+  await store.movePath("b", "c");
+  const settings = {
+    expiresAt: null,
+    maxDownloads: 5,
+    mode: "view" as const,
+    password: { kind: "keep" as const },
+  };
+  expect(await store.updateShare(checked, settings)).toBeNull();
+  await store.revokeShare(checked);
+  expect(await store.getShare("token-items")).not.toBeNull();
+  const current = share("items", "a", "c");
+  expect(await store.updateShare(current, settings)).toMatchObject({
+    maxDownloads: 5,
+    targets: ["a", "c"],
+  });
+  await store.revokeShare(current);
+  expect(await store.getShare("token-items")).toBeNull();
+  expect(await store.wasShareRevoked("token-items")).toBe(true);
+});
+
+test("trash rows saved when a link had one path restore it with that target", async () => {
+  await store.createShare(share("legacy", "legacy"));
+  await store.addTrash({
+    id: "trash-legacy",
+    path: "legacy",
+    deletedBy: "owner",
+    deletedAt: 1,
+    expiresAt: 2,
+  });
+  client.run(
+    `UPDATE nimbus_trash SET detached_access = json_remove(json_set(detached_access, '$.shares[0].path', 'legacy'), '$.shareTargets') WHERE id = 'trash-legacy'`,
+  );
+  await store.restoreTrash("trash-legacy");
+  expect([...((await store.getShare("token-legacy"))?.targets ?? [])]).toEqual([
+    "legacy",
+  ]);
 });

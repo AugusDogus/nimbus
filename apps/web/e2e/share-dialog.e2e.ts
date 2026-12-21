@@ -59,7 +59,7 @@ test("a link's row edits it in place, keeping its address, and asks before turni
     dialog.getByRole("button", { name: "Options for View and download link" }),
   ).toBeFocused();
   const [saved] = (await rpc.shares.list.query()).filter(
-    (share) => share.path === folder,
+    (share) => share.targets[0] === folder,
   );
   expect(saved?.token).toBe(token);
   expect(saved?.mode).toBe("download");
@@ -81,7 +81,9 @@ test("a link's row edits it in place, keeping its address, and asks before turni
   await dialog.getByRole("button", { name: "Turn off", exact: true }).click();
   await expect(dialog.getByText("No links yet.")).toBeVisible();
   expect(
-    (await rpc.shares.list.query()).some((share) => share.path === folder),
+    (await rpc.shares.list.query()).some(
+      (share) => share.targets[0] === folder,
+    ),
   ).toBe(false);
   await expect(
     dialog.getByRole("button", { name: "New link", exact: true }),
@@ -270,6 +272,8 @@ test("on a phone the share sheet swipes down to close, scrolls without closing, 
   await ask.getByRole("button", { name: "Discard", exact: true }).click();
   await expect(sheet).toBeHidden();
   expect(
-    (await rpc.shares.list.query()).filter((share) => share.path === folder),
+    (await rpc.shares.list.query()).filter(
+      (share) => share.targets[0] === folder,
+    ),
   ).toHaveLength(12);
 });

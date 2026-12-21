@@ -20,10 +20,13 @@ import {
 
 const linkOutput = z.object({
   id: z.string().describe("Pass to revoke_public_link"),
-  path: z.string(),
+  path: z
+    .string()
+    .describe("The item the link opens; the first, when it opens several"),
+  paths: z.array(z.string()).describe("Every item the link opens"),
   url: z
     .string()
-    .describe("Anyone with this URL can view and download the item"),
+    .describe("Anyone with this URL can view and download the items"),
   createdAt: z.string(),
   expiresAt: z.string().nullable(),
   passwordProtected: z.boolean(),
@@ -32,7 +35,7 @@ const linkOutput = z.object({
 
 type Link = {
   id: string;
-  path: string;
+  targets: readonly [string, ...string[]];
   token: string;
   createdAt: number;
   expiresAt: number | null;
@@ -41,7 +44,8 @@ type Link = {
 };
 const toLink = (origin: string, link: Link): z.input<typeof linkOutput> => ({
   id: link.id,
-  path: link.path,
+  path: link.targets[0],
+  paths: [...link.targets],
   url: `${origin}/s/${link.token}`,
   createdAt: isoTime(link.createdAt),
   expiresAt: link.expiresAt === null ? null : isoTime(link.expiresAt),
