@@ -127,6 +127,19 @@ describe("EpubPackage.facts", () => {
     });
   });
 
+  test("reads nested authors' text without walking each one's whole tree", () => {
+    const depth = 250;
+    const nested = `${"<dc:creator>".repeat(depth)}${"<b/>".repeat(450_000)}${"</dc:creator>".repeat(depth)}`;
+    const started = performance.now();
+    const found = EpubPackage.facts(
+      `<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">${nested}</metadata></package>`,
+      "book.opf",
+    );
+    expect(found.author).toBeNull();
+    // Parsing takes well under a tenth of this; walking every author's tree took seconds.
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
   test("names no cover outside the book, of another scheme or not a picture", () => {
     for (const href of [
       "../../etc/cover.png",

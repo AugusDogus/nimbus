@@ -23,6 +23,8 @@ const maxPackageBytes = 2 * 1024 * 1024;
 const maxCoverBytes = 16 * 1024 * 1024;
 /** Longest title or author kept, in characters. */
 const maxText = 500;
+/** Nodes one title or author's text is read from; the rest is never walked. */
+const maxTextNodes = 1024;
 
 /** The end of central directory record: 22 bytes, then a comment of up to 65 535. */
 const endRecordBytes = 22;
@@ -117,6 +119,32 @@ const attribute = (element: XmlElement, name: string) =>
     ([key]) => localName(key) === name,
   )?.[1];
 
+/**
+ * The text inside `element`, in order, from at most `maxTextNodes` nodes and a few times what a
+ * title shows: authors nested in one another would otherwise each walk the whole tree below.
+ */
+function textOf(element: XmlElement) {
+  let text = "";
+  let visited = 0;
+  const path = [{ node: element, next: 0 }];
+  for (
+    let top = path.at(-1);
+    top && visited < maxTextNodes && text.length <= maxText * 4;
+    top = path.at(-1)
+  ) {
+    const child = top.node.children[top.next];
+    if (child === undefined) {
+      path.pop();
+      continue;
+    }
+    top.next += 1;
+    visited += 1;
+    if (typeof child === "string") text += child;
+    else path.push({ node: child, next: 0 });
+  }
+  return text;
+}
+
 /** Text as a title or name shows: spaces joined, trimmed and capped. Empty is null. */
 function shown(text: string) {
   const joined = text.replace(/\s+/g, " ").trim();
@@ -178,7 +206,7 @@ function facts(opf: string, opfPath: string): EpubFacts {
   const title = metadata && elements(metadata, "title")[0];
   const authors = metadata
     ? elements(metadata, "creator")
-        .map((creator) => shown(XmlTree.textOf(creator)))
+        .map((creator) => shown(textOf(creator)))
         .filter((name) => name !== null)
     : [];
   const items = elements(root, "item");
@@ -203,7 +231,7 @@ function facts(opf: string, opfPath: string): EpubFacts {
   const href = cover && attribute(cover, "href");
   const type = cover && attribute(cover, "media-type");
   return {
-    title: title ? shown(XmlTree.textOf(title)) : null,
+    title: title ? shown(textOf(title)) : null,
     author: authors.length ? shown(authors.join(", ")) : null,
     cover:
       href && type && coverTypes.has(type.toLowerCase())
