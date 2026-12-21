@@ -380,7 +380,9 @@ for (const view of FileAction.views)
               selected: true,
             }),
           ).toBeVisible();
-          await expect(viewer.getByText(/^Loading .*links…$/)).toHaveCount(0);
+          await expect(
+            viewer.getByRole("status", { name: /^Loading .*links$/ }),
+          ).toHaveCount(0);
         } else
           await expect(
             viewer.locator(`[data-entry-name="${s.files[0]}"]`).first(),

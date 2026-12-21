@@ -170,9 +170,11 @@ test("Shared's skeleton shows its tabs and the chosen tab's placeholders, in the
   expect(withMe).toContain("Size (Largest)");
   expect(at("list", {})).toContain("Name (A to Z)");
   const links = at("list", { tab: "links" });
-  expect(links).toContain("Loading links…");
+  expect(links).toContain('aria-label="Loading links"');
   expect(links).not.toContain("data-entry-skeleton");
-  expect(at("list", { tab: "requests" })).toContain("Loading upload links…");
+  expect(at("list", { tab: "requests" })).toContain(
+    'aria-label="Loading upload links"',
+  );
 });
 
 test("settings show the page's name, and Administration only to administrators", () => {
