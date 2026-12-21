@@ -2,6 +2,9 @@ import * as Effect from "effect/Effect";
 import { protectedProcedure, router } from "@nimbus/api";
 import { readableFile, runDrive } from "@nimbus/api/drive-runtime";
 import { listeningLayer } from "./listening-store";
+import { readingLayer } from "./reading-store";
+import * as Reading from "./implementation/reading";
+import { saveReadingInput } from "./contracts/reading";
 import * as Listening from "./implementation/listening";
 import * as Panel from "./implementation/file-panel";
 import { saveListeningInput } from "./contracts/listening";
@@ -38,6 +41,22 @@ export const detailsRouter = router({
         Listening.save(ctx.access, input).pipe(
           Effect.provide(listeningLayer(db)),
         ),
+      ),
+    ),
+  reading: protectedProcedure
+    .input(pathInput)
+    .query(({ ctx, input }) =>
+      runDrive(
+        Reading.load(ctx.access, input.path).pipe(
+          Effect.provide(readingLayer(db)),
+        ),
+      ),
+    ),
+  saveReading: protectedProcedure
+    .input(saveReadingInput)
+    .mutation(({ ctx, input }) =>
+      runDrive(
+        Reading.save(ctx.access, input).pipe(Effect.provide(readingLayer(db))),
       ),
     ),
   media: protectedProcedure

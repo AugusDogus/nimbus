@@ -16,6 +16,7 @@
     "0028_activity_backfill",
     "0030_session_epoch",
     "0031_session_epoch_inserts",
-    "0032_listening"
+    "0032_listening",
+    "0033_reading"
   ]
 }
