@@ -148,7 +148,11 @@ async function fetchBook(
       fetched: {
         decode: async () => {
           const book = await new EPUB(archive).init();
-          return { book, emptied: BookMarkup.prepare(book), links: "epub" };
+          const emptied = BookMarkup.prepare(book);
+          const manifest = new Set(
+            book.resources.manifest.map((item) => item.href),
+          );
+          return { book, emptied, links: { kind: "epub", manifest } };
         },
         close: () => archive.close(),
       },
@@ -163,7 +167,11 @@ async function fetchBook(
       decode: async (decoding) => {
         const decoded = await KindleFile.decode(file.book, decoding);
         if (decoded.type === "protected") return "protected";
-        return { book: decoded.book, emptied: new Set(), links: "kindle" };
+        return {
+          book: decoded.book,
+          emptied: new Set(),
+          links: { kind: "kindle" },
+        };
       },
       close: () => Promise.resolve(),
     },
@@ -302,13 +310,14 @@ export default function BookReader(props: BookReaderProps) {
         !("data" in detail)
       )
         return;
+      const { name } = detail;
       const type =
         typeof detail.type === "string"
           ? BookMarkup.mediaType(detail.type)
           : "";
       if (!BookMarkup.cleaned.has(type)) {
         // A Kindle flow is always text: one of no type the reader cleans shows nothing.
-        if (links === "kindle" && detail.name.startsWith("kindle:flow:"))
+        if (links.kind === "kindle" && detail.name.startsWith("kindle:flow:"))
           Object.assign(detail, { data: "", type: "text/plain" });
         return;
       }
@@ -316,7 +325,7 @@ export default function BookReader(props: BookReaderProps) {
         ? Promise.resolve(BookMarkup.blank)
         : Promise.resolve(detail.data).then((text) =>
             typeof text === "string"
-              ? BookMarkup.transform(text, type, links)
+              ? BookMarkup.transform(text, type, links, name)
               : "",
           );
       Object.assign(detail, { data, type });

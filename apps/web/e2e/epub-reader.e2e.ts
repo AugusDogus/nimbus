@@ -294,6 +294,11 @@ test("a book's scripts, handlers, forms, frames and outside addresses never run 
 <img src="missing.png" onerror="parent.document.body.dataset.bookHandler = 'error'" alt="Broken picture"/>
 <p id="handler" onclick="parent.document.body.dataset.bookHandler = 'click'">Press this line</p>
 <p><a id="outside" href="${remote}/page">An outside link</a></p>
+<p><a id="split" href="java&#9;script:parent.document.body.dataset.bookScript = 'ran'">A split address</a></p>
+<p><a id="missing" href="missing.xhtml">A page the book does not have</a></p>
+<p><a id="next" href="chapter-2.xhtml#top">The next chapter</a></p>
+<img src="missing.png" usemap="#map" alt="A map" width="10" height="10"/>
+<map name="map"><area id="area" shape="rect" coords="0,0,10,10" href="${remote}/area"/></map>
 <iframe src="${remote}/frame"></iframe>
 <form action="${remote}/form"><p>A form's text</p><button type="submit" id="send">Send</button></form>
 <meta http-equiv="refresh" content="0;url=${remote}/refresh"/>
@@ -333,6 +338,22 @@ test("a book's scripts, handlers, forms, frames and outside addresses never run 
   await expect(outside).not.toHaveAttribute("href");
   await expect(outside).toHaveAttribute("data-book-href", `${remote}/page`);
   await outside.click();
+  // Only in-book destinations stay links; image maps never navigate.
+  await expect(frame.locator("#split")).not.toHaveAttribute("href");
+  await expect(frame.locator("#missing")).not.toHaveAttribute("href");
+  await expect(frame.locator("#missing")).toHaveAttribute(
+    "data-book-href",
+    "missing.xhtml",
+  );
+  await expect(frame.locator("#next")).toHaveAttribute(
+    "href",
+    "chapter-2.xhtml#top",
+  );
+  await expect(frame.locator("#area")).not.toHaveAttribute("href");
+  await expect(frame.locator("#area")).toHaveAttribute(
+    "data-book-href",
+    `${remote}/area`,
+  );
   await page.waitForTimeout(500);
   expect(
     await page.evaluate(() => ({ ...document.body.dataset })),

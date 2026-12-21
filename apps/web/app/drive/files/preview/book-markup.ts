@@ -4,10 +4,12 @@
  * scripts: the reader's frames have no `allow-scripts` (see patches/foliate-js@1.0.1.patch),
  * each document gets the policy below, which runs nothing and fetches nothing from a network,
  * and the markup loses what could run, submit, navigate or fetch: scripts, handlers, forms,
- * nested frames, `<base>`, `http-equiv` metas and every address that leaves the book. Links out
- * of the book stay as text, with their address kept in `data-book-href`, never followed. A link
- * to one of the book's own resource addresses loses its address: a frame sent there would show
- * the resource outside the reader.
+ * nested frames, `<base>`, `http-equiv` metas and every address that leaves the book. A link
+ * stays a link only to a fragment, to one of an EPUB's own pages, or to a Kindle position in its
+ * own form (see `destination`); any other stays as text, with its address kept in
+ * `data-book-href`, never followed, as does every image map area, which a browser follows
+ * without the reader. A link to one of the book's own resource addresses loses its address: a
+ * frame sent there would show the resource outside the reader.
  *
  * Foliate cleans only resources whose declared media type matches its list exactly, and shows a
  * spine page of any other type as raw bytes, so `prepare` normalizes every type first, shows a
@@ -74,23 +76,58 @@ const droppedAttributes = new Set([
 /** Attributes holding an address the document loads. */
 const loadedAddresses = new Set(["src", "poster", "data", "background"]);
 
-const scheme = /^\s*[a-z][a-z0-9+.-]*:/i;
-
 /**
- * How a book's links within it are written: an EPUB's are relative addresses; a Kindle book's
- * name a position (`kindle:pos:`) or, in MOBI 6, a byte offset (`filepos:`), which Foliate
- * resolves itself and which no browser can fetch.
+ * How a book's links within it are written: an EPUB's are relative addresses of the pages its
+ * `manifest` lists; a Kindle book's name a position (`kindle:pos:`) or, in MOBI 6, a byte
+ * offset (`filepos:`), which Foliate resolves itself and which no browser can fetch.
  */
-export type BookLinks = "epub" | "kindle";
-const kindleLink = /^\s*(?:kindle:pos:|filepos:)/i;
+export type BookLinks =
+  | { kind: "epub"; manifest: ReadonlySet<string> }
+  | { kind: "kindle" };
+const kindlePosition =
+  /^(?:kindle:pos:fid:[0-9a-v]+:off:[0-9a-v]+|filepos:\d+)$/i;
 /** Addresses the reader made for the book's own resources. */
 const local = /^\s*(?:blob:|data:)/i;
+/**
+ * C0 controls and DEL: a browser drops tabs and line breaks from an address and trims the
+ * others from its ends, so the text checked would not be the address followed.
+ */
+const control = /[\u0000-\u001f\u007f]/;
+/** A base no address of the book's can leave unless it names another origin. */
+const bookRoot = "https://book.invalid/";
+
+/**
+ * Where a link written `href`, in the book's document at `base`, may go: `keep` for a fragment,
+ * one of an EPUB's own pages as Foliate resolves it, or a Kindle position in its own form;
+ * `drop` for an address of the reader's own resources; `inert`, kept only as text, otherwise.
+ */
+function destination(
+  href: string,
+  links: BookLinks,
+  base: string,
+): "keep" | "inert" | "drop" {
+  if (control.test(href)) return "inert";
+  const written = href.replace(/^ +| +$/g, "");
+  if (local.test(written)) return "drop";
+  if (written.startsWith("#")) return "keep";
+  if (links.kind === "kindle")
+    return kindlePosition.test(written) ? "keep" : "inert";
+  try {
+    const resolved = new URL(written, bookRoot + base);
+    return resolved.origin === new URL(bookRoot).origin &&
+      links.manifest.has(decodeURI(resolved.pathname.slice(1)))
+      ? "keep"
+      : "inert";
+  } catch {
+    return "inert";
+  }
+}
 
 /** The book's CSS, keeping only addresses of its own resources. */
 const cleanCss = (text: string) =>
   InertHtml.cleanCss(text, (address) => local.test(address.trim()));
 
-function cleanElement(element: Element, links: BookLinks) {
+function cleanElement(element: Element, links: BookLinks, base: string) {
   const name = element.localName.toLowerCase();
   if (
     removed.has(name) ||
@@ -111,17 +148,17 @@ function cleanElement(element: Element, links: BookLinks) {
     else if (loadedAddresses.has(attributeName)) {
       if (!local.test(value)) element.removeAttributeNode(attribute);
     } else if (attributeName === "href") {
-      // A link within the book stays a link; one out of it stays as text.
-      const isLink = name === "a" || name === "area";
-      if (isLink && local.test(value)) {
+      if (name === "a" || name === "area") {
+        const where = destination(value, links, base);
+        if (where === "keep" && name === "a") continue;
+        if (where !== "drop") element.setAttribute("data-book-href", value);
         element.removeAttributeNode(attribute);
-        continue;
-      }
-      if (local.test(value) || value.trim().startsWith("#")) continue;
-      if (isLink && !scheme.test(value)) continue;
-      if (isLink && links === "kindle" && kindleLink.test(value)) continue;
-      if (isLink) element.setAttribute("data-book-href", value);
-      element.removeAttributeNode(attribute);
+      } else if (
+        control.test(value) ||
+        !(local.test(value) || value.trim().startsWith("#"))
+      )
+        // Elsewhere, as in an SVG's `use`, only fragments and the book's own resources.
+        element.removeAttributeNode(attribute);
     }
   }
   if (name === "style")
@@ -160,11 +197,19 @@ function pageOf(root: Element) {
   return page;
 }
 
+const noLinks: BookLinks = { kind: "epub", manifest: new Set() };
+
 /**
- * `source`, a document of media type `type` (XHTML, HTML or SVG) as the reader prepared it,
- * cleaned and serialized. XHTML and HTML documents get the policy as their first element.
+ * `source`, a document of media type `type` (XHTML, HTML or SVG) at `base` in the book, as the
+ * reader prepared it, cleaned and serialized. XHTML and HTML documents get the policy as their
+ * first element.
  */
-function clean(source: string, type: string, links: BookLinks = "epub") {
+function clean(
+  source: string,
+  type: string,
+  links: BookLinks = noLinks,
+  base = "",
+) {
   const parsed = new DOMParser().parseFromString(
     source,
     type === HTML_TYPE || type === SVG_TYPE ? type : XHTML_TYPE,
@@ -177,7 +222,7 @@ function clean(source: string, type: string, links: BookLinks = "epub") {
   for (const node of [...parsed.childNodes])
     if (node.nodeType === Node.PROCESSING_INSTRUCTION_NODE) node.remove();
   for (const element of [...parsed.getElementsByTagName("*")])
-    if (element.isConnected) cleanElement(element, links);
+    if (element.isConnected) cleanElement(element, links, base);
   if (type === SVG_TYPE) return new XMLSerializer().serializeToString(parsed);
   const page =
     parsed.documentElement.localName === "html" &&
@@ -224,9 +269,13 @@ function prepare(book: Book): ReadonlySet<string> {
   return emptied;
 }
 
-/** A resource of type `type` the reader is about to show, cleaned. */
-const transform = (text: string, type: string, links: BookLinks = "epub") =>
-  type === "text/css" ? cleanCss(text) : clean(text, type, links);
+/** A resource of type `type` at `base` in the book, which the reader is about to show, cleaned. */
+const transform = (
+  text: string,
+  type: string,
+  links: BookLinks = noLinks,
+  base = "",
+) => (type === "text/css" ? cleanCss(text) : clean(text, type, links, base));
 
 /** What an emptied page shows instead of what the book holds there: nothing, with the policy. */
 const blank = empty(XHTML_TYPE);
@@ -236,6 +285,7 @@ export const BookMarkup = {
   blank,
   clean,
   cleaned,
+  destination,
   mediaType,
   prepare,
   transform,
