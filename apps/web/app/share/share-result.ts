@@ -15,6 +15,8 @@ const openSchema = z.object({
   mode: z.enum(["download", "view"]),
   /** A shared EPUB's facts, parsed by its preview, which loads apart from the page. */
   book: z.optional(z.unknown()),
+  /** The top of a link to several items, listing them. */
+  items: z.optional(z.boolean()),
 });
 const errorSchema = z.object({ error: z.string() });
 

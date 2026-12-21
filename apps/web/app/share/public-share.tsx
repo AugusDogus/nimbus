@@ -34,6 +34,9 @@ export const NimbusIcon = lazyComponent(
   <span aria-hidden className="size-5 shrink-0" />,
 );
 
+/** The way back to the link's top, once a visitor leaves it. */
+const ShareTrail = lazyComponent(() => import("./share-trail"));
+
 const icon = (entry: { type: string; name: string }) => (
   <NimbusIcon
     type={entry.type}
@@ -178,18 +181,15 @@ export function PublicShare({ token }: { token: string }) {
             </div>
             {share.data.mode === "download" && (
               <Button render={<a href={`${url}&download=1`} download />}>
-                {share.data.entry.type === "dir" ? "Download ZIP" : "Download"}
+                {share.data.items
+                  ? "Download all"
+                  : share.data.entry.type === "dir"
+                    ? "Download ZIP"
+                    : "Download"}
               </Button>
             )}
           </div>
-          {path && (
-            <Button
-              variant="tertiary"
-              onClick={() => setPath(path.split("/").slice(0, -1).join("/"))}
-            >
-              Parent folder
-            </Button>
-          )}
+          {path && <ShareTrail token={token} path={path} onOpen={setPath} />}
           {share.data.entry.type === "file" ? (
             // A file shows as tall as the window allows: it fills the rest of the page. An
             // archive's list is as tall as what it holds (`data-fits-content`), and the page

@@ -119,7 +119,10 @@ test("public folder links require passwords, confine downloads and honor revocat
       `/api/share/${token}?path=${encodeURIComponent("../alpha.txt")}&download=1`,
     );
     expect(escaped.status()).toBe(403);
-    await visitor.getByRole("button", { name: "Parent folder" }).click();
+    await visitor
+      .getByRole("navigation", { name: "Breadcrumbs" })
+      .getByRole("button", { name: folder, exact: true })
+      .click();
     const zip = await anonymous.request.get(`/api/share/${token}?download=1`);
     expect(zip.status()).toBe(200);
     expect((await zip.body()).subarray(0, 2).toString()).toBe("PK");
