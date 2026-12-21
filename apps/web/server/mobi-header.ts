@@ -240,8 +240,15 @@ async function parse(
   const kf8 = exth?.boundary == null ? undefined : records[exth.boundary];
   const kf8Field =
     kf8 && kf8.end - kf8.start >= 14 ? await readAt(kf8.start + 12, 2) : null;
-  const kf8Encrypted =
-    kf8Field?.byteLength === 2 && (kf8Field[0] !== 0 || kf8Field[1] !== 0);
+  // A KF8 record whose field cannot be read whole cannot say it is unencrypted.
+  const kf8Protection: Protection =
+    kf8 === undefined
+      ? "none"
+      : kf8Field?.byteLength !== 2
+        ? "unknown"
+        : kf8Field[0] !== 0 || kf8Field[1] !== 0
+          ? "protected"
+          : "none";
   const name = shown(
     decode(
       record.subarray(
@@ -262,7 +269,7 @@ async function parse(
         coverRecord.end - coverRecord.start <= maxCoverBytes
           ? cover
           : null,
-      protection: encrypted || kf8Encrypted ? "protected" : "none",
+      protection: encrypted ? "protected" : kf8Protection,
     },
   };
 }

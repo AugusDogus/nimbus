@@ -68,7 +68,12 @@ function exthRecord(book: Uint8Array, type: number) {
  * `book` as a combination file: its EXTH thumbnail record becomes the KF8 boundary (121),
  * naming a second record 0 appended at its end, a copy of the first with `encryption`.
  */
-function combination(book: Uint8Array, encryption: number, at?: number) {
+function combination(
+  book: Uint8Array,
+  encryption: number,
+  at?: number,
+  kf8Bytes = Infinity,
+) {
   const thumbnail = exthRecord(book, 202) - header(book);
   return withRecords(book, (records) => {
     const [record0] = records;
@@ -78,7 +83,7 @@ function combination(book: Uint8Array, encryption: number, at?: number) {
     const view = new DataView(record0.buffer);
     view.setUint32(thumbnail, 121);
     view.setUint32(thumbnail + 8, at ?? records.length);
-    return [...records, kf8];
+    return [...records, kf8.slice(0, kf8Bytes)];
   });
 }
 
@@ -129,6 +134,17 @@ describe("MobiHeader", () => {
     expect((await facts(combination(book, 0))).protection).toBe("none");
     // A boundary past the record list names no rendition: Foliate reads record 0's.
     expect((await facts(combination(book, 2, 9999))).protection).toBe("none");
+  });
+
+  test("cannot tell a combination book is unprotected when its KF8 record ends before the encryption field", async () => {
+    const plain = await mobi({ cover: "thumbnail" });
+    expect((await facts(combination(plain, 0, undefined, 13))).protection).toBe(
+      "unknown",
+    );
+    const locked = await mobi({ cover: "thumbnail", encryption: 2 });
+    expect(
+      (await facts(combination(locked, 0, undefined, 13))).protection,
+    ).toBe("protected");
   });
 
   test("keeps a copy-protected book protected however its other headers are damaged, and says when it cannot tell", async () => {
