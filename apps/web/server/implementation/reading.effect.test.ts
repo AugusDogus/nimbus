@@ -14,10 +14,14 @@ it.effect(
         userId: "alice",
         version: "12:5",
       });
-      const denied = yield* Effect.flip(
-        book({ relative: "a.m4b", stats }, "alice"),
-      );
-      expect(denied.code).toBe("BAD_REQUEST");
+      for (const relative of ["a.mobi", "a.AZW3"])
+        expect(yield* book({ relative, stats }, "alice")).toMatchObject({
+          path: relative,
+        });
+      for (const relative of ["a.m4b", "a.azw"]) {
+        const denied = yield* Effect.flip(book({ relative, stats }, "alice"));
+        expect(denied.code).toBe("BAD_REQUEST");
+      }
     }),
 );
 
