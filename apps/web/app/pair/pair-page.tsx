@@ -154,8 +154,12 @@ export function PairPage({
                   {step.error}
                 </p>
               )}
-              <Button type="submit" disabled={busy || !code.trim()}>
-                {busy ? "Checking…" : "Continue"}
+              <Button
+                loading={busy}
+                type="submit"
+                disabled={busy || !code.trim()}
+              >
+                Continue
               </Button>
             </form>
           )}

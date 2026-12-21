@@ -146,8 +146,12 @@ export function ResetPasswordForm({
                   />
                 </Field>
                 <Field>
-                  <Button type="submit" disabled={busy || !hydrated}>
-                    {busy ? "Saving…" : "Change password"}
+                  <Button
+                    loading={busy}
+                    type="submit"
+                    disabled={busy || !hydrated}
+                  >
+                    Change password
                   </Button>
                   {message}
                 </Field>
@@ -227,8 +231,12 @@ export function ResetPasswordForm({
                 />
               </Field>
               <Field>
-                <Button type="submit" disabled={busy || !hydrated}>
-                  {busy ? "Sending…" : "Send reset link"}
+                <Button
+                  loading={busy}
+                  type="submit"
+                  disabled={busy || !hydrated}
+                >
+                  Send reset link
                 </Button>
                 {message}
                 <FieldDescription className="text-center">

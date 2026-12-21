@@ -353,8 +353,12 @@ export function LoginForm({
                   Trust this browser for 30 days
                 </label>
                 <Field>
-                  <Button type="submit" disabled={!code.trim() || isSubmitting}>
-                    {isSubmitting ? "Verifying…" : "Verify"}
+                  <Button
+                    loading={isSubmitting}
+                    type="submit"
+                    disabled={!code.trim() || isSubmitting}
+                  >
+                    Verify
                   </Button>
                   {error ? (
                     <FieldDescription

@@ -100,15 +100,15 @@ export default function ImpersonationBanner({ email }: { email: string }) {
         Everything you do is recorded under your name.
       </p>
       <Button
+        loading={busy}
         size="compact"
         className="w-full bg-amber-950 text-amber-50 hover:bg-amber-950/90 sm:w-auto"
-        disabled={busy}
         onClick={() => {
           if (LeaveGuard.busy()) setAsked(true);
           else void stop();
         }}
       >
-        {busy ? "Returning…" : "Stop impersonating"}
+        Stop impersonating
       </Button>
       {error && (
         <p role="alert" className="w-full text-pretty font-medium">
