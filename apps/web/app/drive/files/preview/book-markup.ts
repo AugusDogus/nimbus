@@ -6,10 +6,18 @@
  * and the markup loses what could run, submit, navigate or fetch: scripts, handlers, forms,
  * nested frames, `<base>`, `http-equiv` metas and every address that leaves the book. Links out
  * of the book stay as text, with their address kept in `data-book-href`, never followed.
+ *
+ * Foliate cleans only resources whose declared media type matches its list exactly, and shows a
+ * spine page of any other type as raw bytes, so `prepare` normalizes every type first, shows a
+ * spine SVG as an XHTML page and empties spine pages of any other type.
  */
+import type { Book } from "foliate-js/epub.js";
 import { InertHtml } from "./inert-html";
 
 const XHTML = "http://www.w3.org/1999/xhtml";
+const XHTML_TYPE = "application/xhtml+xml";
+const HTML_TYPE = "text/html";
+const SVG_TYPE = "image/svg+xml";
 
 /**
  * Pictures, styles, fonts and media only from the book itself: the reader hands each document
@@ -106,11 +114,36 @@ function cleanElement(element: Element) {
   if (unwrapped.has(name)) element.replaceWith(...element.childNodes);
 }
 
-/** A document that shows nothing, for markup that would not parse. */
+/** A document that shows nothing, for markup that would not parse or a page never shown. */
 const empty = (type: string) =>
-  type === "text/html"
+  type === HTML_TYPE
     ? `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${policy}"></head><body></body></html>`
     : `<html xmlns="${XHTML}"><head><meta http-equiv="Content-Security-Policy" content="${policy}"/></head><body/></html>`;
+
+/**
+ * An XHTML page holding `root`, an XHTML document's root that is not XHTML's `html`, such as a
+ * spine SVG's: only an `html` page's head can carry the policy. A picture's `viewBox` becomes
+ * the page's viewport, which fixed layouts size it by.
+ */
+function pageOf(root: Element) {
+  const page = document.implementation.createDocument(XHTML, "html", null);
+  const head = page.createElementNS(XHTML, "head");
+  const body = page.createElementNS(XHTML, "body");
+  const [, , width, height] =
+    root
+      .getAttribute("viewBox")
+      ?.trim()
+      .split(/[\s,]+/) ?? [];
+  if (width && height) {
+    const viewport = page.createElementNS(XHTML, "meta");
+    viewport.setAttribute("name", "viewport");
+    viewport.setAttribute("content", `width=${width}, height=${height}`);
+    head.append(viewport);
+  }
+  body.append(page.importNode(root, true));
+  page.documentElement.append(head, body);
+  return page;
+}
 
 /**
  * `source`, a document of media type `type` (XHTML, HTML or SVG) as the reader prepared it,
@@ -119,12 +152,10 @@ const empty = (type: string) =>
 function clean(source: string, type: string) {
   const parsed = new DOMParser().parseFromString(
     source,
-    type === "text/html" || type === "image/svg+xml"
-      ? type
-      : "application/xhtml+xml",
+    type === HTML_TYPE || type === SVG_TYPE ? type : XHTML_TYPE,
   );
   if (parsed.querySelector("parsererror") || !parsed.documentElement)
-    return type === "image/svg+xml"
+    return type === SVG_TYPE
       ? "<svg xmlns='http://www.w3.org/2000/svg'/>"
       : empty(type);
   // Processing instructions can name style sheets from anywhere.
@@ -132,31 +163,65 @@ function clean(source: string, type: string) {
     if (node.nodeType === Node.PROCESSING_INSTRUCTION_NODE) node.remove();
   for (const element of [...parsed.getElementsByTagName("*")])
     if (element.isConnected) cleanElement(element);
-  if (type === "image/svg+xml")
-    return new XMLSerializer().serializeToString(parsed);
-  const root = parsed.documentElement;
-  let head = parsed.head ?? root.querySelector("head");
+  if (type === SVG_TYPE) return new XMLSerializer().serializeToString(parsed);
+  const page =
+    parsed.documentElement.localName === "html" &&
+    parsed.documentElement.namespaceURI === XHTML
+      ? parsed
+      : pageOf(parsed.documentElement);
+  const root = page.documentElement;
+  let head = page.head ?? root.querySelector("head");
   if (!head) {
-    head = parsed.createElementNS(XHTML, "head");
+    head = page.createElementNS(XHTML, "head");
     root.prepend(head);
   }
-  const meta = parsed.createElementNS(XHTML, "meta");
+  const meta = page.createElementNS(XHTML, "meta");
   meta.setAttribute("http-equiv", "Content-Security-Policy");
   meta.setAttribute("content", policy);
   head.prepend(meta);
-  return new XMLSerializer().serializeToString(parsed);
+  return new XMLSerializer().serializeToString(page);
 }
 
+/** A media type as Foliate compares it: lower case, without parameters such as `charset`. */
+const mediaType = (type: string) =>
+  (type.split(";", 1)[0] ?? "").trim().toLowerCase();
+
 /** The resources the reader cleans: the book's pages, SVG pictures and style sheets. */
-const cleaned = new Set([
-  "application/xhtml+xml",
-  "text/html",
-  "image/svg+xml",
-  "text/css",
-]);
+const cleaned = new Set([XHTML_TYPE, HTML_TYPE, SVG_TYPE, "text/css"]);
+
+/**
+ * Makes `book`'s manifest safe to load, before any page shows: each item's media type
+ * normalized, so Foliate sends every page, picture and style sheet through cleaning; a spine
+ * SVG shown as an XHTML page, so it carries the policy; and a spine page of any other type
+ * loaded as XHTML too, to be emptied. Returns the addresses of those emptied pages.
+ */
+function prepare(book: Book): ReadonlySet<string> {
+  const { manifest, spine } = book.resources;
+  for (const item of manifest) item.mediaType = mediaType(item.mediaType);
+  const emptied = new Set<string>();
+  for (const { idref } of spine) {
+    const item = book.resources.getItemByID(idref);
+    if (!item || item.mediaType === XHTML_TYPE || item.mediaType === HTML_TYPE)
+      continue;
+    if (item.mediaType !== SVG_TYPE) emptied.add(item.href);
+    item.mediaType = XHTML_TYPE;
+  }
+  return emptied;
+}
 
 /** A resource of type `type` the reader is about to show, cleaned. */
 const transform = (text: string, type: string) =>
   type === "text/css" ? cleanCss(text) : clean(text, type);
 
-export const BookMarkup = { policy, clean, cleaned, transform } as const;
+/** What an emptied page shows instead of what the book holds there: nothing, with the policy. */
+const blank = empty(XHTML_TYPE);
+
+export const BookMarkup = {
+  policy,
+  blank,
+  clean,
+  cleaned,
+  mediaType,
+  prepare,
+  transform,
+} as const;

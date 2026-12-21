@@ -37,8 +37,16 @@ declare module "foliate-js/epub.js" {
     type: string;
     readonly name: string;
   };
+  /** A manifest item; the loader reads its media type each time it loads the item. */
+  export type ManifestItem = { id: string; href: string; mediaType: string };
+  export type Resources = {
+    manifest: ManifestItem[];
+    spine: { idref: string }[];
+    getItemByID(id: string): ManifestItem | undefined;
+  };
   export type Book = {
     toc?: TocItem[];
+    resources: Resources;
     transformTarget: EventTarget;
     getCover(): Promise<Blob | null>;
     destroy(): void;

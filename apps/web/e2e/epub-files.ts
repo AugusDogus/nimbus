@@ -15,7 +15,7 @@ const prose = (chapter: number) =>
       `<p>Paragraph ${index + 1} of chapter ${chapter}. The river ran slowly past the mill, and the boats waited at the landing for the morning tide to lift them clear of the mud.</p>`,
   ).join("\n");
 
-const chapterPage = (title: string, body: string) =>
+export const chapterPage = (title: string, body: string) =>
   `<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
 <head><title>${escape(title)}</title></head>
@@ -33,6 +33,16 @@ export type EpubFixture = {
   firstChapter?: string;
   /** Entries added to the book as they are. */
   extra?: Zippable;
+  /** Pages after the chapters, each with the media type its manifest item declares. */
+  pages?: readonly BookPage[];
+};
+
+/** A page of the spine, at `href` within `OEBPS/`, listed in the contents as `title`. */
+export type BookPage = {
+  title: string;
+  href: string;
+  type: string;
+  content: string;
 };
 
 /**
@@ -46,6 +56,7 @@ export async function epub({
   chapters = 3,
   firstChapter = "",
   extra = {},
+  pages = [],
 }: EpubFixture = {}) {
   const png = await sharp({
     create: { width: 300, height: 450, channels: 3, background: coverColour },
@@ -66,9 +77,11 @@ ${cover === "epub2" ? '<meta name="cover" content="cover-picture"/>' : ""}
 <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
 <item id="cover-picture" href="images/cover.png" media-type="image/png"${cover === "epub3" ? ' properties="cover-image"' : ""}/>
 ${names.map((n) => `<item id="c${n}" href="text/chapter-${n}.xhtml" media-type="application/xhtml+xml"/>`).join("\n")}
+${pages.map((page, index) => `<item id="p${index}" href="${page.href}" media-type="${page.type}"/>`).join("\n")}
 </manifest>
 <spine>
 ${names.map((n) => `<itemref idref="c${n}"/>`).join("\n")}
+${pages.map((_, index) => `<itemref idref="p${index}"/>`).join("\n")}
 </spine>
 </package>`;
   const nav = `<?xml version="1.0" encoding="UTF-8"?>
@@ -76,6 +89,7 @@ ${names.map((n) => `<itemref idref="c${n}"/>`).join("\n")}
 <head><title>Contents</title></head>
 <body><nav epub:type="toc"><ol>
 ${names.map((n) => `<li><a href="text/chapter-${n}.xhtml">Chapter ${n}</a></li>`).join("\n")}
+${pages.map((page) => `<li><a href="${page.href}">${escape(page.title)}</a></li>`).join("\n")}
 </ol></nav></body></html>`;
   const files: Zippable = {
     // First and stored, as the format asks.
@@ -94,6 +108,9 @@ ${names.map((n) => `<li><a href="text/chapter-${n}.xhtml">Chapter ${n}</a></li>`
           chapterPage(`Chapter ${n}`, (n === 1 ? firstChapter : "") + prose(n)),
         ),
       ]),
+    ),
+    ...Object.fromEntries(
+      pages.map((page) => [`OEBPS/${page.href}`, strToU8(page.content)]),
     ),
     ...extra,
   };

@@ -9,7 +9,7 @@ import {
   type Page,
 } from "@playwright/test";
 import type { Zippable } from "fflate";
-import { epub } from "./epub-files";
+import { chapterPage, epub } from "./epub-files";
 import { client, test } from "./helpers";
 import { dataRoot } from "./pdf-files";
 
@@ -370,4 +370,88 @@ test("a book's scripts, handlers, forms, frames and outside addresses never run 
   expect(sandboxes.every((sandbox) => sandbox === "allow-same-origin")).toBe(
     true,
   );
+});
+
+test("every page the book declares is cleaned and given the book's policy, whatever its type", async ({
+  page,
+  context,
+}) => {
+  const remote = "http://remote.nimbus.test";
+  const hostile = `<script>parent.document.body.dataset.bookScript = "ran";</script><img src="${remote}/typed.png" alt="Remote picture"/>`;
+  const { folder } = await shelf(context, {
+    "Typed.epub": await epub({
+      chapters: 1,
+      pages: [
+        {
+          title: "Typed chapter",
+          href: "text/typed.xhtml",
+          type: "Application/XHTML+xml; charset=utf-8",
+          content: chapterPage("Typed chapter", `<p>Typed text</p>${hostile}`),
+        },
+        {
+          title: "Picture chapter",
+          href: "text/picture.svg",
+          type: "image/svg+xml",
+          content: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200"><text x="10" y="50">Picture text</text><image href="${remote}/svg.png" width="10" height="10"/></svg>`,
+        },
+        {
+          title: "Raw chapter",
+          href: "text/raw.xml",
+          type: "application/xml",
+          content: chapterPage("Raw chapter", `<p>Raw text</p>${hostile}`),
+        },
+      ],
+    }),
+  });
+  const reached: string[] = [];
+  await context.route(`${remote}/**`, async (route) => {
+    reached.push(route.request().url());
+    await route.fulfill({ status: 204 });
+  });
+  const preview = await open(page, folder, "Typed.epub");
+  await preview.getByRole("button", { name: "Start reading" }).click();
+  const reader = preview.getByRole("region", { name: "Reading Typed.epub" });
+  await bookFrame(page, "Paragraph 1 of chapter 1");
+  const chapter = async (title: string) => {
+    await page
+      .getByRole("button", { name: "Contents", exact: true })
+      .first()
+      .click();
+    await page.getByRole("button", { name: title, exact: true }).click();
+    await expect(reader.getByText(title, { exact: true })).toBeVisible();
+  };
+  const policyOf = (frame: Frame) =>
+    frame
+      .locator('meta[http-equiv="Content-Security-Policy"]')
+      .getAttribute("content");
+
+  await chapter("Typed chapter");
+  const typed = await bookFrame(page, "Typed text");
+  await expect(typed.locator("script")).toHaveCount(0);
+  await expect(typed.locator("img[src^='http']")).toHaveCount(0);
+  expect(await policyOf(typed)).toContain("script-src 'none'");
+
+  await chapter("Picture chapter");
+  const picture = await bookFrame(page, "Picture text");
+  expect(await policyOf(picture)).toContain("img-src blob: data:");
+  await expect(picture.locator(`image[href^='http']`)).toHaveCount(0);
+
+  // A page of a type the reader does not show as a page shows nothing, not its raw bytes.
+  await chapter("Raw chapter");
+  await page.waitForTimeout(500);
+  for (const frame of page.frames()) {
+    if (!frame.url().startsWith("blob:")) continue;
+    const shown = await (
+      await frame.frameElement()
+    ).evaluate((node) =>
+      node instanceof HTMLIFrameElement
+        ? (node.contentDocument?.documentElement?.textContent ?? "")
+        : "",
+    );
+    expect(shown).not.toContain("Raw text");
+  }
+  expect(
+    await page.evaluate(() => document.body.dataset.bookScript),
+  ).toBeUndefined();
+  expect(reached).toEqual([]);
 });

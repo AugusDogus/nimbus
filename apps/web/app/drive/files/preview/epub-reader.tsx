@@ -203,6 +203,7 @@ export default function EpubReader(props: EpubReaderProps) {
     let reader: View | null = null;
     let cover: string | null = null;
     latest.current.onState({ kind: "opening" });
+    let emptied: ReadonlySet<string> = new Set();
     const clean = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
       const detail: unknown = event.detail;
@@ -211,15 +212,19 @@ export default function EpubReader(props: EpubReaderProps) {
         detail === null ||
         !("type" in detail) ||
         typeof detail.type !== "string" ||
-        !BookMarkup.cleaned.has(detail.type) ||
+        !("name" in detail) ||
+        typeof detail.name !== "string" ||
         !("data" in detail)
       )
         return;
-      const type = detail.type;
-      const data = Promise.resolve(detail.data).then((text) =>
-        typeof text === "string" ? BookMarkup.transform(text, type) : "",
-      );
-      Object.assign(detail, { data });
+      const type = BookMarkup.mediaType(detail.type);
+      if (!BookMarkup.cleaned.has(type)) return;
+      const data = emptied.has(detail.name)
+        ? Promise.resolve(BookMarkup.blank)
+        : Promise.resolve(detail.data).then((text) =>
+            typeof text === "string" ? BookMarkup.transform(text, type) : "",
+          );
+      Object.assign(detail, { data, type });
     };
     const onRelocate = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
@@ -263,6 +268,7 @@ export default function EpubReader(props: EpubReaderProps) {
       if (closed) return;
       book = await new EPUB(archive).init();
       if (closed) return;
+      emptied = BookMarkup.prepare(book);
       book.transformTarget.addEventListener("data", clean);
       const created = document.createElement("foliate-view");
       if (!(created instanceof View))
