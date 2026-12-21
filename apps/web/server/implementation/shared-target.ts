@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import type { Share } from "@nimbus/api/drive-store";
-import { DriveRefusal, resolve } from "@nimbus/api/drive-runtime";
+import { Drive, DriveRefusal, resolve } from "@nimbus/api/drive-runtime";
 import type { LinkTargets } from "@nimbus/api/link-targets";
 import { isWithinPath } from "@nimbus/api/safe-path";
 import { SharedPaths } from "../shared-paths";
@@ -26,8 +26,10 @@ export const resolveChild = Effect.fn("SharedTarget.resolveChild")(function* (
     target = SharedPaths.named(share, open, name);
   }
   if (target === undefined) return yield* outside();
-  const entry = yield* resolve([target, rest].filter(Boolean).join("/"));
-  if (!isWithinPath(target, entry.relative)) return yield* outside();
+  const drive = yield* Drive;
+  const located = yield* drive.locate([target, rest].filter(Boolean).join("/"));
+  if (!isWithinPath(target, located.relative)) return yield* outside();
+  const entry = yield* resolve(located.relative);
   return { kind: "entry", target: entry, within: target } as const;
 });
 

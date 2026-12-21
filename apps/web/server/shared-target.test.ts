@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { accessFor, getAccess } from "@nimbus/api/access";
@@ -211,4 +211,20 @@ test("items of one link that share a name each open under a name of their own", 
   await expect(
     sharedTarget(twins, linkTargets("two/report.pdf"), creator, "report.pdf"),
   ).rejects.toThrow("outside the shared folder");
+});
+
+test("a path outside a link's item is refused before the disk is read, so it reveals no link on the way", async () => {
+  await symlink(path.join(root, "secret.txt"), path.join(root, "a/shortcut"));
+  await symlink(path.join(root, "a"), path.join(root, "a/b/inner"));
+  const creator = await owner();
+  const open = (child: string) =>
+    sharedTarget(items, items.targets, creator, child);
+  for (const child of [
+    "b/../shortcut",
+    "b/../shortcut/x",
+    "notes.txt/../shortcut",
+  ])
+    await expect(open(child)).rejects.toThrow("outside the shared folder");
+  // Inside the item, a symbolic link is still refused.
+  await expect(open("b/inner/notes.txt")).rejects.toThrow(/symbolic link/i);
 });
