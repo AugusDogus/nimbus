@@ -3,9 +3,12 @@ import { BookMarkup, type BookLinks } from "./book-markup";
 
 const epub: BookLinks = {
   kind: "epub",
-  manifest: new Set([
+  pages: new Set([
     "OEBPS/text/chapter-1.xhtml",
     "OEBPS/text/chapter-2.xhtml",
+    "OEBPS/text/part0003,split_001.xhtml",
+    "OEBPS/text/part%2C4.xhtml",
+    "OEBPS/text/chapter 5.xhtml",
   ]),
 };
 const kindle: BookLinks = { kind: "kindle" };
@@ -20,6 +23,28 @@ describe("BookMarkup.destination", () => {
     expect(of("chapter-2.xhtml#part")).toBe("keep");
     expect(of("../text/chapter-2.xhtml")).toBe("keep");
     expect(of("  chapter-2.xhtml ")).toBe("keep");
+  });
+
+  test("keeps encoded characters in page names as Foliate decodes them, such as Calibre's commas", () => {
+    expect(of("part0003%2csplit_001.xhtml#c1")).toBe("keep");
+    expect(of("part%2C4.xhtml")).toBe("keep");
+    expect(of("chapter%205.xhtml")).toBe("keep");
+    expect(of("chapter-2.xhtml?page=2#part")).toBe("keep");
+  });
+
+  test("keeps no resource that is not a page, nor an absolute address naming the book's own", () => {
+    for (const href of [
+      "../images/cover.jpg",
+      "../styles/book.css",
+      "https://book.invalid/OEBPS/text/chapter-2.xhtml",
+      "https://invalid.invalid/OEBPS/text/chapter-2.xhtml",
+      "//invalid.invalid/OEBPS/text/chapter-2.xhtml",
+      "\\\\invalid.invalid/OEBPS/text/chapter-2.xhtml",
+      "/\\invalid.invalid/OEBPS/text/chapter-2.xhtml",
+      "OEBPS:text/chapter-2.xhtml",
+      "chapter%E0.xhtml",
+    ])
+      expect(of(href)).toBe("inert");
   });
 
   test("makes every other address inert, written as it is", () => {

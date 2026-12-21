@@ -77,12 +77,13 @@ const droppedAttributes = new Set([
 const loadedAddresses = new Set(["src", "poster", "data", "background"]);
 
 /**
- * How a book's links within it are written: an EPUB's are relative addresses of the pages its
- * `manifest` lists; a Kindle book's name a position (`kindle:pos:`) or, in MOBI 6, a byte
- * offset (`filepos:`), which Foliate resolves itself and which no browser can fetch.
+ * How a book's links within it are written: an EPUB's are relative addresses of its `pages`,
+ * the manifest addresses of its spine; a Kindle book's name a position (`kindle:pos:`) or, in
+ * MOBI 6, a byte offset (`filepos:`), which Foliate resolves itself and which no browser can
+ * fetch.
  */
 export type BookLinks =
-  | { kind: "epub"; manifest: ReadonlySet<string> }
+  | { kind: "epub"; pages: ReadonlySet<string> }
   | { kind: "kindle" };
 const kindlePosition =
   /^(?:kindle:pos:fid:[0-9a-v]+:off:[0-9a-v]+|filepos:\d+)$/i;
@@ -93,13 +94,35 @@ const local = /^\s*(?:blob:|data:)/i;
  * others from its ends, so the text checked would not be the address followed.
  */
 const control = /[\u0000-\u001f\u007f]/;
-/** A base no address of the book's can leave unless it names another origin. */
-const bookRoot = "https://book.invalid/";
+/** An address naming a scheme or an authority, which Foliate would not resolve in the book. */
+const absolute = /^(?:[a-z][a-z\d+.-]*:|[/\\]{2})/i;
+/** The base Foliate resolves a page's addresses against (epub.js `resolveURL`). */
+const foliateRoot = "https://invalid.invalid/";
+
+/**
+ * The manifest address Foliate navigates to for `href` in the page at `base`, as its epub.js
+ * `resolveURL` and `EPUB.resolveHref` find it, or null when it would find none.
+ */
+function pagePath(href: string, base: string) {
+  if (base.includes(":") && !base.startsWith("OEBPS")) return null;
+  try {
+    // Foliate's own repair for the first comma Calibre escapes.
+    const url = new URL(href.replace(/%2c/, ","), foliateRoot + base);
+    url.search = "";
+    if (!url.href.startsWith(foliateRoot)) return null;
+    const [path = ""] = decodeURI(url.href.slice(foliateRoot.length)).split(
+      "#",
+    );
+    return decodeURI(path);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Where a link written `href`, in the book's document at `base`, may go: `keep` for a fragment,
- * one of an EPUB's own pages as Foliate resolves it, or a Kindle position in its own form;
- * `drop` for an address of the reader's own resources; `inert`, kept only as text, otherwise.
+ * one of an EPUB's pages as Foliate resolves it, or a Kindle position in its own form; `drop`
+ * for an address of the reader's own resources; `inert`, kept only as text, otherwise.
  */
 function destination(
   href: string,
@@ -112,15 +135,9 @@ function destination(
   if (written.startsWith("#")) return "keep";
   if (links.kind === "kindle")
     return kindlePosition.test(written) ? "keep" : "inert";
-  try {
-    const resolved = new URL(written, bookRoot + base);
-    return resolved.origin === new URL(bookRoot).origin &&
-      links.manifest.has(decodeURI(resolved.pathname.slice(1)))
-      ? "keep"
-      : "inert";
-  } catch {
-    return "inert";
-  }
+  if (absolute.test(written)) return "inert";
+  const path = pagePath(written, base);
+  return path !== null && links.pages.has(path) ? "keep" : "inert";
 }
 
 /** The book's CSS, keeping only addresses of its own resources. */
@@ -197,7 +214,7 @@ function pageOf(root: Element) {
   return page;
 }
 
-const noLinks: BookLinks = { kind: "epub", manifest: new Set() };
+const noLinks: BookLinks = { kind: "epub", pages: new Set() };
 
 /**
  * `source`, a document of media type `type` (XHTML, HTML or SVG) at `base` in the book, as the

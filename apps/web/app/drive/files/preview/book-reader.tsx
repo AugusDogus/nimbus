@@ -149,10 +149,13 @@ async function fetchBook(
         decode: async () => {
           const book = await new EPUB(archive).init();
           const emptied = BookMarkup.prepare(book);
-          const manifest = new Set(
-            book.resources.manifest.map((item) => item.href),
+          const { resources } = book;
+          const pages = new Set(
+            resources.spine.flatMap(
+              ({ idref }) => resources.getItemByID(idref)?.href ?? [],
+            ),
           );
-          return { book, emptied, links: { kind: "epub", manifest } };
+          return { book, emptied, links: { kind: "epub", pages } };
         },
         close: () => archive.close(),
       },
