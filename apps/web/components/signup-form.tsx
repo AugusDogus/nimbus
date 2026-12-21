@@ -75,7 +75,7 @@ export function SignupForm({
         setError(getErrorMessage(result.error));
         return;
       }
-      setSuccess("Account created. Signing you in...");
+      setSuccess("Account created.");
       const signInResult = await signIn.email({ email, password });
       if (signInResult?.error) {
         setError(getErrorMessage(signInResult.error));
@@ -184,7 +184,11 @@ export function SignupForm({
                 </FieldDescription>
               </Field>
               <Field>
-                <Button type="submit" disabled={isDisabled}>
+                <Button
+                  type="submit"
+                  disabled={isDisabled}
+                  loading={isSubmitting}
+                >
                   Create account
                 </Button>
                 {error ? (
