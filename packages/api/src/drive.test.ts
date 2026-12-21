@@ -902,9 +902,11 @@ describe("drive workflows", () => {
           // Another writer sets a password after each time this edit reads the link.
           async shareById(id: string) {
             const share = await memory.store.shareById(id);
-            const read = share && { ...share };
-            if (share) share.passwordHash = `newer-hash-${++reads}`;
-            return read;
+            const stored = [...memory.shares.values()].find(
+              (entry) => entry.id === id,
+            );
+            if (stored) stored.passwordHash = `newer-hash-${++reads}`;
+            return share;
           },
         },
         preferences: {

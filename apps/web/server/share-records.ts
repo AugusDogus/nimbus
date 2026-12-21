@@ -1,15 +1,16 @@
-import { and, eq, inArray, notExists } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, notExists, or } from "drizzle-orm";
 import { z } from "zod";
 import {
   shareModeSchema,
   type Share,
   type ShareRef,
 } from "@nimbus/api/drive-store";
+import { FileVersions } from "@nimbus/api/file-versions";
 import { LinkTargets } from "@nimbus/api/link-targets";
 import type { Database } from "./db";
 import type { Transaction } from "./db/group-commit";
 import { atOrUnder, relocated } from "./db/path-prefix";
-import { shares, shareTargets } from "./db/schema";
+import { shares, shareTargets, trash } from "./db/schema";
 
 type ShareRow = typeof shares.$inferSelect;
 type TargetRow = typeof shareTargets.$inferSelect;
@@ -19,6 +20,22 @@ type Reader = Pick<Database, "select" | "selectDistinct">;
 /** Ids per query, well below SQLite's bound-parameter limit. */
 const batch = 500;
 
+/**
+ * Where targets in trash are kept: under their item's trash location, like its history, so they
+ * never match a live path and return when it is restored.
+ */
+const inTrash = FileVersions.trashLocation("");
+const isLive = (path: string) => !path.startsWith(inTrash);
+/** Every descendant of ".nimbus/trash" sorts in [".nimbus/trash/", ".nimbus/trash0"). */
+const trashedTargets = and(
+  gte(shareTargets.path, inTrash),
+  lt(shareTargets.path, `${inTrash.slice(0, -1)}0`),
+);
+const liveTargets = or(
+  lt(shareTargets.path, inTrash),
+  gte(shareTargets.path, `${inTrash.slice(0, -1)}0`),
+);
+
 function targetsOf(reader: Reader, ids: readonly string[]) {
   const found = new Map<string, string[]>();
   for (let start = 0; start < ids.length; start += batch)
@@ -27,13 +44,14 @@ function targetsOf(reader: Reader, ids: readonly string[]) {
       .from(shareTargets)
       .where(inArray(shareTargets.shareId, ids.slice(start, start + batch)))
       .all())
-      found.set(row.shareId, [...(found.get(row.shareId) ?? []), row.path]);
+      if (isLive(row.path))
+        found.set(row.shareId, [...(found.get(row.shareId) ?? []), row.path]);
   return found;
 }
 
 /**
- * `rows` as links, with their targets. A row without targets is never left by the store's own
- * writes; one found anyway opens nothing, so it is left out like a missing link.
+ * `rows` as links, with their live targets. A link whose items are all in trash opens nothing
+ * until one is restored, so it is left out like a missing link.
  */
 function withTargets(reader: Reader, rows: readonly ShareRow[]): Share[] {
   const found = targetsOf(
@@ -46,7 +64,7 @@ function withTargets(reader: Reader, rows: readonly ShareRow[]): Share[] {
   });
 }
 
-/** Delete the links among `ids` with no target left, returning their rows. */
+/** Delete the links among `ids` with no target left, live or in trash, returning their rows. */
 function dropEmptied(tx: Transaction, ids: readonly string[]): ShareRow[] {
   if (ids.length === 0) return [];
   const emptied = tx
@@ -92,25 +110,28 @@ function removeUnder(tx: Transaction, path: string) {
 }
 
 /**
- * Links detached with a trashed item: the targets under it, and the links left with no other
- * target, whole. Rows written before links had several targets carry their one path on the link
- * and no targets.
+ * Links detached with a trashed item by earlier releases, which kept them on its trash record: the
+ * targets under it, and the links left with no other target, whole. Rows written before links had
+ * several targets carry their one path on the link and no targets. Targets trashed now stay in
+ * their link, under the item's trash location.
  */
 const detachedSchema = {
-  shares: z.array(
-    z.object({
-      id: z.string(),
-      token: z.string(),
-      path: z.string().optional(),
-      createdBy: z.string(),
-      createdAt: z.number(),
-      expiresAt: z.number().nullable(),
-      passwordHash: z.string().nullable(),
-      downloadCount: z.number(),
-      maxDownloads: z.number().nullable(),
-      mode: shareModeSchema,
-    }),
-  ),
+  shares: z
+    .array(
+      z.object({
+        id: z.string(),
+        token: z.string(),
+        path: z.string().optional(),
+        createdBy: z.string(),
+        createdAt: z.number(),
+        expiresAt: z.number().nullable(),
+        passwordHash: z.string().nullable(),
+        downloadCount: z.number(),
+        maxDownloads: z.number().nullable(),
+        mode: shareModeSchema,
+      }),
+    )
+    .default([]),
   shareTargets: z
     .array(z.object({ shareId: z.string(), path: z.string() }))
     .default([]),
@@ -122,9 +143,10 @@ type Detached = {
 
 /**
  * Public link records, one row per link and one per target, kept by the drive store. Targets
- * follow their item by the rules grants do: rewritten on rename and move, detached with the trash
- * record and restored with it, dropped on permanent deletion. A link goes with its last target.
- * Functions taking a transaction join the caller's.
+ * follow their item: rewritten on rename and move, kept under its trash location while it is in
+ * trash and returned when it is restored, dropped on permanent deletion. A link goes with its last
+ * target, live or in trash, and opens nothing while all of them are in trash. Functions taking a
+ * transaction join the caller's.
  */
 export const ShareRecords = {
   detachedSchema,
@@ -185,20 +207,71 @@ export const ShareRecords = {
     reader
       .selectDistinct({ path: shareTargets.path })
       .from(shareTargets)
+      .where(liveTargets)
       .all()
       .map((row) => row.path),
-  /** Delete and return what is at or under `path`, for its trash record. */
-  detach(tx: Transaction, path: string): Detached {
-    const removed = removeUnder(tx, path);
-    return { shares: removed.shares, shareTargets: removed.targets };
+  /**
+   * The targets of each of the links `ids` that are in trash, where each was when trashed, in
+   * path order. Links with none are absent.
+   */
+  trashed(reader: Reader, ids: readonly string[]): Map<string, string[]> {
+    const rows: { shareId: string; trashId: string; rest: string }[] = [];
+    for (let start = 0; start < ids.length; start += batch)
+      for (const row of reader
+        .select()
+        .from(shareTargets)
+        .where(
+          and(
+            inArray(shareTargets.shareId, ids.slice(start, start + batch)),
+            trashedTargets,
+          ),
+        )
+        .all()) {
+        const [trashId = "", ...rest] = row.path
+          .slice(inTrash.length)
+          .split("/");
+        rows.push({ shareId: row.shareId, trashId, rest: rest.join("/") });
+      }
+    const items = new Map<string, string>();
+    const trashIds = [...new Set(rows.map((row) => row.trashId))];
+    for (let start = 0; start < trashIds.length; start += batch)
+      for (const item of reader
+        .select({ id: trash.id, path: trash.path })
+        .from(trash)
+        .where(inArray(trash.id, trashIds.slice(start, start + batch)))
+        .all())
+        items.set(item.id, item.path);
+    const found = new Map<string, string[]>();
+    for (const row of rows) {
+      const item = items.get(row.trashId);
+      if (item === undefined) continue;
+      found.set(row.shareId, [
+        ...(found.get(row.shareId) ?? []),
+        [item, row.rest].filter(Boolean).join("/"),
+      ]);
+    }
+    for (const paths of found.values()) paths.sort();
+    return found;
+  },
+  /** Keep the targets at or under `path` under the trash location of `trashId`, its item's. */
+  trash(tx: Transaction, path: string, trashId: string) {
+    ShareRecords.relocate(tx, path, FileVersions.trashLocation(trashId));
+  },
+  /** Return the targets kept with `trashId` to `path`, where its item is restored. */
+  restore(tx: Transaction, trashId: string, path: string) {
+    ShareRecords.relocate(tx, FileVersions.trashLocation(trashId), path);
+  },
+  /** Drop the targets kept with `trashId`, its item deleted for good, and links left with none. */
+  purge(tx: Transaction, trashId: string) {
+    removeUnder(tx, FileVersions.trashLocation(trashId));
   },
   /** Delete what is at or under the vacant `path`, left by content removed outside Nimbus. */
   claim(tx: Transaction, path: string) {
     removeUnder(tx, path);
   },
   /**
-   * Reinsert what `detach` took: the links of accounts still here, then each target whose link
-   * is live now, restored or never detached.
+   * Reinsert what an earlier release detached onto a trash record: the links of accounts still
+   * here, then each target whose link is live now, restored or never detached.
    */
   reattach(
     tx: Transaction,

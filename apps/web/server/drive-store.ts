@@ -148,12 +148,16 @@ const trashColumns = {
   expiresAt: trash.expiresAt,
 };
 
-/** Delete and return every link target, file request, grant, bookmark, and dead property at or under a path. */
+/**
+ * Delete and return every file request, grant, bookmark, and dead property at or under a path.
+ * Link targets are not detached: see `ShareRecords`.
+ */
 function detach(tx: Transaction, path: string): DetachedAccess {
   const detached = {
     fileRequests: FileRequestRecords.detach(tx, path),
     grants: tx.select().from(grants).where(atOrUnder(grants.path, path)).all(),
-    ...ShareRecords.detach(tx, path),
+    shares: [],
+    shareTargets: [],
     bookmarks: tx
       .select()
       .from(bookmarks)
@@ -389,6 +393,9 @@ export function createDriveStore(database: Database): DriveStore {
     async listShares(userId) {
       return ShareRecords.byCreator(database, userId);
     },
+    async trashedLinkTargets(ids) {
+      return ShareRecords.trashed(database, ids);
+    },
     async updateShare(link, { password, ...settings }) {
       return database.transaction((tx) => {
         const found = ShareRecords.matching(tx, link);
@@ -487,6 +494,7 @@ export function createDriveStore(database: Database): DriveStore {
     async addTrash(item) {
       await FileActivityStore.withQueued(database, (tx) => {
         const detached = detach(tx, item.path);
+        ShareRecords.trash(tx, item.path, item.id);
         tx.insert(trash)
           .values({ ...item, detachedAccess: JSON.stringify(detached) })
           .run();
@@ -557,6 +565,8 @@ export function createDriveStore(database: Database): DriveStore {
           );
         // Records now at the vacant path were left by content removed outside Nimbus.
         detach(tx, item.path);
+        ShareRecords.claim(tx, item.path);
+        ShareRecords.restore(tx, item.id, item.path);
         relocateVersions(tx, FileVersions.trashLocation(item.id), item.path);
         FileActivityStore.relocate(
           tx,
@@ -595,6 +605,7 @@ export function createDriveStore(database: Database): DriveStore {
     async removeTrash(id) {
       await group.run((tx) => {
         tx.delete(trash).where(eq(trash.id, id)).run();
+        ShareRecords.purge(tx, id);
         // The item is gone for good, and its history with it.
         FileActivityStore.drop(tx, FileVersions.trashLocation(id));
       });
@@ -746,6 +757,7 @@ export function createDriveStore(database: Database): DriveStore {
         if (settles !== undefined)
           tx.delete(pendingChanges).where(eq(pendingChanges.id, settles)).run();
         detach(tx, to);
+        ShareRecords.claim(tx, to);
         relocateVersions(tx, from, to);
         FileActivityStore.relocate(tx, from, to);
         ShareRecords.relocate(tx, from, to);

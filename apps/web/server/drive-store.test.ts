@@ -870,17 +870,52 @@ test("a link to several items follows each through moves and trash, and goes wit
   expect((await store.sharingAt(["b.txt"])).links).toEqual([]);
   await trash("trash-moved", "moved");
   await trash("trash-c", "c");
-  // Its last target in trash, the link waits there whole.
+  // Every item in trash, the link keeps them all but opens nothing.
   expect(await store.getShare("token-items")).toBeNull();
   expect(await store.listShares("owner")).toEqual([]);
+  expect((await store.sharedPaths()).links).toEqual([]);
+  expect(await store.trashedLinkTargets(["items"])).toEqual(
+    new Map([["items", ["b.txt", "c", "moved/a"]]]),
+  );
 
+  // Restored in any order, each item returns to the link.
   await store.restoreTrash("trash-b");
-  // Its other items still in trash, the item restored first waits for the link to return.
-  expect(await store.getShare("token-items")).toBeNull();
+  expect(await targets()).toEqual(["b.txt"]);
   await store.restoreTrash("trash-c");
-  expect(await targets()).toEqual(["c"]);
+  expect(await targets()).toEqual(["b.txt", "c"]);
   await store.restoreTrash("trash-moved");
-  expect(await targets()).toEqual(["c", "moved/a"]);
+  expect(await targets()).toEqual(["b.txt", "c", "moved/a"]);
+  expect(await store.trashedLinkTargets(["items"])).toEqual(new Map());
+});
+
+test("purging an item in trash removes only its place in a link, and the link with its last", async () => {
+  await store.createShare(share("items", "a", "b"));
+  const trash = (id: string, path: string) =>
+    store.addTrash({
+      id,
+      path,
+      deletedBy: "owner",
+      deletedAt: 1,
+      expiresAt: 2,
+    });
+  await trash("trash-a", "a");
+  await store.removeTrash("trash-a");
+  expect([...((await store.getShare("token-items"))?.targets ?? [])]).toEqual([
+    "b",
+  ]);
+  await trash("trash-b", "b");
+  expect(await store.trashedLinkTargets(["items"])).toEqual(
+    new Map([["items", ["b"]]]),
+  );
+  await store.removeTrash("trash-b");
+  expect(await store.trashedLinkTargets(["items"])).toEqual(new Map());
+  await store.restoreTrash("trash-b");
+  expect(await store.getShare("token-items")).toBeNull();
+  expect(
+    client
+      .query<{ n: number }, []>("SELECT count(*) AS n FROM nimbus_share")
+      .get()?.n,
+  ).toBe(0);
 });
 
 test("a link loses only the items claimed at a vacant path, and is removed with its last", async () => {
@@ -938,8 +973,12 @@ test("trash rows saved when a link had one path restore it with that target", as
     deletedAt: 1,
     expiresAt: 2,
   });
+  // Earlier releases kept a trashed item's link whole on its trash record.
+  const { targets: _targets, ...legacy } = share("legacy", "legacy");
+  client.run("DELETE FROM nimbus_share WHERE id = 'legacy'");
   client.run(
-    `UPDATE nimbus_trash SET detached_access = json_remove(json_set(detached_access, '$.shares[0].path', 'legacy'), '$.shareTargets') WHERE id = 'trash-legacy'`,
+    `UPDATE nimbus_trash SET detached_access = json_remove(json_set(detached_access, '$.shares', json(?)), '$.shareTargets') WHERE id = 'trash-legacy'`,
+    [JSON.stringify([{ ...legacy, path: "legacy" }])],
   );
   await store.restoreTrash("trash-legacy");
   expect([...((await store.getShare("token-legacy"))?.targets ?? [])]).toEqual([
