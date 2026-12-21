@@ -105,6 +105,45 @@ function changedRecord(
   });
 }
 
+/**
+ * A KF8 book whose style sheet imports a chain of `length` style sheets, each an embedded
+ * resource importing the next.
+ */
+async function chained(length: number) {
+  const book = await mobi({
+    format: "azw3",
+    css: "@import url(kindle:embed:ZZZZ?mime=text/css);",
+  });
+  return withRecords(book, (records) => {
+    const [record0] = records;
+    if (!record0) throw new Error("The book has no record 0.");
+    const resourceStart = view(record0).getUint32(108);
+    // `kindle:embed:` names a resource by its place after the first, plus one, in base 32.
+    const embed = (record: number) =>
+      (record - resourceStart + 1).toString(32).toUpperCase().padStart(4, "0");
+    const first = records.length;
+    const sheets = Array.from({ length }, (_, n) =>
+      ascii(
+        n + 1 < length
+          ? `@import url(kindle:embed:${embed(first + n + 1)}?mime=text/css);`
+          : "p { margin: 0; }",
+      ),
+    );
+    // The book's own style sheet names the first of them.
+    const placeholder = "kindle:embed:ZZZZ";
+    const sheet = records.find((record) =>
+      new TextDecoder().decode(record).includes(placeholder),
+    );
+    if (!sheet)
+      throw new Error("The style sheet's import is split across records.");
+    sheet.set(
+      ascii(`kindle:embed:${embed(first)}`),
+      new TextDecoder().decode(sheet).indexOf(placeholder),
+    );
+    return [...records, ...sheets];
+  });
+}
+
 describe("Foliate's MOBI reader", () => {
   test("reads generated MOBI and KF8 books, and HUFF/CDIC text", async () => {
     for (const format of ["mobi", "azw3"] as const)
@@ -210,6 +249,20 @@ describe("Foliate's MOBI reader", () => {
       return [record0, ...textRecords, ...after];
     });
     expect(await run(book)).toMatchObject({ ended: "resolved" });
+  });
+
+  test("refuses KF8 resources that refer back to themselves, or nest too deeply", async () => {
+    const itself = await mobi({
+      format: "azw3",
+      css: "@import url(kindle:flow:0001?mime=text/css);",
+    });
+    expect(await run(itself, "sections")).toMatchObject({ ended: "rejected" });
+    expect(await run(await chained(3), "sections")).toMatchObject({
+      ended: "resolved",
+    });
+    expect(await run(await chained(20), "sections")).toMatchObject({
+      ended: "rejected",
+    });
   });
 
   test("stops decoding once its signal aborts, and loads no page once closed", async () => {

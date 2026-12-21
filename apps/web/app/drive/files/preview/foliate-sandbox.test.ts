@@ -40,7 +40,8 @@ test("Foliate's Kindle books offer every page and text resource for cleaning", a
  * The patch bounds what a Kindle book decodes (foliate-mobi.test.ts tries hostile books): a
  * budget for text records, fonts and the whole book, counts checked against their records,
  * loops that advance, and no copy of the text made once per record, section or fragment. Each
- * hunk leaves a mark here, and the upstream code it replaced must be gone.
+ * hunk leaves a mark here, and the upstream code it replaced must be gone. So do the patch's
+ * stops: closing the book, and KF8 resources that name themselves or nest too deeply.
  */
 test("Foliate's Kindle books decode within a budget, through loops that end", async () => {
   const source = await readFile(
@@ -79,6 +80,9 @@ test("Foliate's Kindle books decode within a budget, through loops that end", as
     "this.budget?.check()",
     "this.mobi.budget.check()",
     "this.mobi.budget.close()",
+    "if (chain.includes(str)) throw damaged(",
+    "if (chain.length >= MAX_RESOURCE_DEPTH)",
+    "match => this.loadResource(match, chain)",
   ])
     expect(source).toContain(mark);
   for (const upstream of [
@@ -90,6 +94,7 @@ test("Foliate's Kindle books decode within a budget, through loops that end", as
     "arr = concatTypedArray3(arr, a,",
     "array = concatTypedArray(array, await this.mobi.loadText(i))",
     "fileposRegex",
+    "replaceSeries(str, regex, this.loadResource.bind(this))",
   ])
     expect(source).not.toContain(upstream);
 });
