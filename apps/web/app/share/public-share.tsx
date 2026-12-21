@@ -8,7 +8,6 @@ import { NimbusLogo } from "@/components/nimbus-logo";
 import { NimbusWordmark } from "@/components/nimbus-wordmark";
 import { FileName } from "@/components/file-name";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { ByteSize } from "@/lib/byte-size";
 import { Input } from "@/components/ui/input";
 import { FieldLabel } from "@/components/ui/field";
@@ -22,6 +21,9 @@ import {
 } from "./share-result";
 import { FilePreview } from "@/app/drive/files/preview-dialog";
 import { lazyComponent } from "@/components/lazy-component";
+
+/** A placeholder bar, drawn here rather than by `Skeleton` to keep this page's startup code small. */
+const pulse = "animate-pulse bg-accent motion-reduce:animate-none";
 
 /**
  * An item's icon by its type, as the app draws it without an icon theme. Its code loads apart
@@ -88,12 +90,12 @@ export function PublicShare({ token }: { token: string }) {
           className="flex flex-1 flex-col gap-6"
         >
           <div aria-hidden className="space-y-2.5 py-1">
-            <Skeleton className="h-6 w-56 max-w-full motion-reduce:animate-none" />
-            <Skeleton className="h-3.5 w-24 motion-reduce:animate-none" />
+            <div className={`${pulse} h-6 w-56 max-w-full rounded-md`} />
+            <div className={`${pulse} h-3.5 w-24 rounded-md`} />
           </div>
-          <Skeleton
+          <div
             aria-hidden
-            className="min-h-[28rem] flex-1 rounded-lg motion-reduce:animate-none"
+            className={`${pulse} min-h-[28rem] flex-1 rounded-lg`}
           />
         </div>
       ) : unavailable !== null ||
