@@ -13,6 +13,8 @@ const kindOf: Record<FileKind["type"], LibraryItemKind> = {
   image: "image",
   pdf: "document",
   font: "other",
+  // Read only by the web app's own reader, as before it had one.
+  epub: "other",
   office: "document",
   markdown: "document",
   table: "document",

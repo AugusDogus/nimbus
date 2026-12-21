@@ -239,6 +239,13 @@ describe("FileKind", () => {
     );
   });
 
+  it("serves EPUB books inline as EPUB, for the reader and view-only links", () => {
+    expect(FileKind.of("Novel.EPUB")).toEqual({ type: "epub" });
+    expect(FileKind.previewContentType(FileKind.of("novel.epub"))).toBe(
+      "application/epub+zip",
+    );
+  });
+
   it("plays audiobooks as MPEG-4 audio", () => {
     expect(FileKind.of("Chapter One.m4b")).toEqual({
       type: "audio",

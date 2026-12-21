@@ -80,6 +80,8 @@ export type FileKind =
   | { type: "video"; mime: string }
   | { type: "audio"; mime: string }
   | { type: "pdf" }
+  /** An EPUB book, read in the browser from byte ranges of the file. */
+  | { type: "epub" }
   | { type: "font"; mime: string }
   | { type: "office"; format: OfficeFormat }
   | { type: "markdown" }
@@ -150,6 +152,7 @@ const byExtension: Record<string, FileKind> = {
   opus: audio("audio/ogg"),
   weba: audio("audio/webm"),
   pdf: { type: "pdf" },
+  epub: { type: "epub" },
   ttf: font("font/ttf"),
   otf: font("font/otf"),
   woff: font("font/woff"),
@@ -509,6 +512,8 @@ export const FileKind = {
         return kind.mime;
       case "pdf":
         return "application/pdf";
+      case "epub":
+        return "application/epub+zip";
       case "office":
         return officeMime[kind.format];
       case "markdown":

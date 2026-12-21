@@ -71,6 +71,7 @@ function of(name: string): ContentFormat | null {
     case "video":
     case "audio":
     case "font":
+    case "epub":
     case "archive":
     case "binary":
     case "database":
