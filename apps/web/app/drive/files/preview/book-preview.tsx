@@ -1,0 +1,198 @@
+import { useRef, useState } from "react";
+import * as z from "zod/mini";
+import { lazyComponent } from "@/components/lazy-component";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import type { ReaderSheet, ReaderState } from "./epub-reader";
+import { thumbnailSrc } from "../entry-thumbnail";
+import { useReading, type PlaceStore } from "./use-reading";
+
+/** What the server says of a book, sent with the file's details. */
+export type BookFacts = { title: string | null; author: string | null };
+
+/**
+ * Where a book's title, author and cover come from, and where its reader's place is kept.
+ * `drive`: the signed-in drive's file details, undefined until they arrive, which the card waits
+ * for so nothing shifts, and the account keeps the place. `link`: what a public link's page
+ * received with the link, parsed here rather than at the page's startup, and no place is kept.
+ * `unknown`: neither, so the card shows the file name.
+ */
+export type BookSource =
+  | {
+      kind: "drive";
+      path: string;
+      facts: BookFacts | undefined;
+      /** The book's thumbnail, drawn from its cover, when it names one. */
+      cover: string | undefined;
+    }
+  | {
+      kind: "link";
+      token: string;
+      entry: Parameters<typeof thumbnailSrc>[0];
+      facts: unknown;
+    }
+  | { kind: "unknown" };
+
+const linkFacts = z.object({
+  title: z.nullable(z.string()),
+  author: z.nullable(z.string()),
+  cover: z.boolean(),
+});
+
+/** The facts, cover and place store a source gives the card. */
+function resolve(book: BookSource): {
+  facts: BookFacts | undefined;
+  cover: string | undefined;
+  place: PlaceStore;
+} {
+  switch (book.kind) {
+    case "drive":
+      return {
+        facts: book.facts,
+        cover: book.cover,
+        place: { kind: "account", path: book.path },
+      };
+    case "link": {
+      const parsed = linkFacts.safeParse(book.facts);
+      return {
+        facts: parsed.success ? parsed.data : { title: null, author: null },
+        cover:
+          parsed.success && parsed.data.cover
+            ? thumbnailSrc(book.entry, book.token)
+            : undefined,
+        // A visitor's place is not saved: they have no account here.
+        place: { kind: "none" },
+      };
+    }
+    case "unknown":
+      return {
+        facts: { title: null, author: null },
+        cover: undefined,
+        place: { kind: "none" },
+      };
+  }
+}
+
+const EpubReader = lazyComponent(() => import("./epub-reader"));
+
+/** Shown above this, a book counts as started: its cover says how far, and offers to go on. */
+const STARTED = 0.005;
+
+/**
+ * An EPUB in the preview: its cover, title and author, with Start reading and Contents. The
+ * book opens behind the cover meanwhile, so reading starts at once, in place of the cover and
+ * inside the preview, until Stop reading or Escape brings the cover back.
+ */
+export default function BookPreview({
+  name,
+  url,
+  book,
+}: {
+  name: string;
+  url: string;
+  book: BookSource;
+}) {
+  const source = resolve(book);
+  const reading = useReading(source.place);
+  const [mode, setMode] = useState<"cover" | "reading">("cover");
+  const [full, setFull] = useState(false);
+  const [sheet, setSheet] = useState<ReaderSheet | null>(null);
+  const [state, setState] = useState<ReaderState>({ kind: "opening" });
+  const start = useRef<HTMLButtonElement>(null);
+  const ready = source.facts !== undefined && reading.status === "ready";
+  const latest = reading.status === "ready" ? reading.latest : null;
+  const started = latest !== null && latest.fraction > STARTED;
+  const stop = () => {
+    setFull(false);
+    setMode("cover");
+    if (reading.status === "ready") reading.flush();
+    // The cover's button, now Continue reading, takes focus back from the bar.
+    requestAnimationFrame(() => start.current?.focus());
+  };
+  const picture =
+    state.kind === "ready" && state.cover !== null ? state.cover : source.cover;
+  return (
+    <div data-book className="relative flex min-h-0 min-w-0 flex-1">
+      <div
+        aria-hidden={mode === "reading" ? true : undefined}
+        inert={mode === "reading" ? true : undefined}
+        className={cn(
+          "flex min-h-0 flex-1 items-center justify-center gap-8 overflow-y-auto rounded-md border bg-card p-6 max-md:flex-col max-md:gap-5 max-md:p-4 max-md:text-center",
+          mode === "reading" && "invisible",
+        )}
+      >
+        {ready && (
+          <>
+            <div className="grid aspect-[2/3] h-[min(390px,46dvh)] shrink-0 place-items-center overflow-hidden rounded-md bg-muted text-sm font-semibold tracking-widest text-muted-foreground shadow-[0_2px_6px_rgb(0_0_0/0.3),0_18px_40px_-12px_rgb(0_0_0/0.5)] max-md:h-[min(285px,38dvh)]">
+              {picture === undefined ? (
+                <span aria-hidden>EPUB</span>
+              ) : (
+                <img
+                  src={picture}
+                  alt=""
+                  decoding="async"
+                  draggable={false}
+                  className="size-full object-cover"
+                />
+              )}
+            </div>
+            <div className="grid min-w-0 max-w-[340px] gap-1.5 max-md:justify-items-center">
+              <h2 className="text-[22px] leading-tight font-semibold text-balance [overflow-wrap:anywhere]">
+                {source.facts?.title ?? name}
+              </h2>
+              {source.facts?.author && (
+                <p className="text-muted-foreground">{source.facts.author}</p>
+              )}
+              {started && (
+                <p className="text-[13px] tabular-nums text-muted-foreground">
+                  {Math.round(latest.fraction * 100)}% read
+                  {latest.chapter ? ` · ${latest.chapter}` : ""}
+                </p>
+              )}
+              <div className="mt-3 flex flex-wrap gap-2 max-md:justify-center">
+                <Button
+                  ref={start}
+                  className="pointer-coarse:h-11"
+                  disabled={state.kind === "failed"}
+                  onClick={() => setMode("reading")}
+                >
+                  {started ? "Continue reading" : "Start reading"}
+                </Button>
+                <Button
+                  variant="secondary"
+                  className="pointer-coarse:h-11"
+                  disabled={state.kind !== "ready" || !state.contents}
+                  onClick={() => setSheet("contents")}
+                >
+                  Contents
+                </Button>
+              </div>
+              {state.kind === "failed" && (
+                <p role="alert" className="mt-2 text-sm text-pretty">
+                  {state.message} You can still download it.
+                </p>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+      {reading.status === "ready" && (
+        <EpubReader
+          url={url}
+          name={name}
+          mode={mode}
+          full={full}
+          sheet={sheet}
+          opened={reading.opened?.location ?? null}
+          message={reading.message}
+          onSheet={setSheet}
+          onStart={() => setMode("reading")}
+          onStop={stop}
+          onFull={setFull}
+          onMove={reading.move}
+          onState={setState}
+        />
+      )}
+    </div>
+  );
+}

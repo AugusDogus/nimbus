@@ -304,6 +304,15 @@ function kindRows(
       row("Page size", FileFacts.pageSize(media.pageSize)),
       row("Title", media.title),
     );
+  else if (kind.type === "epub")
+    rows.push(
+      row("Title", media?.kind === "epub" ? media.title : null),
+      row("Author", media?.kind === "epub" ? media.author : null),
+      {
+        label: "SHA-256",
+        value: <HashRow path={entry.path} enabled={hashEnabled} />,
+      },
+    );
   else if (
     (FileKind.isText(kind) || kind.type === "unknown") &&
     text?.type === "text"

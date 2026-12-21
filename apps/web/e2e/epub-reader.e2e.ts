@@ -1,0 +1,305 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+import {
+  expect,
+  type BrowserContext,
+  type Frame,
+  type Page,
+} from "@playwright/test";
+import type { Zippable } from "fflate";
+import { epub } from "./epub-files";
+import { client, test } from "./helpers";
+import { dataRoot } from "./pdf-files";
+
+/** A folder of the test's own holding `books`, by file name. */
+async function shelf(
+  context: BrowserContext,
+  books: Record<string, Uint8Array>,
+) {
+  const folder = `books-${randomUUID()}`;
+  const rpc = await client(context);
+  await rpc.files.createFolder.mutate({ name: folder });
+  const directory = path.join(await dataRoot(), folder);
+  for (const [name, bytes] of Object.entries(books))
+    await writeFile(path.join(directory, name), bytes);
+  return { folder, rpc };
+}
+
+async function open(page: Page, folder: string, name: string) {
+  await page.goto(`/browse/${folder}`);
+  await page
+    .locator(`[data-entry-name="${name}"]`)
+    .filter({ visible: true })
+    .click();
+  return page.getByRole("dialog", { name, exact: true });
+}
+
+/**
+ * The book's page frame showing `text`, once the reader has drawn it. Its text is read from the
+ * page that holds it: the frame itself runs no scripts.
+ */
+async function bookFrame(page: Page, text: string): Promise<Frame> {
+  let found: Frame | undefined;
+  await expect
+    .poll(async () => {
+      for (const frame of page.frames()) {
+        if (!frame.url().startsWith("blob:")) continue;
+        const element = await frame.frameElement().catch(() => null);
+        const shown = await element
+          ?.evaluate((node) =>
+            node instanceof HTMLIFrameElement
+              ? (node.contentDocument?.body?.textContent ?? "")
+              : "",
+          )
+          .catch(() => "");
+        if (shown?.includes(text)) {
+          found = frame;
+          return true;
+        }
+      }
+      return false;
+    })
+    .toBe(true);
+  if (!found) throw new Error(`No page of the book shows "${text}".`);
+  return found;
+}
+
+const position = (page: Page) =>
+  page.getByRole("slider", { name: "Position in the book" });
+
+test("reads a book in place from its cover, keeps the place and still changes files", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const { folder } = await shelf(context, {
+    "Mill.epub": await epub({ chapters: 4 }),
+    "Second.epub": await epub({ title: "A Second Book", author: "B. Writer" }),
+  });
+  const preview = await open(page, folder, "Mill.epub");
+  const card = preview.locator("[data-book]");
+  const title = card.getByRole("heading", {
+    name: "The Mill on the River",
+  });
+  await expect(title).toBeVisible();
+  await expect(card.getByText("A. Writer", { exact: true })).toBeVisible();
+  const start = preview.getByRole("button", { name: "Start reading" });
+  const contents = preview.getByRole("button", {
+    name: "Contents",
+    exact: true,
+  });
+  // The card has its final layout before the book's bytes arrive, and keeps it after.
+  // (Within a pixel: the dialog's own opening spring may still be settling.)
+  const before = await title.boundingBox();
+  await expect(contents).toBeEnabled();
+  const after = await title.boundingBox();
+  for (const side of ["x", "y", "width", "height"] as const)
+    expect(
+      Math.abs((after?.[side] ?? 0) - (before?.[side] ?? -9)),
+    ).toBeLessThan(1);
+  if (!isMobile) {
+    const details = page.getByRole("complementary", { name: "File details" });
+    if (!(await details.getByText("A. Writer").isVisible()))
+      await page.keyboard.press("i");
+    await expect(details.getByText("The Mill on the River")).toBeVisible();
+    await expect(details.getByText("A. Writer")).toBeVisible();
+  }
+
+  await start.click();
+  const reader = preview.getByRole("region", { name: "Reading Mill.epub" });
+  await expect(reader).toBeVisible();
+  await bookFrame(page, "Paragraph 1 of chapter 1");
+  await expect(reader.getByText("Chapter 1", { exact: true })).toBeVisible();
+  // Arrow keys turn pages while reading, not files.
+  for (let turn = 0; turn < 3; turn++) await page.keyboard.press("ArrowRight");
+  await expect
+    .poll(async () => Number(await position(page).inputValue()))
+    .toBeGreaterThan(0);
+  await expect(preview).toHaveAccessibleName("Mill.epub");
+  await reader.getByRole("button", { name: "Next page" }).click();
+
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().includes("details.saveReading") && response.ok(),
+  );
+  await reader.getByRole("button", { name: "Stop reading" }).click();
+  await expect(reader).toBeHidden();
+  await expect(
+    preview.getByRole("button", { name: "Continue reading" }),
+  ).toBeFocused();
+  await expect(card.getByText(/^\d+% read · Chapter 1$/)).toBeVisible();
+
+  // The place is saved for this account: it is there after a reload.
+  await saved;
+  await page.reload();
+  const reopened = await open(page, folder, "Mill.epub");
+  await expect(
+    reopened.getByRole("button", { name: "Continue reading" }),
+  ).toBeVisible();
+
+  // Contents from the cover starts reading at the chapter chosen.
+  await preview.getByRole("button", { name: "Contents", exact: true }).click();
+  await page.getByRole("button", { name: "Chapter 3", exact: true }).click();
+  await bookFrame(page, "Paragraph 1 of chapter 3");
+  await expect(reader.getByText("Chapter 3", { exact: true })).toBeVisible();
+
+  // The header's file buttons still change files, and stop reading.
+  await preview.getByRole("button", { name: "Next file" }).click();
+  const second = page.getByRole("dialog", { name: "Second.epub" });
+  await expect(
+    second.getByRole("heading", { name: "A Second Book" }),
+  ).toBeVisible();
+  await expect(
+    second.getByRole("button", { name: "Start reading" }),
+  ).toBeVisible();
+  await expect(
+    second.getByRole("region", { name: "Reading Second.epub" }),
+  ).toBeHidden();
+  // Swapping books leaves the next one ready, with no errors from the one closed.
+  await expect(
+    second.getByRole("button", { name: "Contents", exact: true }),
+  ).toBeEnabled();
+  // The arrow keys change files again once reading stopped. (The last file's Next button,
+  // now disabled, gave up focus, so focus returns to the preview first.)
+  await second.getByRole("heading", { name: "A Second Book" }).click();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByRole("dialog", { name: "Mill.epub" })).toBeVisible();
+});
+
+test("Escape leaves full screen, then stops reading, then closes the preview", async ({
+  page,
+  context,
+}) => {
+  const { folder } = await shelf(context, { "Mill.epub": await epub() });
+  const preview = await open(page, folder, "Mill.epub");
+  await preview.getByRole("button", { name: "Start reading" }).click();
+  const reader = preview.getByRole("region", { name: "Reading Mill.epub" });
+  await bookFrame(page, "Paragraph 1 of chapter 1");
+  await reader.getByRole("button", { name: "Full screen" }).click();
+  const leave = reader
+    .getByRole("button", { name: "Leave full screen" })
+    .last();
+  await expect(leave).toBeVisible();
+  const box = await reader.boundingBox();
+  const viewport = page.viewportSize();
+  expect(box?.width).toBe(viewport?.width);
+  expect(box?.height).toBe(viewport?.height);
+
+  await page.keyboard.press("Escape");
+  await expect(
+    reader.getByRole("button", { name: "Full screen" }),
+  ).toBeVisible();
+  await expect(reader).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(reader).toBeHidden();
+  await expect(preview).toBeVisible();
+  await expect(
+    preview.getByRole("button", { name: /^(Start|Continue) reading$/ }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+});
+
+test("opens a large illustrated book from byte ranges, not the whole file", async ({
+  page,
+  context,
+}) => {
+  // Pictures that do not compress, in the last chapter: about 12 MB the first page never needs.
+  const pictures: Zippable = {};
+  for (let index = 0; index < 6; index++)
+    pictures[`OEBPS/images/plate-${index}.png`] = [
+      new Uint8Array(randomBytes(2 * 1024 * 1024)),
+      { level: 0 },
+    ];
+  const book = await epub({ chapters: 2, extra: pictures });
+  expect(book.byteLength).toBeGreaterThan(12 * 1024 * 1024);
+  const { folder } = await shelf(context, { "Plates.epub": book });
+  let received = 0;
+  page.on("response", (response) => {
+    const url = new URL(response.url());
+    if (
+      url.pathname === "/api/files/download" &&
+      url.searchParams.has("preview")
+    )
+      received += Number(response.headers()["content-length"] ?? 0);
+  });
+  const preview = await open(page, folder, "Plates.epub");
+  await preview.getByRole("button", { name: "Start reading" }).click();
+  await bookFrame(page, "Paragraph 1 of chapter 1");
+  expect(received).toBeGreaterThan(0);
+  expect(received).toBeLessThan(2 * 1024 * 1024);
+});
+
+test("a book's scripts, handlers, forms, frames and outside addresses never run or load", async ({
+  page,
+  context,
+}) => {
+  const remote = "http://remote.nimbus.test";
+  const firstChapter = `
+<p id="script-check">Script check</p>
+<script>parent.document.body.dataset.bookScript = "ran"; document.getElementById("script-check").textContent = "Script ran";</script>
+<script src="${remote}/script.js"></script>
+<img src="${remote}/remote.png" alt="Remote picture"/>
+<img src="missing.png" onerror="parent.document.body.dataset.bookHandler = 'error'" alt="Broken picture"/>
+<p id="handler" onclick="parent.document.body.dataset.bookHandler = 'click'">Press this line</p>
+<p><a id="outside" href="${remote}/page">An outside link</a></p>
+<iframe src="${remote}/frame"></iframe>
+<form action="${remote}/form"><p>A form's text</p><button type="submit" id="send">Send</button></form>
+<meta http-equiv="refresh" content="0;url=${remote}/refresh"/>
+<base href="${remote}/"/>
+<div style="background-image: url(${remote}/style.png)">Styled block</div>
+<style>p { background-image: url("${remote}/sheet.png"); } @import "${remote}/import.css";</style>
+<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" onload="parent.document.body.dataset.bookHandler = 'svg'"><image href="${remote}/svg.png" width="10" height="10"/></svg>
+`;
+  const { folder } = await shelf(context, {
+    "Hostile.epub": await epub({ firstChapter }),
+  });
+  const reached: string[] = [];
+  await context.route(`${remote}/**`, async (route) => {
+    reached.push(route.request().url());
+    await route.fulfill({ status: 204 });
+  });
+  const popups: string[] = [];
+  page.on("popup", (popup) => popups.push(popup.url()));
+  const preview = await open(page, folder, "Hostile.epub");
+  await preview.getByRole("button", { name: "Start reading" }).click();
+  const frame = await bookFrame(page, "Script check");
+  await expect(frame.locator("#script-check")).toHaveText("Script check");
+  await expect(frame.getByText("A form's text")).toBeVisible();
+  await expect(
+    frame.locator("script, iframe, form, base, meta[http-equiv=refresh]"),
+  ).toHaveCount(0);
+  await expect(frame.locator("[onclick], [onerror], [onload]")).toHaveCount(0);
+  await expect(frame.locator("img[src^='http']")).toHaveCount(0);
+  const policy = await frame
+    .locator('meta[http-equiv="Content-Security-Policy"]')
+    .getAttribute("content");
+  expect(policy).toContain("script-src 'none'");
+  expect(policy).toContain("img-src blob: data:");
+
+  await frame.locator("#handler").click();
+  const outside = frame.locator("#outside");
+  await expect(outside).not.toHaveAttribute("href");
+  await expect(outside).toHaveAttribute("data-book-href", `${remote}/page`);
+  await outside.click();
+  await page.waitForTimeout(500);
+  expect(
+    await page.evaluate(() => ({ ...document.body.dataset })),
+  ).not.toMatchObject({ bookScript: expect.anything() });
+  expect(
+    await page.evaluate(() => document.body.dataset.bookHandler),
+  ).toBeUndefined();
+  expect(reached).toEqual([]);
+  expect(popups).toEqual([]);
+  expect(frame.url()).toMatch(/^blob:/);
+  // Every frame the reader made is sandboxed without scripts.
+  const sandboxes: (string | null)[] = [];
+  for (const each of page.frames())
+    if (each.url().startsWith("blob:"))
+      sandboxes.push(await (await each.frameElement()).getAttribute("sandbox"));
+  expect(sandboxes.length).toBeGreaterThan(0);
+  expect(sandboxes.every((sandbox) => sandbox === "allow-same-origin")).toBe(
+    true,
+  );
+});

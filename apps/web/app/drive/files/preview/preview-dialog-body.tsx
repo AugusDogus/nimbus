@@ -68,7 +68,11 @@ export function prefetchPreviewDetails(entry: FileEntry, row: HTMLElement) {
     if (!intended()) return;
     if (!Device.isNarrow() && readPreference("details", false))
       DetailsQueries.prefetch(entry.path);
-    if (FileKind.of(entry.name).type !== "audio") return;
+    const type = FileKind.of(entry.name).type;
+    // A book's card waits for its title and author, so they load ahead too.
+    if (type === "epub")
+      void previewCache.prefetchQuery(DetailsQueries.media(entry));
+    if (type !== "audio") return;
     void previewCache.prefetchQuery(DetailsQueries.media(entry));
     // Browser headers can be large. Wait for a longer hover before starting a byte range.
     window.setTimeout(() => {
@@ -187,7 +191,8 @@ export default function PreviewDialog({
       kind.type === "video" ||
       kind.type === "audio" ||
       kind.type === "image" ||
-      kind.type === "pdf",
+      kind.type === "pdf" ||
+      kind.type === "epub",
   });
   // What the text preview loaded, read from its query without loading it again.
   const text = useQuery({
@@ -601,6 +606,26 @@ export default function PreviewDialog({
                         }
                       />
                     ) : undefined
+                  }
+                  book={
+                    kind.type === "epub"
+                      ? {
+                          kind: "drive",
+                          path: entry.path,
+                          facts:
+                            media.data?.kind === "epub"
+                              ? media.data
+                              : media.isPending
+                                ? undefined
+                                : { title: null, author: null },
+                          cover:
+                            media.data?.kind === "epub" &&
+                            media.data.cover &&
+                            hasThumbnail(entry)
+                              ? thumbnailSrc(entry)
+                              : undefined,
+                        }
+                      : undefined
                   }
                   editPath={
                     entry.permission === "read" ? undefined : entry.path

@@ -13,6 +13,7 @@ import { FileKind } from "@/lib/file-kind";
 import { THUMBNAIL_SIZE } from "@/lib/thumbnail-kind";
 import { cn } from "@/lib/utils";
 import type { EditBase } from "./text-editor";
+import type { BookSource } from "./book-preview";
 import { PreviewShape, TextFrameLoading } from "./preview-shape";
 import { TEXT_LIMIT, TextContent } from "./text-content";
 
@@ -24,6 +25,11 @@ export type FilePreviewProps = {
   editPath?: string;
   /** The signed-in drive can show a player with the indexed duration. */
   audio?: ReactNode;
+  /**
+   * An EPUB's title, author and cover from the server, and where the reader's place is kept.
+   * Without it, the book shows its file name and its place is not saved.
+   */
+  book?: BookSource;
   /** Reports whether unsaved edits exist, so the dialog can guard closing. */
   onDirtyChange?: (dirty: boolean) => void;
   /**
@@ -50,6 +56,14 @@ export function Unavailable({ children }: { children: ReactNode }) {
 }
 
 const loading = <TextFrameLoading />;
+
+const unknownBook: BookSource = { kind: "unknown" };
+// Its own chunk: it brings the account's reading place and the reader. Until it arrives, its
+// card's empty frame holds the card's place.
+const BookPreview = lazyComponent(
+  () => import("./book-preview"),
+  <div className="min-h-0 flex-1 rounded-md border bg-card" />,
+);
 /** A view's code loading inside the text frame, which it fills. */
 const inFrame = (
   <Skeleton
@@ -163,6 +177,15 @@ function StageContent(props: FilePreviewProps & { kind: FileKind }) {
       );
     case "font":
       return <FontView name={name} url={url} />;
+    case "epub":
+      return (
+        <BookPreview
+          key={url}
+          name={name}
+          url={url}
+          book={props.book ?? unknownBook}
+        />
+      );
     case "pdf":
       // The full-window viewer offers Open in new tab among its own actions.
       return <PdfPreview name={name} url={url} tabLink={stage !== "fill"} />;
