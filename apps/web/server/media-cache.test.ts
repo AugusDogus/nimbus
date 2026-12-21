@@ -173,3 +173,43 @@ test.skipIf(!supported)(
   },
   30_000,
 );
+
+test("a book's row from before books had formats or protection is stale, so the crawl reads the book again", async () => {
+  const drive = await openTestDrive();
+  try {
+    const directory = drive.absolute(".nimbus");
+    await mkdir(directory, { recursive: true });
+    await drive.write("Novel.epub", "a book");
+    const version = FileVersion.of(await stat(drive.absolute("Novel.epub")));
+    const cache = MediaCache.open(directory);
+    try {
+      cache.db
+        .query("INSERT INTO media (path, version, facts) VALUES (?, ?, ?)")
+        .run(
+          "Novel.epub",
+          version,
+          JSON.stringify({
+            kind: "epub",
+            title: "Old",
+            author: null,
+            cover: false,
+          }),
+        );
+      expect(cache.has("Novel.epub", version)).toBe(false);
+      const details = {
+        kind: "book",
+        title: "New",
+        author: null,
+        cover: false,
+        protection: "none",
+      } as const;
+      cache.put("Novel.epub", version, details);
+      expect(cache.has("Novel.epub", version)).toBe(true);
+      expect(cache.get("Novel.epub", version)).toEqual(details);
+    } finally {
+      cache.close();
+    }
+  } finally {
+    await drive.close();
+  }
+});

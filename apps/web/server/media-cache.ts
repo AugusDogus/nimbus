@@ -10,9 +10,14 @@ import type { FileVersion } from "./file-version";
 
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(MediaDetails));
 
-// Refresh only old audio rows after adding chapters, including on the next background crawl.
+// Refresh only old rows of a kind whose details changed, including on the next background
+// crawl: audio after adding chapters, books after naming their format and protection.
+const kindVersions: Partial<Record<FileKind["type"], string>> = {
+  audio: "audio2:",
+  book: "book2:",
+};
 const cacheVersion = (relative: string, version: FileVersion) =>
-  FileKind.of(relative).type === "audio" ? "audio2:" + version : version;
+  (kindVersions[FileKind.of(relative).type] ?? "") + version;
 
 /** Rebuildable, shared across handovers. Only a verified file version can satisfy a read. */
 function open(directory: string) {
