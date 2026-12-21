@@ -20,7 +20,7 @@ declare module "foliate-js/vendor/zip.js" {
   }
   export class ZipReader {
     constructor(reader: BlobReader);
-    getEntries(): Promise<ZipEntry[]>;
+    getEntriesGenerator(): AsyncGenerator<ZipEntry, boolean>;
     close(): Promise<void>;
   }
 }

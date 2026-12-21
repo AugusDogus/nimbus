@@ -13,14 +13,21 @@ import type { ZipEntry } from "foliate-js/vendor/zip.js";
  * whole (200), and either stops the book rather than mixing two versions.
  *
  * Books are hostile: the directory is refused past `MAX_ENTRIES` entries or
- * `MAX_DIRECTORY_BYTES`, an entry past `MAX_ENTRY_BYTES` once extracted, and the book once it
- * has extracted `MAX_TOTAL_BYTES` in all, whatever its entries claim.
+ * `MAX_DIRECTORY_BYTES`, as its end record claims and as the ZIP reader then reads it: listing
+ * reads at most `MAX_LISTING_BYTES`, from ranges or from a book the server sent whole. An entry
+ * is refused past `MAX_ENTRY_BYTES` once extracted, and the book once it has extracted
+ * `MAX_TOTAL_BYTES` in all, whatever its entries claim.
  */
 const TAIL_BYTES = 64 * 1024;
 const READ_AHEAD = 64 * 1024;
 const CACHE_BYTES = 4 * 1024 * 1024;
 export const MAX_ENTRIES = 10_000;
 const MAX_DIRECTORY_BYTES = 8 * 1024 * 1024;
+/**
+ * What listing may read: the directory, the ZIP reader's search for the end record through the
+ * last megabyte, and the archive comment.
+ */
+const MAX_LISTING_BYTES = MAX_DIRECTORY_BYTES + 1024 * 1024 + 128 * 1024;
 export const MAX_ENTRY_BYTES = 64 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 1024 * 1024 * 1024;
 
@@ -96,23 +103,32 @@ function opening(url: string) {
   return started;
 }
 
+const directoryTooLarge = () =>
+  new BookUnreadable(
+    `This book has more than ${MAX_ENTRIES.toLocaleString()} files inside it, too many to read here. Download it to read it in a book app.`,
+  );
+
 /**
  * zip.js reads through a `Reader`; only `BlobReader` is exported, so this one stands on it and
- * reads ranges instead of a Blob.
+ * reads ranges, or the whole book when the server sent it whole. Until `listed`, its reads stop
+ * at `MAX_LISTING_BYTES` in all, before fetching or copying what would pass it.
  */
-class RangeReader extends BlobReader {
+class BookReader extends BlobReader {
   readonly #url: string;
   readonly #etag: string | null;
   readonly #total: number;
+  readonly #whole: Blob | null;
   readonly #signal: AbortSignal;
   #segments: Segment[];
   #cached: number;
+  #listing: number | null = MAX_LISTING_BYTES;
 
   constructor(url: string, found: Opening, signal: AbortSignal) {
     super(new Blob());
     this.#url = url;
     this.#etag = found.etag;
     this.#total = found.size;
+    this.#whole = found.whole;
     this.#signal = signal;
     this.#segments = [found.tail];
     this.#cached = found.tail.bytes.byteLength;
@@ -123,8 +139,19 @@ class RangeReader extends BlobReader {
     this.initialized = true;
   }
 
+  /** The directory is read: later reads are entries, each capped as it is extracted. */
+  listed() {
+    this.#listing = null;
+  }
+
   override async readUint8Array(index: number, length: number) {
     const end = Math.min(index + length, this.#total);
+    if (this.#listing !== null) {
+      this.#listing -= Math.max(0, end - index);
+      if (this.#listing < 0) throw directoryTooLarge();
+    }
+    if (this.#whole)
+      return new Uint8Array(await this.#whole.slice(index, end).arrayBuffer());
     const hit = this.#segments.find(
       (segment) =>
         segment.start <= index &&
@@ -196,33 +223,29 @@ export type BookArchive = {
 /** The book at `url`. `signal` stops its later ranges, as closing the book does. */
 async function open(url: string, signal: AbortSignal): Promise<BookArchive> {
   const found = await opening(url);
-  if (found.whole === null) {
-    const claims = directoryClaims(found.tail.bytes);
-    if (claims === null)
-      throw new BookUnreadable(
-        "This file is not an EPUB book: it is not a ZIP archive. Download it to open it with another app.",
-      );
-    if (claims.entries > MAX_ENTRIES || claims.bytes > MAX_DIRECTORY_BYTES)
-      throw new BookUnreadable(
-        `This book has more than ${MAX_ENTRIES.toLocaleString()} files inside it, too many to read here. Download it to read it in a book app.`,
-      );
-  }
-  const reader = new ZipReader(
+  const claims = directoryClaims(
     found.whole
-      ? new BlobReader(found.whole)
-      : new RangeReader(url, found, signal),
+      ? new Uint8Array(await found.whole.slice(-TAIL_BYTES).arrayBuffer())
+      : found.tail.bytes,
   );
+  if (claims === null)
+    throw new BookUnreadable(
+      "This file is not an EPUB book: it is not a ZIP archive. Download it to open it with another app.",
+    );
+  if (claims.entries > MAX_ENTRIES || claims.bytes > MAX_DIRECTORY_BYTES)
+    throw directoryTooLarge();
+  const source = new BookReader(url, found, signal);
+  const reader = new ZipReader(source);
   const entries = new Map<string, ZipEntry>();
   let listed = 0;
-  for (const entry of await reader.getEntries()) {
+  // One entry at a time, so a directory claiming more than the cap stops at it.
+  for await (const entry of reader.getEntriesGenerator()) {
     listed += 1;
-    if (listed > MAX_ENTRIES)
-      throw new BookUnreadable(
-        `This book has more than ${MAX_ENTRIES.toLocaleString()} files inside it, too many to read here. Download it to read it in a book app.`,
-      );
+    if (listed > MAX_ENTRIES) throw directoryTooLarge();
     if (!entry.directory && !entries.has(entry.filename))
       entries.set(entry.filename, entry);
   }
+  source.listed();
   let extracted = 0;
   const tooLarge = () =>
     new BookUnreadable(

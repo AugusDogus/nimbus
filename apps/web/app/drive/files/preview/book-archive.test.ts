@@ -1,0 +1,100 @@
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { strToU8, zipSync } from "fflate";
+import { BookArchive, BookUnreadable } from "./book-archive";
+
+/**
+ * Serves `bytes` as the preview URL does: a byte range when asked for one, or the whole file
+ * when `whole`, counting the bytes sent.
+ */
+function serve(bytes: Uint8Array, whole = false) {
+  const sent = { bytes: 0 };
+  const respond = async (_input: unknown, init?: RequestInit) => {
+    const range = new Headers(init?.headers).get("range") ?? "";
+    const headers = { etag: '"book"' };
+    if (whole) {
+      sent.bytes += bytes.byteLength;
+      return new Response(bytes.slice(), { status: 200, headers });
+    }
+    const suffix = /^bytes=-(\d+)$/.exec(range);
+    const span = /^bytes=(\d+)-(\d+)$/.exec(range);
+    const start = suffix
+      ? Math.max(0, bytes.byteLength - Number(suffix[1]))
+      : Number(span?.[1] ?? 0);
+    const end = suffix
+      ? bytes.byteLength - 1
+      : Math.min(Number(span?.[2] ?? 0), bytes.byteLength - 1);
+    const body = bytes.slice(start, end + 1);
+    sent.bytes += body.byteLength;
+    return new Response(body, {
+      status: 206,
+      headers: {
+        ...headers,
+        "content-range": `bytes ${start}-${end}/${bytes.byteLength}`,
+      },
+    });
+  };
+  served = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(respond, { preconnect: globalThis.fetch.preconnect }),
+  );
+  return sent;
+}
+
+let served: ReturnType<typeof spyOn<typeof globalThis, "fetch">> | null = null;
+afterEach(() => {
+  served?.mockRestore();
+  served = null;
+});
+
+/** Why opening the book at a new address failed, or null when it opened. */
+const refusal = () =>
+  BookArchive.open(url(), signal()).then(
+    () => null,
+    (error: unknown) => error,
+  );
+
+/**
+ * A ZIP whose end record claims a one-entry directory of 47 bytes at the start, followed by
+ * `padding` bytes: the ZIP reader recomputes the directory as everything from there to the end
+ * record, far more than the record claims.
+ */
+function misdirected(padding: number) {
+  const name = strToU8("a");
+  const header = new Uint8Array(46 + name.byteLength);
+  const view = new DataView(header.buffer);
+  view.setUint32(0, 0x02014b50, true);
+  view.setUint16(28, name.byteLength, true);
+  header.set(name, 46);
+  const end = new Uint8Array(22);
+  const record = new DataView(end.buffer);
+  record.setUint32(0, 0x06054b50, true);
+  record.setUint16(8, 1, true);
+  record.setUint16(10, 1, true);
+  record.setUint32(12, header.byteLength, true);
+  record.setUint32(16, 0, true);
+  const bytes = new Uint8Array(header.byteLength + padding + end.byteLength);
+  bytes.set(header, 0);
+  bytes.set(end, header.byteLength + padding);
+  return bytes;
+}
+
+const url = () => `https://example.test/book-${crypto.randomUUID()}`;
+const signal = () => new AbortController().signal;
+
+describe("BookArchive.open", () => {
+  it("reads a book's entries through byte ranges", async () => {
+    serve(zipSync({ "a.txt": strToU8("hello") }));
+    const archive = await BookArchive.open(url(), signal());
+    expect(await archive.loadText("a.txt")).toBe("hello");
+  });
+
+  it("refuses a directory larger than it claims before fetching it", async () => {
+    const sent = serve(misdirected(20 * 1024 * 1024));
+    expect(await refusal()).toBeInstanceOf(BookUnreadable);
+    expect(sent.bytes).toBeLessThan(1024 * 1024);
+  });
+
+  it("refuses the same directory in a book sent whole", async () => {
+    serve(misdirected(20 * 1024 * 1024), true);
+    expect(await refusal()).toBeInstanceOf(BookUnreadable);
+  });
+});
