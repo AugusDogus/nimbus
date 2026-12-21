@@ -160,7 +160,7 @@ const whileHeld = Effect.fn("Shares.whileHeld")(function* <A, E, R>(
     snapshot,
     ref: refOf(snapshot),
     access,
-    authority: LinkAuthority.of(access, snapshot.share.targets),
+    authority: LinkAuthority.of(access, snapshot.members),
   });
 });
 
@@ -305,13 +305,12 @@ export const removeItems = Effect.fn("Shares.removeItems")(function* (
 ) {
   const host = yield* Sharing;
   const detach = Effect.fn("Shares.detach")(function* ({
-    snapshot: { share },
+    snapshot: { share, members },
     ref,
     access,
     authority,
   }: Checked) {
-    const managed =
-      authority.kind === "all" ? [...share.targets] : authority.managed;
+    const managed = authority.kind === "all" ? [...members] : authority.managed;
     if (managed.length === 0)
       return yield* unchanged(
         "You do not manage sharing of any item this link opens.",

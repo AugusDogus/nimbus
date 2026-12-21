@@ -765,6 +765,36 @@ describe("drive workflows", () => {
       expect(await memory.store.getShare(token)).toBeNull();
       expect(await memory.store.wasShareRevoked(token)).toBe(false);
     });
+    it("removing the items one manages takes out exactly the stored members they manage, nested ones too", async () => {
+      await writeFile(path.join(root, "other.txt"), "other");
+      const { token } = await caller().shares.createForItems({
+        paths: ["docs", "other.txt", "private.txt"],
+        expiresAt: null,
+      });
+      const link = await memory.store.getShare(token);
+      if (!link) throw new Error("Expected the link to several items");
+      await caller().files.move({
+        sourcePath: "private.txt",
+        destinationPath: "docs",
+      });
+      expect((await memory.store.shareSnapshot(link.id))?.members).toEqual([
+        "docs",
+        "docs/private.txt",
+        "other.txt",
+      ]);
+      await caller().access.grant({
+        path: "docs",
+        subject: { type: "user", id: "reader" },
+        permission: "admin",
+      });
+      await caller("reader").shares.removeItems({ id: link.id });
+      expect((await memory.store.shareSnapshot(link.id))?.members).toEqual([
+        "other.txt",
+      ]);
+      expect([
+        ...((await memory.store.getShare(token))?.targets ?? []),
+      ]).toEqual(["other.txt"]);
+    });
     it("a link that changes between its check and the write is refused, asking to try again", async () => {
       const { id } = await shareDocsWithReader();
       const racing = (write: () => Promise<unknown>) =>
