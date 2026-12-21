@@ -10,6 +10,8 @@ import { previewPromise } from "./preview-runtime";
  * encryption field), the MOBI header, the EXTH records and the full name. Books are hostile:
  * every count, offset and length is checked against the file and the record it sits in, and a
  * book whose headers disagree with themselves has no facts, rather than being read past them.
+ * Whether it is copy-protected is kept apart from the rest: once record 0 says its text is
+ * encrypted, no damage after that field makes it less so.
  */
 
 /** The PalmDB header: a 32-byte name, attributes and dates, type and creator, then the count. */
@@ -27,13 +29,18 @@ const maxText = 500;
 const minMobiHeaderLength = 132 - 16;
 const none = 0xffffffff;
 
+/**
+ * Whether the book's text is encrypted, so copy-protected and never decrypted: `unknown` when
+ * the headers that would say are damaged, so no reader should be started for it unasked.
+ */
+export type Protection = "none" | "protected" | "unknown";
+
 export type MobiFacts = {
   title: string | null;
   author: string | null;
   /** The cover picture's record, when EXTH names one and the record list holds it. */
   cover: number | null;
-  /** Whether record 0 says the book's text is encrypted: copy-protected, never decrypted. */
-  protected: boolean;
+  protection: Protection;
 };
 
 /** Where each record starts and ends in the file. */
@@ -41,9 +48,16 @@ export type Records = readonly { start: number; end: number }[];
 
 export type MobiRead =
   | { type: "ready"; facts: MobiFacts; records: Records }
-  | { type: "damaged"; reason: string };
+  | {
+      type: "damaged";
+      reason: string;
+      protection: Exclude<Protection, "none">;
+    };
 
-const damaged = (reason: string): MobiRead => ({ type: "damaged", reason });
+const damaged = (
+  reason: string,
+  protection: Exclude<Protection, "none"> = "unknown",
+): MobiRead => ({ type: "damaged", reason, protection });
 
 const latin = (bytes: Uint8Array) => String.fromCharCode(...bytes);
 
@@ -180,30 +194,35 @@ async function parse(
     return damaged(`record 0 is ${length} bytes`);
   const record = await readAt(first.start, length);
   if (record.byteLength !== length) return damaged("record 0 is cut short");
-  if (length < 16 + minMobiHeaderLength)
-    return damaged("record 0 is shorter than a MOBI header");
+  if (length < 16) return damaged("record 0 is shorter than a PalmDOC header");
   const view = new DataView(
     record.buffer,
     record.byteOffset,
     record.byteLength,
   );
+  const encrypted = view.getUint16(12) !== 0;
+  /** Damage past the encryption field leaves an encrypted book protected. */
+  const broken = (reason: string) =>
+    damaged(reason, encrypted ? "protected" : "unknown");
+  if (length < 16 + minMobiHeaderLength)
+    return broken("record 0 is shorter than a MOBI header");
   if (latin(record.subarray(16, 20)) !== "MOBI")
-    return damaged("record 0 has no MOBI header");
+    return broken("record 0 has no MOBI header");
   const mobiLength = view.getUint32(20);
   if (mobiLength < minMobiHeaderLength || 16 + mobiLength > length)
-    return damaged(`the MOBI header claims ${mobiLength} bytes`);
+    return broken(`the MOBI header claims ${mobiLength} bytes`);
   const encoding = view.getUint32(28);
   const decoder = new TextDecoder(encoding === 1252 ? "windows-1252" : "utf-8");
   const decode = (bytes: Uint8Array) => decoder.decode(bytes);
   const nameOffset = view.getUint32(84);
   const nameLength = view.getUint32(88);
   if (nameOffset > length || nameLength > length - nameOffset)
-    return damaged("the full name lies outside record 0");
+    return broken("the full name lies outside record 0");
   const exth =
     view.getUint32(128) & 0x40
       ? readExth(record, 16 + mobiLength, decode)
       : null;
-  if (typeof exth === "string") return damaged(exth);
+  if (typeof exth === "string") return broken(exth);
   const firstImage = view.getUint32(108);
   const offset = exth?.cover ?? exth?.thumbnail ?? null;
   const cover =
@@ -229,7 +248,7 @@ async function parse(
         coverRecord.end - coverRecord.start <= maxCoverBytes
           ? cover
           : null,
-      protected: view.getUint16(12) !== 0,
+      protection: encrypted ? "protected" : "none",
     },
   };
 }

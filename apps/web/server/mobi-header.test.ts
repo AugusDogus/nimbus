@@ -72,7 +72,7 @@ describe("MobiHeader", () => {
       expect(found).toMatchObject({
         title: "A Tale",
         author: "Someone",
-        protected: false,
+        protection: "none",
       });
       expect(found.cover).toBeGreaterThan(0);
       const pictures = await withBook(book, (file) => MobiHeader.cover(file));
@@ -98,9 +98,22 @@ describe("MobiHeader", () => {
 
   test("says a copy-protected book is protected, and still reads its title and cover", async () => {
     const found = await facts(await mobi({ encryption: 2, title: "Locked" }));
-    expect(found).toMatchObject({ title: "Locked", protected: true });
+    expect(found).toMatchObject({ title: "Locked", protection: "protected" });
     expect(found.cover).not.toBeNull();
-    expect((await facts(await mobi({ encryption: 1 }))).protected).toBe(true);
+    expect((await facts(await mobi({ encryption: 1 }))).protection).toBe(
+      "protected",
+    );
+  });
+
+  test("keeps a copy-protected book protected however its other headers are damaged, and says when it cannot tell", async () => {
+    const damagedExth = (book: Uint8Array) =>
+      changed(book, (view) => view.setUint32(exthAt(book) + 8, 50));
+    const locked = await read(damagedExth(await mobi({ encryption: 2 })));
+    expect(locked).toMatchObject({ type: "damaged", protection: "protected" });
+    const plain = await read(damagedExth(await mobi()));
+    expect(plain).toMatchObject({ type: "damaged", protection: "unknown" });
+    const cut = await read((await mobi({ encryption: 2 })).slice(0, 60));
+    expect(cut).toMatchObject({ type: "damaged", protection: "unknown" });
   });
 
   test("decodes entities and Windows-1252 text, and caps long titles", async () => {

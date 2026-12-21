@@ -50,14 +50,22 @@ const bookFacts = Effect.fn("PublicLinks.bookFacts")(function* (
       ).pipe(Effect.as(null)),
     ),
   );
-  return details?.kind === "book"
-    ? {
-        title: details.title,
-        author: details.author,
-        cover: details.cover,
-        protected: details.protected,
-      }
-    : { title: null, author: null, cover: false, protected: false };
+  if (details?.kind === "book")
+    return {
+      title: details.title,
+      author: details.author,
+      cover: details.cover,
+      protection: details.protection,
+    };
+  const kind = FileKind.of(relative);
+  const unreadProtection =
+    kind.type === "book" && kind.format === "epub" ? "none" : "unknown";
+  return {
+    title: null,
+    author: null,
+    cover: false,
+    protection: unreadProtection,
+  };
 });
 const locked = (headers: HeadersInit) =>
   Response.json({ passwordRequired: true }, { status: 401, headers });

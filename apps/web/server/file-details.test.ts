@@ -118,7 +118,7 @@ test.skipIf(!Bun.which("ffmpeg") || !prlimit)(
   },
 );
 
-test("a Kindle book's title, author and cover come from its headers, and a damaged one has none", async () => {
+test("a Kindle book's title, author, cover and protection come from its headers, and a damaged one has none of the first three", async () => {
   for (const format of ["mobi", "azw3"] as const) {
     const name = `Novel.${format}`;
     await Bun.write(
@@ -130,7 +130,7 @@ test("a Kindle book's title, author and cover come from its headers, and a damag
       title: "A Tale",
       author: "Someone",
       cover: true,
-      protected: false,
+      protection: "none",
     });
   }
   await Bun.write(
@@ -140,12 +140,19 @@ test("a Kindle book's title, author and cover come from its headers, and a damag
   expect(
     (await FileDetails.of("Locked.azw3", drive.absolute("Locked.azw3")))
       .details,
-  ).toMatchObject({ kind: "book", title: "Locked", protected: true });
+  ).toMatchObject({ kind: "book", title: "Locked", protection: "protected" });
+  // A damaged book has no title, author or cover, and nothing says whether it is protected.
   await drive.write("Broken.mobi", "not a book at all, only words");
   expect(
     (await FileDetails.of("Broken.mobi", drive.absolute("Broken.mobi")))
       .details,
-  ).toEqual({ kind: "none" });
+  ).toEqual({
+    kind: "book",
+    title: null,
+    author: null,
+    cover: false,
+    protection: "unknown",
+  });
 });
 
 test("other kinds have nothing to read", async () => {

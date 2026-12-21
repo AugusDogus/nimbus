@@ -1,7 +1,7 @@
 import { expect, type Frame } from "@playwright/test";
 import { bookFrame, open, position, shelf, visitorOf } from "./book-shelf";
 import { test } from "./helpers";
-import { mobi } from "./mobi-files";
+import { mobi, withRecords } from "./mobi-files";
 
 test("reads MOBI and AZW3 books in place from their covers and keeps the place", async ({
   page,
@@ -255,6 +255,59 @@ test("a copy-protected book on a view-only link says why without offering a down
       (await rpc.shares.list.query()).find((share) => share.token === token)
         ?.downloadCount,
     ).toBe(0);
+  } finally {
+    await visitor.close();
+  }
+});
+
+/** `book` with an EXTH header that claims more records than it holds, so no title is read. */
+const damagedExth = (book: Uint8Array) =>
+  withRecords(book, (records) => {
+    const [record0] = records;
+    if (record0) new DataView(record0.buffer).setUint32(16 + 264 + 8, 0xffff);
+    return records;
+  });
+
+test("a view-only link to a book with damaged headers spends no view on its card, and a protected one never", async ({
+  browser,
+  context,
+}) => {
+  const { folder, rpc } = await shelf(context, {
+    "Locked.mobi": damagedExth(await mobi({ encryption: 2 })),
+    "Damaged.mobi": damagedExth(await mobi()),
+  });
+  const visitor = await visitorOf(browser);
+  try {
+    for (const name of ["Locked.mobi", "Damaged.mobi"]) {
+      const { token } = await rpc.shares.create.mutate({
+        path: `${folder}/${name}`,
+        expiresAt: null,
+        maxDownloads: 1,
+        mode: "view",
+      });
+      const page = await visitor.newPage();
+      await page.goto(`/s/${token}`);
+      // Its title is unread: the card names the file.
+      await expect(
+        page.locator("[data-book]").getByRole("heading", { name }),
+      ).toBeVisible();
+      const start = page.getByRole("button", { name: "Start reading" });
+      if (name === "Locked.mobi") {
+        await expect(
+          page.getByText(
+            "This book is copy-protected, so it can't be opened here.",
+            { exact: true },
+          ),
+        ).toBeVisible();
+        await expect(start).toHaveCount(0);
+      } else await expect(start).toBeEnabled();
+      await page.waitForTimeout(500);
+      expect(
+        (await rpc.shares.list.query()).find((share) => share.token === token)
+          ?.downloadCount,
+      ).toBe(0);
+      await page.close();
+    }
   } finally {
     await visitor.close();
   }

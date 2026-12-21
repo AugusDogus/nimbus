@@ -143,8 +143,9 @@ const pdfDetails = Effect.fn("FileDetails.pdfDetails")(function* (
 });
 
 /**
- * A book's title, author and whether it names a cover: an EPUB's from its package document, a
- * Kindle book's from its MOBI and EXTH headers. A damaged Kindle book has none.
+ * A book's title, author, whether it names a cover and whether it is copy-protected: an EPUB's
+ * from its package document, a Kindle book's from its MOBI and EXTH headers. A damaged Kindle
+ * book has no title, author or cover, and is protected only when record 0 still says so.
  */
 const bookDetails = Effect.fn("FileDetails.bookDetails")(function* (
   format: BookFormat,
@@ -153,15 +154,23 @@ const bookDetails = Effect.fn("FileDetails.bookDetails")(function* (
 ): Effect.fn.Return<Read, DriveFailure> {
   if (format !== "epub") {
     const found = yield* MobiHeaderEffects.read(file);
-    if (found.type !== "ready") return none;
     return {
-      details: {
-        kind: "book",
-        title: found.facts.title,
-        author: found.facts.author,
-        cover: found.facts.cover !== null,
-        protected: found.facts.protected,
-      },
+      details:
+        found.type === "ready"
+          ? {
+              kind: "book",
+              title: found.facts.title,
+              author: found.facts.author,
+              cover: found.facts.cover !== null,
+              protection: found.facts.protection,
+            }
+          : {
+              kind: "book",
+              title: null,
+              author: null,
+              cover: false,
+              protection: found.protection,
+            },
       place: null,
     };
   }
@@ -173,7 +182,7 @@ const bookDetails = Effect.fn("FileDetails.bookDetails")(function* (
       title: facts.title,
       author: facts.author,
       cover: facts.cover !== null,
-      protected: false,
+      protection: "none",
     },
     place: null,
   };

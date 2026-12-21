@@ -620,7 +620,11 @@ export default function PreviewDialog({
                                 : {
                                     title: null,
                                     author: null,
-                                    protected: false,
+                                    // Unread: a Kindle book loads only once asked.
+                                    protection:
+                                      kind.format === "epub"
+                                        ? "none"
+                                        : "unknown",
                                   },
                           cover:
                             media.data?.kind === "book" &&

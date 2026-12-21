@@ -12,11 +12,15 @@ import { useReading, type PlaceStore } from "./use-reading";
 export type BookFacts = {
   title: string | null;
   author: string | null;
-  /** The book's text is encrypted: its card says so, and the reader never loads it. */
-  protected: boolean;
+  /**
+   * `protected`: the book's text is encrypted, so its card says so and the reader never loads
+   * it. `unknown`: its headers are damaged or unread, so the reader loads it only once asked,
+   * which on a view-only link spends the view only then.
+   */
+  protection: "none" | "protected" | "unknown";
 };
 
-const noFacts: BookFacts = { title: null, author: null, protected: false };
+const noFacts: BookFacts = { title: null, author: null, protection: "none" };
 
 /**
  * Where a book's title, author and cover come from, and where its reader's place is kept.
@@ -47,7 +51,7 @@ const linkFacts = z.object({
   title: z.nullable(z.string()),
   author: z.nullable(z.string()),
   cover: z.boolean(),
-  protected: z.boolean(),
+  protection: z.enum(["none", "protected", "unknown"]),
 });
 
 /** The facts, cover and place store a source gives the card. */
@@ -69,7 +73,9 @@ function resolve(book: BookSource): {
     case "link": {
       const parsed = linkFacts.safeParse(book.facts);
       return {
-        facts: parsed.success ? parsed.data : noFacts,
+        facts: parsed.success
+          ? parsed.data
+          : { ...noFacts, protection: "unknown" },
         cover:
           parsed.success && parsed.data.cover
             ? thumbnailSrc(book.entry, book.token)
@@ -168,7 +174,13 @@ export default function BookPreview({
     state.kind === "ready" && state.cover !== null ? state.cover : source.cover;
   const refused = refusal(state, source.download);
   // Encrypted, as the server read it, or as the reader found it: never decrypted or shown.
-  const locked = source.facts?.protected === true || state.kind === "protected";
+  const locked =
+    source.facts?.protection === "protected" || state.kind === "protected";
+  // The reader loads the book behind its cover, unless nothing says it is not protected: then
+  // only once asked.
+  const loads =
+    source.facts?.protection === "none" ||
+    (source.facts?.protection === "unknown" && requested);
   return (
     <div data-book className="relative flex min-h-0 min-w-0 flex-1">
       <div
@@ -246,34 +258,32 @@ export default function BookPreview({
           </>
         )}
       </div>
-      {reading.status === "ready" &&
-        source.facts !== undefined &&
-        !source.facts.protected && (
-          <BookReader
-            url={url}
-            name={name}
-            format={format}
-            mode={mode}
-            requested={requested}
-            full={full}
-            sheet={sheet}
-            opened={reading.opened?.location ?? null}
-            message={reading.message}
-            onSheet={setSheet}
-            onStart={read}
-            onStop={stop}
-            onFull={setFull}
-            onMove={reading.move}
-            onState={(next) => {
-              setState(next);
-              // A book that cannot be opened at all says why on its cover.
-              if (next.kind === "protected" || next.kind === "too-large") {
-                setFull(false);
-                setMode("cover");
-              }
-            }}
-          />
-        )}
+      {reading.status === "ready" && loads && (
+        <BookReader
+          url={url}
+          name={name}
+          format={format}
+          mode={mode}
+          requested={requested}
+          full={full}
+          sheet={sheet}
+          opened={reading.opened?.location ?? null}
+          message={reading.message}
+          onSheet={setSheet}
+          onStart={read}
+          onStop={stop}
+          onFull={setFull}
+          onMove={reading.move}
+          onState={(next) => {
+            setState(next);
+            // A book that cannot be opened at all says why on its cover.
+            if (next.kind === "protected" || next.kind === "too-large") {
+              setFull(false);
+              setMode("cover");
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
