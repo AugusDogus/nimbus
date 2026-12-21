@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { videoEndpoint } from "@/lib/video-preview";
 import { needsConversion, playConverted } from "./video-stream";
 
@@ -138,9 +139,10 @@ export default function VideoPreview({
           {preparing && (
             <span
               role="status"
-              className="pointer-events-none absolute inset-x-0 top-1/2 mx-auto w-fit rounded-lg bg-black/75 px-3 py-2 text-sm text-white"
+              className="pointer-events-none absolute inset-x-0 top-1/2 mx-auto grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/75 text-white"
             >
-              Preparing compatible video…
+              <Spinner size={20} />
+              <span className="sr-only">Preparing compatible video</span>
             </span>
           )}
           {native && endpoint && Source && (
