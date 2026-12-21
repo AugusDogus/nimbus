@@ -130,8 +130,17 @@ test("a Kindle book's title, author and cover come from its headers, and a damag
       title: "A Tale",
       author: "Someone",
       cover: true,
+      protected: false,
     });
   }
+  await Bun.write(
+    drive.absolute("Locked.azw3"),
+    await mobi({ format: "azw3", title: "Locked", encryption: 2 }),
+  );
+  expect(
+    (await FileDetails.of("Locked.azw3", drive.absolute("Locked.azw3")))
+      .details,
+  ).toMatchObject({ kind: "book", title: "Locked", protected: true });
   await drive.write("Broken.mobi", "not a book at all, only words");
   expect(
     (await FileDetails.of("Broken.mobi", drive.absolute("Broken.mobi")))

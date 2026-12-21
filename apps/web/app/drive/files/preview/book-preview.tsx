@@ -9,7 +9,14 @@ import { thumbnailSrc } from "../entry-thumbnail";
 import { useReading, type PlaceStore } from "./use-reading";
 
 /** What the server says of a book, sent with the file's details. */
-export type BookFacts = { title: string | null; author: string | null };
+export type BookFacts = {
+  title: string | null;
+  author: string | null;
+  /** The book's text is encrypted: its card says so, and the reader never loads it. */
+  protected: boolean;
+};
+
+const noFacts: BookFacts = { title: null, author: null, protected: false };
 
 /**
  * Where a book's title, author and cover come from, and where its reader's place is kept.
@@ -38,6 +45,7 @@ const linkFacts = z.object({
   title: z.nullable(z.string()),
   author: z.nullable(z.string()),
   cover: z.boolean(),
+  protected: z.boolean(),
 });
 
 /** The facts, cover and place store a source gives the card. */
@@ -56,7 +64,7 @@ function resolve(book: BookSource): {
     case "link": {
       const parsed = linkFacts.safeParse(book.facts);
       return {
-        facts: parsed.success ? parsed.data : { title: null, author: null },
+        facts: parsed.success ? parsed.data : noFacts,
         cover:
           parsed.success && parsed.data.cover
             ? thumbnailSrc(book.entry, book.token)
@@ -67,7 +75,7 @@ function resolve(book: BookSource): {
     }
     case "unknown":
       return {
-        facts: { title: null, author: null },
+        facts: noFacts,
         cover: undefined,
         place: { kind: "none" },
       };
@@ -82,20 +90,25 @@ const formatLabel: Record<BookFormat, string> = {
   azw3: "AZW3",
 };
 
-/** Why the book cannot be read here, as its card says, or null while it can be. */
+/**
+ * Why the book could not be opened, as its card says under its buttons, or null while it can
+ * be. A copy-protected book says so in place of the buttons instead.
+ */
 function refusal(state: ReaderState) {
   switch (state.kind) {
     case "failed":
       return `${state.message} You can still download it.`;
-    case "protected":
-      return "This book is copy-protected, so it can't be opened here. Download it to read it in an app that holds its license.";
     case "too-large":
       return `This book is larger than the ${Math.round(state.limit / (1024 * 1024))} MB the reader opens here. Download it to read it in a book app.`;
+    case "protected":
     case "opening":
     case "ready":
       return null;
   }
 }
+
+const protectedMessage =
+  "This book is copy-protected, so it can't be opened here. Download it to read it in an app that holds its license.";
 
 /** Shown above this, a book counts as started: its cover says how far, and offers to go on. */
 const STARTED = 0.005;
@@ -136,6 +149,8 @@ export default function BookPreview({
   const picture =
     state.kind === "ready" && state.cover !== null ? state.cover : source.cover;
   const refused = refusal(state);
+  // Encrypted, as the server read it, or as the reader found it: never decrypted or shown.
+  const locked = source.facts?.protected === true || state.kind === "protected";
   return (
     <div data-book className="relative flex min-h-0 min-w-0 flex-1">
       <div
@@ -174,24 +189,28 @@ export default function BookPreview({
                   {latest.chapter ? ` · ${latest.chapter}` : ""}
                 </p>
               )}
-              <div className="mt-3 flex flex-wrap gap-2 max-md:justify-center">
-                <Button
-                  ref={start}
-                  className="pointer-coarse:h-11"
-                  disabled={refused !== null}
-                  onClick={() => setMode("reading")}
-                >
-                  {started ? "Continue reading" : "Start reading"}
-                </Button>
-                <Button
-                  variant="secondary"
-                  className="pointer-coarse:h-11"
-                  disabled={state.kind !== "ready" || !state.contents}
-                  onClick={() => setSheet("contents")}
-                >
-                  Contents
-                </Button>
-              </div>
+              {locked ? (
+                <p className="mt-3 text-sm text-pretty">{protectedMessage}</p>
+              ) : (
+                <div className="mt-3 flex flex-wrap gap-2 max-md:justify-center">
+                  <Button
+                    ref={start}
+                    className="pointer-coarse:h-11"
+                    disabled={refused !== null}
+                    onClick={() => setMode("reading")}
+                  >
+                    {started ? "Continue reading" : "Start reading"}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    className="pointer-coarse:h-11"
+                    disabled={state.kind !== "ready" || !state.contents}
+                    onClick={() => setSheet("contents")}
+                  >
+                    Contents
+                  </Button>
+                </div>
+              )}
               {refused !== null && (
                 <p role="alert" className="mt-2 text-sm text-pretty">
                   {refused}
@@ -201,31 +220,33 @@ export default function BookPreview({
           </>
         )}
       </div>
-      {reading.status === "ready" && (
-        <BookReader
-          url={url}
-          name={name}
-          format={format}
-          mode={mode}
-          full={full}
-          sheet={sheet}
-          opened={reading.opened?.location ?? null}
-          message={reading.message}
-          onSheet={setSheet}
-          onStart={() => setMode("reading")}
-          onStop={stop}
-          onFull={setFull}
-          onMove={reading.move}
-          onState={(next) => {
-            setState(next);
-            // A book that cannot be opened at all says why on its cover.
-            if (next.kind === "protected" || next.kind === "too-large") {
-              setFull(false);
-              setMode("cover");
-            }
-          }}
-        />
-      )}
+      {reading.status === "ready" &&
+        source.facts !== undefined &&
+        !source.facts.protected && (
+          <BookReader
+            url={url}
+            name={name}
+            format={format}
+            mode={mode}
+            full={full}
+            sheet={sheet}
+            opened={reading.opened?.location ?? null}
+            message={reading.message}
+            onSheet={setSheet}
+            onStart={() => setMode("reading")}
+            onStop={stop}
+            onFull={setFull}
+            onMove={reading.move}
+            onState={(next) => {
+              setState(next);
+              // A book that cannot be opened at all says why on its cover.
+              if (next.kind === "protected" || next.kind === "too-large") {
+                setFull(false);
+                setMode("cover");
+              }
+            }}
+          />
+        )}
     </div>
   );
 }

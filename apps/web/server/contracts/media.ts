@@ -68,6 +68,8 @@ export const MediaDetails = Schema.Union([
     author: text,
     /** Whether the book names a cover picture, which its thumbnail shows. */
     cover: Schema.Boolean,
+    /** Whether the book's text is encrypted (a Kindle book's DRM), so the reader never opens it. */
+    protected: Schema.Boolean,
   }),
   Schema.Struct({ kind: Schema.Literal("none") }),
 ]);

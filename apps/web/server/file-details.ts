@@ -160,6 +160,7 @@ const bookDetails = Effect.fn("FileDetails.bookDetails")(function* (
         title: found.facts.title,
         author: found.facts.author,
         cover: found.facts.cover !== null,
+        protected: found.facts.protected,
       },
       place: null,
     };
@@ -172,6 +173,7 @@ const bookDetails = Effect.fn("FileDetails.bookDetails")(function* (
       title: facts.title,
       author: facts.author,
       cover: facts.cover !== null,
+      protected: false,
     },
     place: null,
   };

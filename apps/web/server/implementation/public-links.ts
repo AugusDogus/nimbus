@@ -51,8 +51,13 @@ const bookFacts = Effect.fn("PublicLinks.bookFacts")(function* (
     ),
   );
   return details?.kind === "book"
-    ? { title: details.title, author: details.author, cover: details.cover }
-    : { title: null, author: null, cover: false };
+    ? {
+        title: details.title,
+        author: details.author,
+        cover: details.cover,
+        protected: details.protected,
+      }
+    : { title: null, author: null, cover: false, protected: false };
 });
 const locked = (headers: HeadersInit) =>
   Response.json({ passwordRequired: true }, { status: 401, headers });

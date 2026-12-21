@@ -617,7 +617,11 @@ export default function PreviewDialog({
                               ? media.data
                               : media.isPending
                                 ? undefined
-                                : { title: null, author: null },
+                                : {
+                                    title: null,
+                                    author: null,
+                                    protected: false,
+                                  },
                           cover:
                             media.data?.kind === "book" &&
                             media.data.cover &&

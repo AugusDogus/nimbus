@@ -110,6 +110,58 @@ test("a Kindle book larger than the reader opens says so, and offers the downloa
   expect(received).toBeLessThan(1024 * 1024);
 });
 
+test("a copy-protected book shows its card and says why it cannot be opened, never loading it", async ({
+  page,
+  context,
+}) => {
+  const { folder } = await shelf(context, {
+    "Locked.azw3": await mobi({
+      format: "azw3",
+      title: "A Locked Book",
+      encryption: 2,
+    }),
+  });
+  const loaded: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname === "/api/files/download" &&
+      url.searchParams.has("preview")
+    )
+      loaded.push(request.url());
+  });
+  const preview = await open(page, folder, "Locked.azw3");
+  const card = preview.locator("[data-book]");
+  await expect(
+    card.getByRole("heading", { name: "A Locked Book" }),
+  ).toBeVisible();
+  await expect(card.getByText("A. Writer", { exact: true })).toBeVisible();
+  await expect(
+    card.getByText(
+      "This book is copy-protected, so it can't be opened here. Download it to read it in an app that holds its license.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  // Its cover is readable, and drawn by the server.
+  await expect
+    .poll(() =>
+      card
+        .locator("img")
+        .evaluate((node) =>
+          node instanceof HTMLImageElement ? node.naturalWidth : 0,
+        ),
+    )
+    .toBeGreaterThan(0);
+  await expect(
+    preview.getByRole("button", { name: "Start reading" }),
+  ).toHaveCount(0);
+  await expect(
+    preview.getByRole("region", { name: "Reading Locked.azw3" }),
+  ).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(loaded).toEqual([]);
+});
+
 const remote = "http://remote.nimbus.test";
 /** Markup a hostile book puts on its first page. */
 const hostile = `
