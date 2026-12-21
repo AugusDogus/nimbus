@@ -509,6 +509,28 @@
   }
 }
 
+/* The Spinner's motion (see spinner.tsx), here rather than in its classes so the pages that
+   draw it at startup carry it as style, not script. */
+@layer components {
+  [data-slot="spinner"] > g {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: spinner-turn 1s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  }
+  [data-slot="spinner"] circle {
+    animation: spinner-breathe 1s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-slot="spinner"] :is(g, circle) {
+      animation: none;
+    }
+    [data-slot="spinner"] circle {
+      stroke-dasharray: 26 24;
+      stroke-dashoffset: -12;
+    }
+  }
+}
+
 /*
  * On touch screens, grows a small control's hit area to at least 44 by 44 px around its center,
  * without changing how it looks or the space it takes. Mouse and trackpad layouts are unaffected.
