@@ -156,12 +156,8 @@ export function GroupDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={busy}>
-              {busy
-                ? "Saving…"
-                : editor.kind === "edit"
-                  ? "Save group"
-                  : "Create group"}
+            <Button type="submit" loading={busy}>
+              {editor.kind === "edit" ? "Save group" : "Create group"}
             </Button>
           </DialogFooter>
         </form>

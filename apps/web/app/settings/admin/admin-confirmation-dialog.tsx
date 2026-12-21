@@ -52,7 +52,7 @@ export function AdminConfirmationDialog({
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            disabled={busy}
+            loading={busy}
             onClick={() =>
               void (async () => {
                 setBusy(true);
@@ -77,7 +77,7 @@ export function AdminConfirmationDialog({
               })()
             }
           >
-            {busy ? "Saving…" : (confirmation.confirmLabel ?? "Confirm")}
+            {confirmation.confirmLabel ?? "Confirm"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

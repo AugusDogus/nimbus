@@ -257,12 +257,12 @@ export function McpSettings({ state }: { state: McpSettingsState }) {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              disabled={busy}
+              loading={busy}
               onClick={() => {
                 if (revoking) void revoke(revoking);
               }}
             >
-              {busy ? "Disconnecting…" : "Disconnect"}
+              Disconnect
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

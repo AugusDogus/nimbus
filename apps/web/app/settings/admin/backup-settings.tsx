@@ -57,12 +57,12 @@ export function BackupSettings() {
       description="Nimbus copies its database every day while it runs. Files are not included; back up the data root separately."
       action={
         <Button
+          loading={busy}
           size="compact"
           variant="tertiary"
-          disabled={busy}
           onClick={() => void backUp()}
         >
-          {busy ? "Backing up…" : "Back up now"}
+          Back up now
         </Button>
       }
     >

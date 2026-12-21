@@ -120,9 +120,9 @@ test("a library is created in Settings and a device is paired, listed and discon
     200,
   );
   await dialog.getByRole("button", { name: "Disconnect" }).click();
-  await expect(
-    dialog.getByRole("button", { name: "Disconnecting…" }),
-  ).toBeDisabled();
+  const disconnecting = dialog.getByRole("button", { name: "Disconnect" });
+  await expect(disconnecting).toHaveAttribute("aria-busy", "true");
+  await expect(disconnecting).toBeDisabled();
   await expect(rows).toHaveCount(1);
   release();
   await expect(dialog).toBeHidden();

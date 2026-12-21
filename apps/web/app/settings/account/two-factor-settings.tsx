@@ -230,16 +230,12 @@ export function TwoFactorSettings({ enabled }: { enabled: boolean }) {
                 </Button>
                 <Button
                   type="submit"
-                  disabled={busy}
+                  loading={busy}
                   variant={
                     flow.purpose === "disable" ? "destructive" : "primary"
                   }
                 >
-                  {busy
-                    ? "Checking…"
-                    : flow.purpose === "disable"
-                      ? "Turn off"
-                      : "Continue"}
+                  {flow.purpose === "disable" ? "Turn off" : "Continue"}
                 </Button>
               </DialogFooter>
             </form>
@@ -322,8 +318,8 @@ export function TwoFactorSettings({ enabled }: { enabled: boolean }) {
                 >
                   Cancel
                 </Button>
-                <Button type="submit" disabled={busy}>
-                  {busy ? "Verifying…" : "Turn on"}
+                <Button loading={busy} type="submit">
+                  Turn on
                 </Button>
               </DialogFooter>
             </form>

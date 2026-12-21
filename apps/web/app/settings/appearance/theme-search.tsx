@@ -154,13 +154,14 @@ export function ThemeSearch({
                     )}
                   </div>
                   <Button
+                    loading={installing === id}
                     variant="tertiary"
                     size="compact"
                     aria-label={`Add ${name}`}
                     disabled={disabled || installing !== null}
                     onClick={() => void install(extension)}
                   >
-                    {installing === id ? "Adding…" : "Add"}
+                    Add
                   </Button>
                 </li>
               );

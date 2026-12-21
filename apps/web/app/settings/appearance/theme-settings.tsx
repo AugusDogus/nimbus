@@ -263,13 +263,14 @@ export function ThemeSettings() {
               </p>
             </div>
             <Button
+              loading={reading}
               variant="tertiary"
               size="compact"
               disabled={disabled}
               onClick={() => input.current?.click()}
               leadingIcon={Upload}
             >
-              {reading ? "Importing…" : "Import VS Code theme"}
+              Import VS Code theme
             </Button>
           </div>
           {error && (

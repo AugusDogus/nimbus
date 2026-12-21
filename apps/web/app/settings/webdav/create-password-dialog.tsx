@@ -112,8 +112,8 @@ export default function CreatePasswordDialog({
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={busy}>
-                {busy ? "Creating…" : "Create password"}
+              <Button loading={busy} type="submit">
+                Create password
               </Button>
             </DialogFooter>
           </form>

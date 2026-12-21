@@ -48,8 +48,8 @@ export default function RevokePasswordDialog({
             {stale ? "Close" : "Cancel"}
           </AlertDialogCancel>
           {!stale && (
-            <AlertDialogAction disabled={busy} onClick={() => void revoke()}>
-              {busy ? "Revoking…" : "Revoke"}
+            <AlertDialogAction loading={busy} onClick={() => void revoke()}>
+              Revoke
             </AlertDialogAction>
           )}
         </AlertDialogFooter>

@@ -258,10 +258,11 @@ export function LibraryEditor({
                 Cancel
               </Button>
               <Button
+                loading={busy}
                 type="submit"
                 disabled={busy || folders.length === 0 || !title.trim()}
               >
-                {busy ? "Saving…" : "Save"}
+                Save
               </Button>
             </DialogFooter>
           </form>

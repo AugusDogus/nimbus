@@ -144,8 +144,8 @@ export function CreateAccountDialog({ onClose }: { onClose: () => void }) {
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={busy}>
-              {busy ? "Creating…" : "Create account"}
+            <Button loading={busy} type="submit">
+              Create account
             </Button>
           </DialogFooter>
         </form>

@@ -169,6 +169,7 @@ export function IconThemeSearch({
                     )}
                   </div>
                   <Button
+                    loading={busy}
                     variant="tertiary"
                     size="compact"
                     aria-label={`Add ${extension.displayName}`}
@@ -180,7 +181,7 @@ export function IconThemeSearch({
                       })
                     }
                   >
-                    {busy ? "Adding…" : "Add"}
+                    Add
                   </Button>
                 </li>
               );

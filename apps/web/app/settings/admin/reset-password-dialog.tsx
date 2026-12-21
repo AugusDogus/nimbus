@@ -118,8 +118,8 @@ export function ResetPasswordDialog({
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={busy}>
-              {busy ? "Saving…" : "Reset password"}
+            <Button loading={busy} type="submit">
+              Reset password
             </Button>
           </DialogFooter>
         </form>

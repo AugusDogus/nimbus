@@ -131,7 +131,7 @@ export function SessionSettings({ sessions }: { sessions: SessionSummary[] }) {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              disabled={busy}
+              loading={busy}
               onClick={() => {
                 const target = pending;
                 if (!target) return;
@@ -163,7 +163,7 @@ export function SessionSettings({ sessions }: { sessions: SessionSummary[] }) {
                   .finally(() => setBusy(false));
               }}
             >
-              {busy ? "Signing out…" : "Sign out"}
+              Sign out
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

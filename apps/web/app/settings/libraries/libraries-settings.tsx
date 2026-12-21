@@ -338,22 +338,16 @@ export function LibrariesSettings({
               {confirming?.kind === "cancel" ? "Keep" : "Cancel"}
             </AlertDialogCancel>
             <AlertDialogAction
-              disabled={busy}
+              loading={busy}
               onClick={() => {
                 if (confirming) void confirm(confirming);
               }}
             >
               {confirming?.kind === "delete"
-                ? busy
-                  ? "Deleting…"
-                  : "Delete"
+                ? "Delete"
                 : confirming?.kind === "cancel"
-                  ? busy
-                    ? "Cancelling…"
-                    : "Cancel pairing"
-                  : busy
-                    ? "Disconnecting…"
-                    : "Disconnect"}
+                  ? "Cancel pairing"
+                  : "Disconnect"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

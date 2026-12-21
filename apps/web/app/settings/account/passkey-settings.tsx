@@ -226,8 +226,8 @@ export function PasskeySettings({ passkeys }: { passkeys: PasskeySummary[] }) {
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={busy}>
-                {busy ? "Waiting for your device…" : "Continue"}
+              <Button type="submit" loading={busy}>
+                Continue
               </Button>
             </DialogFooter>
           </form>
@@ -255,7 +255,7 @@ export function PasskeySettings({ passkeys }: { passkeys: PasskeySummary[] }) {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              disabled={busy}
+              loading={busy}
               onClick={() => {
                 const target = removing;
                 if (!target) return;
@@ -276,7 +276,7 @@ export function PasskeySettings({ passkeys }: { passkeys: PasskeySummary[] }) {
                 });
               }}
             >
-              {busy ? "Removing…" : "Remove"}
+              Remove
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
