@@ -613,13 +613,13 @@ export default function PreviewDialog({
                           kind: "drive",
                           path: entry.path,
                           facts:
-                            media.data?.kind === "epub"
+                            media.data?.kind === "book"
                               ? media.data
                               : media.isPending
                                 ? undefined
                                 : { title: null, author: null },
                           cover:
-                            media.data?.kind === "epub" &&
+                            media.data?.kind === "book" &&
                             media.data.cover &&
                             hasThumbnail(entry)
                               ? thumbnailSrc(entry)

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { TRPCError } from "@trpc/server";
 import type { OpenedDriveFile } from "@nimbus/api/drive-file";
-import { FileKind } from "@/lib/file-kind";
+import { FileKind, type BookFormat } from "@/lib/file-kind";
 import { Exif } from "./exif";
 import * as Effect from "effect/Effect";
 import { check, io, driveError, DriveFailure } from "@nimbus/api/drive-runtime";
@@ -14,6 +14,7 @@ import { ThumbnailDecoders } from "./thumbnail-decoders";
 import { decodeError, MAX_INPUT_PIXELS, THUMBNAIL_SIZE } from "./thumbnails";
 import { ArchiveContents } from "./archive-contents";
 import { EpubPackageEffects } from "./epub-package";
+import { MobiHeaderEffects } from "./mobi-header";
 
 const none: Read = { details: { kind: "none" }, place: null };
 
@@ -141,16 +142,33 @@ const pdfDetails = Effect.fn("FileDetails.pdfDetails")(function* (
   };
 });
 
-/** A book's title, author and whether it names a cover, from its package document. */
-const epubDetails = Effect.fn("FileDetails.epubDetails")(function* (
+/**
+ * A book's title, author and whether it names a cover: an EPUB's from its package document, a
+ * Kindle book's from its MOBI and EXTH headers. A damaged Kindle book has none.
+ */
+const bookDetails = Effect.fn("FileDetails.bookDetails")(function* (
+  format: BookFormat,
   file: OpenedDriveFile,
   signal: AbortSignal,
 ): Effect.fn.Return<Read, DriveFailure> {
+  if (format !== "epub") {
+    const found = yield* MobiHeaderEffects.read(file);
+    if (found.type !== "ready") return none;
+    return {
+      details: {
+        kind: "book",
+        title: found.facts.title,
+        author: found.facts.author,
+        cover: found.facts.cover !== null,
+      },
+      place: null,
+    };
+  }
   if (!ArchiveContents.available()) return none;
   const { facts } = yield* EpubPackageEffects.read(file, signal);
   return {
     details: {
-      kind: "epub",
+      kind: "book",
       title: facts.title,
       author: facts.author,
       cover: facts.cover !== null,
@@ -165,13 +183,14 @@ const read = Effect.fn("FileDetails.read")(function* (
   file: OpenedDriveFile,
   signal?: AbortSignal,
 ): Effect.fn.Return<Read, DriveFailure> {
-  const kind = FileKind.of(name).type;
+  const fileKind = FileKind.of(name);
+  const kind = fileKind.type;
   if (
-    kind !== "video" &&
-    kind !== "audio" &&
-    kind !== "image" &&
-    kind !== "pdf" &&
-    kind !== "book"
+    fileKind.type !== "video" &&
+    fileKind.type !== "audio" &&
+    fileKind.type !== "image" &&
+    fileKind.type !== "pdf" &&
+    fileKind.type !== "book"
   )
     return none;
   const source = descriptorPaths
@@ -181,13 +200,13 @@ const read = Effect.fn("FileDetails.read")(function* (
 
   const deadline = signal ?? AbortSignal.timeout(15_000);
   const task =
-    kind === "image"
+    fileKind.type === "image"
       ? imageDetails(source, deadline)
-      : kind === "pdf"
+      : fileKind.type === "pdf"
         ? pdfDetails(file, deadline)
-        : kind === "book"
-          ? epubDetails(file, deadline)
-          : mediaDetails(kind, source, deadline);
+        : fileKind.type === "book"
+          ? bookDetails(fileKind.format, file, deadline)
+          : mediaDetails(fileKind.type, source, deadline);
   return yield* limit(Effect.uninterruptible(task), deadline).pipe(
     Effect.catch((error) => {
       if (

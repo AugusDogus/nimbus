@@ -50,7 +50,7 @@ const bookFacts = Effect.fn("PublicLinks.bookFacts")(function* (
       ).pipe(Effect.as(null)),
     ),
   );
-  return details?.kind === "epub"
+  return details?.kind === "book"
     ? { title: details.title, author: details.author, cover: details.cover }
     : { title: null, author: null, cover: false };
 });

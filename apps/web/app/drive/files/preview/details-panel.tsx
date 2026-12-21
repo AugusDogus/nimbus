@@ -306,8 +306,8 @@ function kindRows(
     );
   else if (kind.type === "book")
     rows.push(
-      row("Title", media?.kind === "epub" ? media.title : null),
-      row("Author", media?.kind === "epub" ? media.author : null),
+      row("Title", media?.kind === "book" ? media.title : null),
+      row("Author", media?.kind === "book" ? media.author : null),
       {
         label: "SHA-256",
         value: <HashRow path={entry.path} enabled={hashEnabled} />,

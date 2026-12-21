@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { utimes } from "node:fs/promises";
 import sharp from "sharp";
+import { mobi } from "@/e2e/mobi-files";
 import { openTestDrive, type TestDrive } from "./drive-testing";
 import { FileDetails } from "./file-details";
 
@@ -116,6 +117,27 @@ test.skipIf(!Bun.which("ffmpeg") || !prlimit)(
     });
   },
 );
+
+test("a Kindle book's title, author and cover come from its headers, and a damaged one has none", async () => {
+  for (const format of ["mobi", "azw3"] as const) {
+    const name = `Novel.${format}`;
+    await Bun.write(
+      drive.absolute(name),
+      await mobi({ format, title: "A Tale", author: "Someone" }),
+    );
+    expect((await FileDetails.of(name, drive.absolute(name))).details).toEqual({
+      kind: "book",
+      title: "A Tale",
+      author: "Someone",
+      cover: true,
+    });
+  }
+  await drive.write("Broken.mobi", "not a book at all, only words");
+  expect(
+    (await FileDetails.of("Broken.mobi", drive.absolute("Broken.mobi")))
+      .details,
+  ).toEqual({ kind: "none" });
+});
 
 test("other kinds have nothing to read", async () => {
   await drive.write("archive.img", "bytes");

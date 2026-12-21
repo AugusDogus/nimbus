@@ -63,7 +63,7 @@ export const MediaDetails = Schema.Union([
     title: text,
   }),
   Schema.Struct({
-    kind: Schema.Literal("epub"),
+    kind: Schema.Literal("book"),
     title: text,
     author: text,
     /** Whether the book names a cover picture, which its thumbnail shows. */
