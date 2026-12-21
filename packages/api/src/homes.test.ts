@@ -453,11 +453,7 @@ describe("home folders", () => {
     expect(await Homes.prepare(memory.store)).toMatchObject({
       kind: "refused",
     });
-    await memory.store.revokeShare({
-      id: "link",
-      createdBy: "user-1",
-      targets: linkTargets("USERS"),
-    });
+    await memory.store.revokeShare({ kind: "any", id: "link" });
     await ready();
     await Homes.backfill(memory.store);
     // On a case-insensitive volume these name the protected folders.

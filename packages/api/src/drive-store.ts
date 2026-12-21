@@ -51,8 +51,30 @@ export type LinkRemoval = {
   /** Its stored targets at or under the trashed item, now removed, in path order. */
   removed: string[];
 };
-/** A link as it was checked: a write to it applies only while it still has these targets. */
-export type ShareRef = Pick<Share, "id" | "createdBy" | "targets">;
+/**
+ * A link read in one snapshot: with every target row it has stored, `members`, in path order,
+ * nested ones too, which moves can leave inside another target, and the access epoch then.
+ */
+export type ShareSnapshot = {
+  share: Share;
+  members: readonly string[];
+  accessEpoch: number;
+};
+/**
+ * A link as it was checked: a write to it applies only while it still has exactly these members
+ * and access is still at this epoch, so authority decided on the snapshot holds for the write.
+ */
+export type ShareRef = Pick<Share, "id" | "createdBy"> &
+  Pick<ShareSnapshot, "members" | "accessEpoch">;
+/** How a write to a link checked as `ShareRef` went: "changed" when it moved since. */
+export type ShareWrite<A> =
+  | { kind: "done"; value: A }
+  | { kind: "gone" }
+  | { kind: "changed" };
+/** Which link a turn-off is for: as checked, or by id whatever it holds now. */
+export type RevokedLink =
+  | { kind: "checked"; link: ShareRef }
+  | { kind: "any"; id: string };
 /**
  * A link's new settings. Its password is kept as stored when saved, never copied from an
  * earlier read, so a concurrent change to it is not undone.
@@ -155,23 +177,24 @@ export type DriveStore = {
   getShare(token: string): Promise<Share | null>;
   /** The live link with this id, whoever made it. */
   shareById(id: string): Promise<Share | null>;
+  /** The live link with this id, its members and the access epoch, in one snapshot. */
+  shareSnapshot(id: string): Promise<ShareSnapshot | null>;
   listShares(userId: string): Promise<Share[]>;
-  /** Change a link's settings, or return null if it is gone or its targets changed. */
-  updateShare(link: ShareRef, settings: ShareSettings): Promise<Share | null>;
+  /** Change a link's settings while it is as checked. */
+  updateShare(
+    link: ShareRef,
+    settings: ShareSettings,
+  ): Promise<ShareWrite<Share>>;
   /**
-   * Remove `paths`, among its live targets, from a link, and delete the link if that leaves it no
-   * target: "detached" or "deleted". Null, changing nothing, when the link is
-   * gone, its targets changed or none of `paths` is one.
+   * Remove `paths`, among its members, from a link while it is as checked, and delete the link
+   * if that leaves it none, counted in the same transaction: "detached" or "deleted".
    */
-  detachShareTargets(
+  removeShareMembers(
     link: ShareRef,
     paths: readonly string[],
-  ): Promise<"detached" | "deleted" | null>;
-  /**
-   * Delete a link and remember that its owner turned it off, unless it is gone or its targets
-   * changed: true when this call deleted it.
-   */
-  revokeShare(link: ShareRef): Promise<boolean>;
+  ): Promise<ShareWrite<"detached" | "deleted">>;
+  /** Delete a link and remember that it was turned off. */
+  revokeShare(link: RevokedLink): Promise<ShareWrite<void>>;
   /** Whether `token` belonged to a link its owner revoked, within the records' retention. */
   wasShareRevoked(token: string): Promise<boolean>;
   /** Remove revoked-link records older than their retention at `now`. */

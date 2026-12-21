@@ -251,7 +251,7 @@ export const sharingOf = Effect.fn("FilePanel.sharingOf")(function* (
         madeBy: madeBy(link.createdBy),
         others: link.targets.length - 1,
       };
-      return LinkAuthority.of(access, link).kind === "all"
+      return LinkAuthority.of(access, link.targets).kind === "all"
         ? { kind: "managed" as const, ...facts, token: link.token }
         : { kind: "partial" as const, ...facts };
     }),

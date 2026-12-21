@@ -765,6 +765,46 @@ describe("drive workflows", () => {
       expect(await memory.store.getShare(token)).toBeNull();
       expect(await memory.store.wasShareRevoked(token)).toBe(false);
     });
+    it("a link that changes between its check and the write is refused, asking to try again", async () => {
+      const { id } = await shareDocsWithReader();
+      const racing = (write: () => Promise<unknown>) =>
+        appRouter.createCaller({
+          headers: new Headers(),
+          session: { user: { id: "user-1" } },
+          sessionStillValid: async () => true,
+          drive: {
+            ...memory.store,
+            // Access moves on while the link is checked.
+            async grantsForUser(userId: string) {
+              await write();
+              return memory.store.grantsForUser(userId);
+            },
+          },
+          preferences: {
+            getUserPreferences: async () => null,
+            setUserPreferences: async (_id, value) => value,
+          },
+        });
+      const moved = racing(() => memory.store.accessEpoch());
+      const tryAgain: unknown = expect.stringContaining("Try again.");
+      const changed = { code: "CONFLICT", message: tryAgain };
+      await expect(
+        moved.shares.update({
+          id,
+          expiresAt: null,
+          maxDownloads: 1,
+          mode: "view",
+          password: { kind: "keep" },
+        }),
+      ).rejects.toMatchObject(changed);
+      await expect(moved.shares.removeItems({ id })).rejects.toMatchObject(
+        changed,
+      );
+      expect(await memory.store.shareById(id)).toMatchObject({
+        maxDownloads: null,
+        targets: ["docs", "private.txt"],
+      });
+    });
     it("trashing an item removes it from every link for good, and the link goes with its last item", async () => {
       resetAuditForTest();
       const events: RecordedAuditEvent[] = [];
@@ -977,11 +1017,11 @@ describe("drive workflows", () => {
     const losingAdmin = () => {
       const drive = {
         ...memory.store,
-        async shareById(id: string) {
-          const share = await memory.store.shareById(id);
+        async shareSnapshot(id: string) {
+          const read = await memory.store.shareSnapshot(id);
           for (const grant of await memory.store.grantsForPath("docs"))
             await memory.store.removeGrant(grant.id);
-          return share && { ...share };
+          return read;
         },
       };
       return appRouter.createCaller({
@@ -1028,10 +1068,9 @@ describe("drive workflows", () => {
         sessionStillValid: async () => true,
         drive: {
           ...memory.store,
-          async shareById(id: string) {
-            const share = await memory.store.shareById(id);
-            const read = share && { ...share };
-            if (share?.targets[0] === "docs")
+          async shareSnapshot(id: string) {
+            const read = await memory.store.shareSnapshot(id);
+            if (read?.share.targets[0] === "docs")
               await caller().files.rename({ path: "docs", newName: "moved" });
             return read;
           },
@@ -1064,13 +1103,13 @@ describe("drive workflows", () => {
         drive: {
           ...memory.store,
           // Another writer sets a password after each time this edit reads the link.
-          async shareById(id: string) {
-            const share = await memory.store.shareById(id);
+          async shareSnapshot(id: string) {
+            const read = await memory.store.shareSnapshot(id);
             const stored = [...memory.shares.values()].find(
               (entry) => entry.id === id,
             );
             if (stored) stored.passwordHash = `newer-hash-${++reads}`;
-            return share;
+            return read;
           },
         },
         preferences: {

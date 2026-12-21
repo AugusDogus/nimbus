@@ -148,14 +148,20 @@ it.effect(
         mode: "view" as const,
       };
       const refused = yield* Shares.remove(
-        { revokeShare: async () => false },
+        { revokeShare: async () => ({ kind: "gone" }) },
         owner,
         link,
+        { kind: "any", id: link.id },
       ).pipe(Effect.provideService(Sharing, denied), Effect.flip);
       expect(refused).toMatchObject({ code: "NOT_FOUND" });
       expect(refused.message).toContain("The link is unchanged.");
       const recorded: string[] = [];
-      yield* Shares.remove({ revokeShare: async () => true }, owner, link).pipe(
+      yield* Shares.remove(
+        { revokeShare: async () => ({ kind: "done", value: undefined }) },
+        owner,
+        link,
+        { kind: "any", id: link.id },
+      ).pipe(
         Effect.provideService(Sharing, {
           ...denied,
           audit: (_user, event) =>

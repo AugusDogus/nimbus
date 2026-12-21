@@ -11,6 +11,7 @@ import type {
   PendingChange,
   Share,
   ShareRef,
+  ShareWrite,
   TrashItem,
 } from "./drive-store";
 import { isWithinPath } from "./safe-path";
@@ -37,16 +38,6 @@ function live(share: StoredShare): Share | null {
   const targets = LinkTargets.fromStored(share.targets);
   return targets ? { ...share, targets } : null;
 }
-
-const matchesShare = (share: StoredShare, link: ShareRef) => {
-  const current = live(share);
-  return (
-    current !== null &&
-    share.id === link.id &&
-    share.createdBy === link.createdBy &&
-    LinkTargets.same(current.targets, link.targets)
-  );
-};
 
 export function createTestDriveStore() {
   const users = new Map<string, DriveUser>([
@@ -93,6 +84,29 @@ export function createTestDriveStore() {
     }
   };
   const revokedShares = new Set<string>();
+  // Tests edit the maps directly, so cached access is never reused.
+  let epoch = 0;
+  type Held =
+    | { kind: "held"; token: string; stored: StoredShare }
+    | Exclude<ShareWrite<never>, { kind: "done" }>;
+  /** The stored link `id`, whatever it holds. */
+  const held = (id: string): Held => {
+    for (const [token, stored] of shares)
+      if (stored.id === id) return { kind: "held", token, stored };
+    return { kind: "gone" };
+  };
+  /** The link `link` names while it is as checked, as `DriveStore.updateShare` asks. */
+  const holds = (link: ShareRef): Held => {
+    const found = held(link.id);
+    if (found.kind !== "held" || found.stored.createdBy !== link.createdBy)
+      return { kind: "gone" };
+    const members = [...found.stored.targets].sort();
+    return link.accessEpoch === epoch &&
+      members.length === link.members.length &&
+      members.every((path, index) => path === link.members[index])
+      ? found
+      : { kind: "changed" };
+  };
   const trash = new Map<string, TrashItem>();
   const properties = new Map<string, DavProperty[]>();
   const homes = new Map<string, Home>();
@@ -113,8 +127,6 @@ export function createTestDriveStore() {
   /** Undone receipts by id, with when each claim lapses. */
   const undone = new Map<string, number>();
   const versions = createTestFileVersionStore();
-  // Tests edit the maps directly, so cached access is never reused.
-  let epoch = 0;
   const store: DriveStore = {
     async accessEpoch() {
       return ++epoch;
@@ -168,47 +180,54 @@ export function createTestDriveStore() {
     async listShares(userId) {
       return liveShares().filter((share) => share.createdBy === userId);
     },
-    async detachShareTargets(link, paths) {
-      for (const [token, share] of shares)
-        if (matchesShare(share, link)) {
-          const kept = share.targets.filter(
-            (target) => !paths.includes(target),
-          );
-          if (kept.length === share.targets.length) return null;
-          if (kept.length === 0) {
-            shares.delete(token);
-            return "deleted";
-          }
-          share.targets = kept;
-          return "detached";
-        }
+    async shareSnapshot(id) {
+      for (const stored of shares.values()) {
+        const share = stored.id === id ? live(stored) : null;
+        if (share)
+          return {
+            share,
+            members: [...stored.targets].sort(),
+            accessEpoch: ++epoch,
+          };
+      }
       return null;
     },
-    async revokeShare(link) {
-      for (const [token, share] of shares)
-        if (matchesShare(share, link)) {
-          shares.delete(token);
-          revokedShares.add(token);
-          return true;
-        }
-      return false;
+    async removeShareMembers(link, paths) {
+      const found = holds(link);
+      if (found.kind !== "held") return found;
+      const { token, stored } = found;
+      const kept = stored.targets.filter((target) => !paths.includes(target));
+      if (kept.length === stored.targets.length) return { kind: "changed" };
+      if (kept.length === 0) {
+        shares.delete(token);
+        return { kind: "done", value: "deleted" };
+      }
+      stored.targets = kept;
+      return { kind: "done", value: "detached" };
+    },
+    async revokeShare(which) {
+      const found =
+        which.kind === "checked" ? holds(which.link) : held(which.id);
+      if (found.kind !== "held") return found;
+      shares.delete(found.token);
+      revokedShares.add(found.token);
+      return { kind: "done", value: undefined };
     },
     async wasShareRevoked(token) {
       return revokedShares.has(token);
     },
     async pruneRevokedShares() {},
     async updateShare(link, { password, ...settings }) {
-      for (const [token, share] of shares)
-        if (matchesShare(share, link)) {
-          const updated = {
-            ...share,
-            ...settings,
-            ...(password.kind === "replace" && { passwordHash: password.hash }),
-          };
-          shares.set(token, updated);
-          return live(updated);
-        }
-      return null;
+      const found = holds(link);
+      if (found.kind !== "held") return found;
+      const updated = {
+        ...found.stored,
+        ...settings,
+        ...(password.kind === "replace" && { passwordHash: password.hash }),
+      };
+      shares.set(found.token, updated);
+      const share = live(updated);
+      return share ? { kind: "done", value: share } : { kind: "gone" };
     },
     async claimDownload(id) {
       for (const share of shares.values())

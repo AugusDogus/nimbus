@@ -145,14 +145,40 @@ export const ShareRecords = {
       reader,
       reader.select().from(shares).where(eq(shares.createdBy, userId)).all(),
     ),
-  /** The link `link` names, if it is still made by the same account and has the same targets. */
-  matching(tx: Transaction, link: ShareRef): Share | null {
-    const found = ShareRecords.byId(tx, link.id);
-    return found &&
-      found.createdBy === link.createdBy &&
-      LinkTargets.same(found.targets, link.targets)
-      ? found
-      : null;
+  /** Every target row the link `id` stores, in path order, nested ones too. */
+  members: (reader: Reader, id: string): string[] =>
+    reader
+      .select({ path: shareTargets.path })
+      .from(shareTargets)
+      .where(eq(shareTargets.shareId, id))
+      .orderBy(shareTargets.path)
+      .all()
+      .map((row) => row.path),
+  /** The link `id`, held whatever it stores now. */
+  held(
+    reader: Reader,
+    id: string,
+  ): { kind: "held"; share: Share } | { kind: "gone" } {
+    const share = ShareRecords.byId(reader, id);
+    return share ? { kind: "held", share } : { kind: "gone" };
+  },
+  /**
+   * How `link`, as checked, stands now that access is at `epoch`: held while it is made by the
+   * same account, stores exactly the same members and access has not moved.
+   */
+  holds(
+    reader: Reader,
+    link: ShareRef,
+    epoch: number,
+  ): { kind: "held"; share: Share } | { kind: "gone" } | { kind: "changed" } {
+    const found = ShareRecords.byId(reader, link.id);
+    if (!found || found.createdBy !== link.createdBy) return { kind: "gone" };
+    const members = ShareRecords.members(reader, link.id);
+    return epoch === link.accessEpoch &&
+      members.length === link.members.length &&
+      members.every((path, index) => path === link.members[index])
+      ? { kind: "held", share: found }
+      : { kind: "changed" };
   },
   /**
    * Remove `paths`, targets of the link `id`, from it, and the link when it has no target left.

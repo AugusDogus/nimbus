@@ -42,6 +42,17 @@ const share = (id: string, ...paths: [string, ...string[]]) => ({
   maxDownloads: null,
   mode: "download" as const,
 });
+/** The link `id` as checked now, for a write. */
+const checked = async (id: string) => {
+  const read = await store.shareSnapshot(id);
+  if (!read) throw new Error(`Expected the link ${id}`);
+  return {
+    id,
+    createdBy: read.share.createdBy,
+    members: read.members,
+    accessEpoch: read.accessEpoch,
+  };
+};
 const grant = (id: string, path: string) => ({
   id,
   path,
@@ -283,11 +294,11 @@ test("a live link is found by its id whoever made it, and not once turned off", 
     createdBy: "owner",
   });
   expect(await store.shareById("missing")).toBeNull();
-  await store.revokeShare(share("found", "docs"));
+  await store.revokeShare({ kind: "any", id: "found" });
   expect(await store.shareById("found")).toBeNull();
 });
 
-test("a link changes only as it was checked: same creator, still at the same path", async () => {
+test("a link changes only as it was checked: same creator, same members", async () => {
   await store.createShare({ ...share("limited", "docs"), maxDownloads: 2 });
   const settings = {
     expiresAt: 5000,
@@ -295,43 +306,44 @@ test("a link changes only as it was checked: same creator, still at the same pat
     mode: "view" as const,
     password: { kind: "keep" as const },
   };
-  const checked = share("limited", "docs");
+  const link = await checked("limited");
   expect(
-    await store.updateShare({ ...checked, createdBy: "reader" }, settings),
-  ).toBeNull();
+    await store.updateShare({ ...link, createdBy: "reader" }, settings),
+  ).toEqual({ kind: "gone" });
   expect(
-    await store.updateShare(
-      { ...checked, targets: linkTargets("moved") },
-      settings,
-    ),
-  ).toBeNull();
-  await store.revokeShare({ ...checked, targets: linkTargets("moved") });
+    await store.updateShare({ ...link, members: ["moved"] }, settings),
+  ).toEqual({ kind: "changed" });
+  expect(
+    await store.revokeShare({
+      kind: "checked",
+      link: { ...link, members: ["moved"] },
+    }),
+  ).toEqual({ kind: "changed" });
   expect((await store.getShare("token-limited"))?.mode).toBe("download");
-  expect(await store.updateShare(checked, settings)).toMatchObject({
-    expiresAt: 5000,
-    maxDownloads: null,
-    mode: "view",
+  expect(await store.updateShare(link, settings)).toMatchObject({
+    kind: "done",
+    value: { expiresAt: 5000, maxDownloads: null, mode: "view" },
   });
   expect(await store.claimDownload("limited")).toBe(true);
 });
 
 test("a link's password is left as stored when kept, and replaced or removed otherwise", async () => {
   await store.createShare({ ...share("locked", "docs"), passwordHash: "one" });
-  const checked = share("locked", "docs");
+  const link = await checked("locked");
   const settings = {
     expiresAt: null,
     maxDownloads: null,
     mode: "view" as const,
   };
   const hash = async () => (await store.getShare("token-locked"))?.passwordHash;
-  await store.updateShare(checked, { ...settings, password: { kind: "keep" } });
+  await store.updateShare(link, { ...settings, password: { kind: "keep" } });
   expect(await hash()).toBe("one");
-  await store.updateShare(checked, {
+  await store.updateShare(link, {
     ...settings,
     password: { kind: "replace", hash: "two" },
   });
   expect(await hash()).toBe("two");
-  await store.updateShare(checked, {
+  await store.updateShare(link, {
     ...settings,
     password: { kind: "replace", hash: null },
   });
@@ -783,7 +795,7 @@ const revokedRows = () =>
 test("a revoked link reads as turned off for 90 days, then as unknown, and is pruned", async () => {
   setSystemTime(new Date(1_000 * day));
   await store.createShare(share("old", "a"));
-  await store.revokeShare(share("old", "a"));
+  await store.revokeShare({ kind: "any", id: "old" });
   expect(await store.wasShareRevoked("token-old")).toBe(true);
   expect(await store.wasShareRevoked("token-never")).toBe(false);
 
@@ -793,7 +805,7 @@ test("a revoked link reads as turned off for 90 days, then as unknown, and is pr
   expect(revokedRows()).toHaveLength(1);
   // The next revoke prunes it, and so does the retention job.
   await store.createShare(share("next", "b"));
-  await store.revokeShare(share("next", "b"));
+  await store.revokeShare({ kind: "any", id: "next" });
   expect(revokedRows()).toHaveLength(1);
   setSystemTime(new Date(1_181 * day));
   await store.pruneRevokedShares(Date.now());
@@ -805,11 +817,11 @@ test("an owner keeps at most the 1,000 most recent revoked links", async () => {
   for (let index = 0; index < 1_003; index++) {
     setSystemTime(new Date(1_000 * day + index));
     await store.createShare(share(`s${index}`, `p${index}`));
-    await store.revokeShare(share(`s${index}`, `p${index}`));
+    await store.revokeShare({ kind: "any", id: `s${index}` });
   }
   setSystemTime(new Date(1_000 * day + 1_003));
   await store.createShare({ ...share("theirs", "q"), createdBy: "reader" });
-  await store.revokeShare({ ...share("theirs", "q"), createdBy: "reader" });
+  await store.revokeShare({ kind: "any", id: "theirs" });
   expect(revokedRows().filter((row) => row.owner === "owner")).toHaveLength(
     1_000,
   );
@@ -928,27 +940,72 @@ test("a link moved inside another of its items is opened through the outer one",
   ]);
 });
 
-test("a link changes only while it still has the targets it was checked with", async () => {
+test("a link changes only while every member it stored and the access epoch are as read in one snapshot", async () => {
   await store.createShare(share("items", "a", "b"));
-  const checked = share("items", "a", "b");
-  await store.movePath("b", "c");
+  await store.movePath("b", "a/b");
+  const read = await store.shareSnapshot("items");
+  // The nested member is stored, though the link opens it through "a".
+  expect(read).toMatchObject({
+    share: { targets: ["a"] },
+    members: ["a", "a/b"],
+  });
   const settings = {
     expiresAt: null,
     maxDownloads: 5,
     mode: "view" as const,
     password: { kind: "keep" as const },
   };
-  expect(await store.updateShare(checked, settings)).toBeNull();
-  expect(await store.revokeShare(checked)).toBe(false);
-  expect(await store.getShare("token-items")).not.toBeNull();
-  const current = share("items", "a", "c");
-  expect(await store.updateShare(current, settings)).toMatchObject({
-    maxDownloads: 5,
-    targets: ["a", "c"],
+  const stale = await checked("items");
+  await store.saveGrant(grant("meanwhile", "elsewhere"));
+  expect(await store.updateShare(stale, settings)).toEqual({ kind: "changed" });
+  expect(await store.removeShareMembers(stale, ["a/b"])).toEqual({
+    kind: "changed",
   });
-  expect(await store.revokeShare(current)).toBe(true);
+  expect(await store.revokeShare({ kind: "checked", link: stale })).toEqual({
+    kind: "changed",
+  });
+  const moved = await checked("items");
+  await store.movePath("a/b", "c");
+  expect(await store.updateShare(moved, settings)).toEqual({ kind: "changed" });
+  await store.movePath("c", "a/b");
+  // Exactly the stored members named go, nested ones too.
+  expect(
+    await store.removeShareMembers(await checked("items"), ["a/b"]),
+  ).toEqual({ kind: "done", value: "detached" });
+  expect((await store.shareSnapshot("items"))?.members).toEqual(["a"]);
+  expect(
+    await store.updateShare(await checked("items"), settings),
+  ).toMatchObject({ kind: "done", value: { maxDownloads: 5, targets: ["a"] } });
+  expect(await store.removeShareMembers(await checked("items"), ["a"])).toEqual(
+    { kind: "done", value: "deleted" },
+  );
+  expect(await store.getShare("token-items")).toBeNull();
+  expect(
+    client
+      .query<{ n: number }, []>("SELECT count(*) AS n FROM nimbus_share")
+      .get()?.n,
+  ).toBe(0);
+  expect(await store.removeShareMembers(moved, ["a"])).toEqual({
+    kind: "gone",
+  });
+});
+
+test("a link's creator turns it off whatever it holds now", async () => {
+  await store.createShare(share("items", "a", "b"));
+  const stale = await checked("items");
+  await store.movePath("b", "c");
+  expect(await store.revokeShare({ kind: "checked", link: stale })).toEqual({
+    kind: "changed",
+  });
+  expect(await store.revokeShare({ kind: "any", id: "items" })).toEqual({
+    kind: "done",
+    value: undefined,
+  });
   expect(await store.getShare("token-items")).toBeNull();
   expect(await store.wasShareRevoked("token-items")).toBe(true);
+  expect(await store.revokeShare({ kind: "any", id: "items" })).toEqual({
+    kind: "gone",
+  });
 });
 
 test("trash rows saved with a link by earlier releases restore the item and discard the link", async () => {

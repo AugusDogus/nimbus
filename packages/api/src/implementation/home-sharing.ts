@@ -115,7 +115,10 @@ export const remove = Effect.fn("HomeSharing.remove")(function* (
   if (input.kind === "link") {
     const link = records.links.find((entry) => entry.id === input.id);
     if (!link) return yield* gone();
-    return yield* Shares.remove(drive, access, link);
+    return yield* Shares.remove(drive, access, link, {
+      kind: "any",
+      id: link.id,
+    });
   }
   if (input.kind === "uploadLink") {
     const request = records.fileRequests.find((entry) => entry.id === input.id);

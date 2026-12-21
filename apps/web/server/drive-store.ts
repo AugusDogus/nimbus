@@ -18,6 +18,7 @@ import {
   type Grant,
   type PendingChange,
   type Share,
+  type ShareWrite,
 } from "@nimbus/api/drive-store";
 import { FileVersions } from "@nimbus/api/file-versions";
 import { ServerRun } from "@nimbus/api/server-run";
@@ -140,6 +141,18 @@ function pruneRevoked(tx: Transaction, now: number) {
   tx.delete(revokedShares)
     .where(lte(revokedShares.revokedAt, now - RevokedShares.retentionMs))
     .run();
+}
+
+/** The access epoch, read in `reader`'s snapshot. */
+function accessEpochOf(reader: Pick<Database, "all">) {
+  const [row] = reader.all<{ value: number }>(
+    sql`SELECT value FROM nimbus_access_epoch WHERE id = 0`,
+  );
+  if (!row)
+    throw new Error(
+      "The nimbus_access_epoch row is missing, so Nimbus cannot tell whether cached permissions are current. Restart Nimbus to rerun its migrations; no data was changed.",
+    );
+  return row.value;
 }
 
 /** Remember that `link`, just deleted, was turned off, within each owner's bound. */
@@ -306,14 +319,7 @@ export function createDriveStore(database: Database): DriveStore {
   const group = GroupCommit.of(database);
   return {
     async accessEpoch() {
-      const [row] = database.all<{ value: number }>(
-        sql`SELECT value FROM nimbus_access_epoch WHERE id = 0`,
-      );
-      if (!row)
-        throw new Error(
-          "The nimbus_access_epoch row is missing, so Nimbus cannot tell whether cached permissions are current. Restart Nimbus to rerun its migrations; no data was changed.",
-        );
-      return row.value;
+      return accessEpochOf(database);
     },
     async getUser(id) {
       const [row] = await database.select().from(user).where(eq(user.id, id));
@@ -439,38 +445,68 @@ export function createDriveStore(database: Database): DriveStore {
     async listShares(userId) {
       return ShareRecords.byCreator(database, userId);
     },
+    async shareSnapshot(id) {
+      return database.transaction((tx) => {
+        const share = ShareRecords.byId(tx, id);
+        return share
+          ? {
+              share,
+              members: ShareRecords.members(tx, id),
+              accessEpoch: accessEpochOf(tx),
+            }
+          : null;
+      });
+    },
     async updateShare(link, { password, ...settings }) {
-      return database.transaction((tx) => {
-        const found = ShareRecords.matching(tx, link);
-        if (!found) return null;
-        const [row] = tx
-          .update(shares)
-          .set(
-            password.kind === "keep"
-              ? settings
-              : { ...settings, passwordHash: password.hash },
-          )
-          .where(eq(shares.id, found.id))
-          .returning()
-          .all();
-        return row ? { ...row, targets: found.targets } : null;
-      });
+      return database.transaction(
+        (tx): ShareWrite<Share> => {
+          const held = ShareRecords.holds(tx, link, accessEpochOf(tx));
+          if (held.kind !== "held") return held;
+          const [row] = tx
+            .update(shares)
+            .set(
+              password.kind === "keep"
+                ? settings
+                : { ...settings, passwordHash: password.hash },
+            )
+            .where(eq(shares.id, link.id))
+            .returning()
+            .all();
+          return row
+            ? { kind: "done", value: { ...row, targets: held.share.targets } }
+            : { kind: "gone" };
+        },
+        { behavior: "immediate" },
+      );
     },
-    async detachShareTargets(link, paths) {
-      return database.transaction((tx) => {
-        const found = ShareRecords.matching(tx, link);
-        return found ? ShareRecords.detachTargets(tx, found.id, paths) : null;
-      });
+    async removeShareMembers(link, paths) {
+      return database.transaction(
+        (tx): ShareWrite<"detached" | "deleted"> => {
+          const held = ShareRecords.holds(tx, link, accessEpochOf(tx));
+          if (held.kind !== "held") return held;
+          const outcome = ShareRecords.detachTargets(tx, link.id, paths);
+          return outcome
+            ? { kind: "done", value: outcome }
+            : { kind: "changed" };
+        },
+        { behavior: "immediate" },
+      );
     },
-    async revokeShare(link) {
+    async revokeShare(which) {
       const now = Date.now();
-      return database.transaction((tx) => {
-        const found = ShareRecords.matching(tx, link);
-        if (!found) return false;
-        tx.delete(shares).where(eq(shares.id, found.id)).run();
-        rememberRevoked(tx, found, now);
-        return true;
-      });
+      return database.transaction(
+        (tx): ShareWrite<void> => {
+          const held =
+            which.kind === "checked"
+              ? ShareRecords.holds(tx, which.link, accessEpochOf(tx))
+              : ShareRecords.held(tx, which.id);
+          if (held.kind !== "held") return held;
+          tx.delete(shares).where(eq(shares.id, held.share.id)).run();
+          rememberRevoked(tx, held.share, now);
+          return { kind: "done", value: undefined };
+        },
+        { behavior: "immediate" },
+      );
     },
     async wasShareRevoked(token) {
       return (

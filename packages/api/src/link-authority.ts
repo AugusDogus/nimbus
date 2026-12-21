@@ -1,5 +1,4 @@
 import type { Access } from "./access";
-import type { Share } from "./drive-store";
 
 /**
  * How much of a public link someone manages. Only who manages sharing of every item it opens may
@@ -12,15 +11,13 @@ export type LinkAuthority =
   | { kind: "some"; managed: string[] };
 
 export const LinkAuthority = {
-  /** What `access` manages of `share`. */
-  of(
-    access: Pick<Access, "can">,
-    share: Pick<Share, "targets">,
-  ): LinkAuthority {
-    const managed = share.targets.filter((target) =>
-      access.can(target, "admin"),
-    );
-    return managed.length === share.targets.length
+  /**
+   * What `access` manages of a link holding `items`: its targets, or every member it stores, to
+   * know exactly which rows a removal takes.
+   */
+  of(access: Pick<Access, "can">, items: readonly string[]): LinkAuthority {
+    const managed = items.filter((item) => access.can(item, "admin"));
+    return managed.length === items.length
       ? { kind: "all" }
       : { kind: "some", managed };
   },
