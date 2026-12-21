@@ -13,6 +13,8 @@ const openSchema = z.object({
   entries: z.array(entrySchema),
   expiresAt: z.nullable(z.number()),
   mode: z.enum(["download", "view"]),
+  /** A shared EPUB's facts, parsed by its preview, which loads apart from the page. */
+  book: z.optional(z.unknown()),
 });
 const errorSchema = z.object({ error: z.string() });
 

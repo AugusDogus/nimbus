@@ -1,6 +1,6 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { check, io } from "@nimbus/api/drive-runtime";
+import { check, existing, io } from "@nimbus/api/drive-runtime";
 import { DriveRoot } from "@nimbus/api/drive-root";
 import type { DriveStore } from "@nimbus/api/drive-store";
 import { entryAtEffect, readDirectoryEffect } from "@nimbus/api/file-browser";
@@ -22,6 +22,9 @@ import {
   shareCookies,
 } from "../public-share";
 import type { ArchiveAccess } from "../routes/archive-entries";
+import { FileKind } from "@/lib/file-kind";
+import { FileDetailsEffects } from "../file-details";
+import { MediaCache } from "../media-cache";
 import { SharePolicy } from "../share-policy";
 import { archiveAccessEffect, sharedTargetEffect } from "../shared-target";
 import { unlock } from "./link-password";
@@ -29,6 +32,27 @@ import * as Links from "./links";
 import * as Transfer from "./public-transfer";
 
 const noStore = { "Cache-Control": "no-store" };
+
+const bookFacts = Effect.fn("PublicLinks.bookFacts")(function* (
+  relative: string,
+) {
+  const target = yield* existing(relative);
+  const details = yield* FileDetailsEffects.media(
+    target.relative,
+    target.absolute,
+    MediaCache.current(),
+  ).pipe(
+    Effect.catch((error) =>
+      Effect.logWarning(
+        `Nimbus could not read the title and author of the shared book "${relative}". Its page shows the file name instead.`,
+        error.cause,
+      ).pipe(Effect.as(null)),
+    ),
+  );
+  return details?.kind === "epub"
+    ? { title: details.title, author: details.author, cover: details.cover }
+    : { title: null, author: null, cover: false };
+});
 const locked = (headers: HeadersInit) =>
   Response.json({ passwordRequired: true }, { status: 401, headers });
 
@@ -163,6 +187,10 @@ export const open = Effect.fn("PublicLinks.open")(function* (
             a.name.localeCompare(b.name),
         )
       : [];
+  const book =
+    entry.type === "file" && FileKind.of(entry.name).type === "epub"
+      ? yield* bookFacts(relative)
+      : null;
   const publicPath = (requested: string) =>
     share.path
       ? requested.slice(share.path.length).replace(/^\//, "")
@@ -176,6 +204,7 @@ export const open = Effect.fn("PublicLinks.open")(function* (
       })),
       expiresAt: share.expiresAt,
       mode: share.mode,
+      book,
     },
     { headers: noStore },
   );

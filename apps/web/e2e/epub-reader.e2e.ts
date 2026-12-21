@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   expect,
+  type Browser,
   type BrowserContext,
   type Frame,
   type Page,
@@ -229,6 +230,73 @@ test("opens a large illustrated book from byte ranges, not the whole file", asyn
   await bookFrame(page, "Paragraph 1 of chapter 1");
   expect(received).toBeGreaterThan(0);
   expect(received).toBeLessThan(2 * 1024 * 1024);
+});
+
+/** A browser with no cookies, as a visitor following a public link. */
+const visitorOf = (browser: Browser) =>
+  browser.newContext({ storageState: { cookies: [], origins: [] } });
+
+test("a view-only link with one view reads the book without spending another", async ({
+  browser,
+  context,
+}) => {
+  // Larger than the first request's 64 KB, so its pages come from later ranges.
+  const { folder, rpc } = await shelf(context, {
+    "Mill.epub": await epub({
+      chapters: 3,
+      extra: {
+        "OEBPS/images/plate.png": [
+          new Uint8Array(randomBytes(256 * 1024)),
+          { level: 0 },
+        ],
+      },
+    }),
+  });
+  const { token } = await rpc.shares.create.mutate({
+    path: `${folder}/Mill.epub`,
+    expiresAt: null,
+    maxDownloads: 1,
+    mode: "view",
+  });
+  const visitor = await visitorOf(browser);
+  const late = await visitorOf(browser);
+  try {
+    const page = await visitor.newPage();
+    const counted: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (
+        url.pathname === `/api/share/${token}` &&
+        url.searchParams.has("preview")
+      )
+        counted.push(request.headers()["range"] ?? "whole");
+    });
+    await page.goto(`/s/${token}`);
+    await expect(
+      page.getByRole("heading", { name: "The Mill on the River" }),
+    ).toBeVisible();
+    await expect(page.getByText("Preview only")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Download" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Start reading" }).click();
+    await bookFrame(page, "Paragraph 1 of chapter 1");
+    await page.keyboard.press("ArrowRight");
+    await page
+      .getByRole("button", { name: "Contents", exact: true })
+      .first()
+      .click();
+    await page.getByRole("button", { name: "Chapter 3", exact: true }).click();
+    await bookFrame(page, "Paragraph 1 of chapter 3");
+    // Every range after the first continued its one counted view.
+    expect(counted.length).toBeGreaterThan(1);
+    expect(counted.every((range) => range.startsWith("bytes="))).toBe(true);
+    // The link's one view is spent: another visitor finds it used up.
+    expect(
+      (await late.request.get(`/api/share/${token}?path=&preview=1`)).status(),
+    ).toBe(404);
+  } finally {
+    await visitor.close();
+    await late.close();
+  }
 });
 
 test("a book's scripts, handlers, forms, frames and outside addresses never run or load", async ({

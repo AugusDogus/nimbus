@@ -200,6 +200,16 @@ export function PublicShare({ token }: { token: string }) {
                   name={share.data.entry.name}
                   url={`${url}&preview=1`}
                   stage="page"
+                  book={
+                    share.data.book === undefined
+                      ? undefined
+                      : {
+                          kind: "link",
+                          token,
+                          entry: share.data.entry,
+                          facts: share.data.book,
+                        }
+                  }
                 />
               </div>
             </div>
