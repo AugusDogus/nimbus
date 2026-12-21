@@ -5,6 +5,7 @@ import {
   Download,
   FolderInput,
   ListChecks,
+  Share2,
   Star,
   Trash2,
   X,
@@ -70,8 +71,9 @@ function Action({
 
 /**
  * The bar's width, in pixels, from which its actions show their labels beside their icons, and
- * from which Move up one level fits beside the other actions' 44 px touch targets. The bar is as
- * wide as what it covers: the folder's header, or the page's column when it floats.
+ * from which one more action, Move up one level or Share, fits beside the other actions' 44 px
+ * touch targets. The bar is as wide as what it covers: the folder's header, or the page's column
+ * when it floats.
  */
 const room = { labels: 720, moveUp: 480 } as const;
 
@@ -152,6 +154,12 @@ export function SelectionBar({
   useLayoutEffect(() => setHost(toolbar.current?.parentElement ?? null), []);
   const width = Device.useWidth(host) ?? 0;
   const iconOnly = compact || width < room.labels;
+  // One public link to several items; a single item is shared from its own menu. A bar without
+  // room for it, as on a phone, leaves it to the selected items' menu.
+  const shareItems =
+    targets.length > 1
+      ? () => onOpen({ action: "shareItems", entries: targets })
+      : null;
   return (
     <div
       ref={toolbar}
@@ -206,6 +214,7 @@ export function SelectionBar({
                   ...(targets.length < total
                     ? [{ label: "Select all", run: onSelectAll }]
                     : []),
+                  ...(shareItems ? [{ label: "Share…", run: shareItems }] : []),
                   {
                     label: "Copy to…",
                     run: () => onOpen({ action: "copy", entries: targets }),
@@ -277,6 +286,14 @@ export function SelectionBar({
             icon={Star}
             disabled={star.disabled}
             onClick={star.run}
+          />
+        )}
+        {!compact && shareItems && width >= room.moveUp && (
+          <Action
+            label="Share"
+            iconOnly={iconOnly}
+            icon={Share2}
+            onClick={shareItems}
           />
         )}
         {!compact && (

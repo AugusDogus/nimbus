@@ -168,6 +168,11 @@ export function entryMenuItems(
       },
       starItem(targets, starred, actions),
       {
+        label: `Share ${count} items…`,
+        icon: Share2,
+        select: () => open({ action: "shareItems", entries: targets }),
+      },
+      {
         label: "Copy to…",
         icon: Copy,
         select: () => open({ action: "copy", entries: targets }),

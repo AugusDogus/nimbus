@@ -35,6 +35,8 @@ const DestinationPicker = lazyComponent(
 export type EntryDialog =
   | { action: "preview"; entry: FileEntry }
   | { action: "share"; entry: FileEntry }
+  /** One public link to several selected items. */
+  | { action: "shareItems"; entries: readonly FileEntry[] }
   | { action: "versions"; entry: FileEntry }
   | { action: "rename"; entry: FileEntry }
   | { action: "move"; entries: readonly FileEntry[] }

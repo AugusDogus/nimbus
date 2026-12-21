@@ -45,6 +45,9 @@ const SharingDialog = lazyComponent(async () => ({
   default: (await import("./sharing-dialog")).SharingDialog,
 }));
 const VersionsDialog = lazyComponent(() => import("./versions-dialog"));
+const ShareItemsDialog = lazyComponent(
+  () => import("../shared/share-items-dialog"),
+);
 const ShortcutHelp = lazyComponent(async () => ({
   default: (await import("./shortcut-help")).ShortcutHelp,
 }));
@@ -810,6 +813,11 @@ export function EntriesView({
         />
       ) : dialog?.action === "share" ? (
         <SharingDialog entry={dialog.entry} onClose={() => onDialog(null)} />
+      ) : dialog?.action === "shareItems" ? (
+        <ShareItemsDialog
+          entries={dialog.entries}
+          onClose={() => onDialog(null)}
+        />
       ) : dialog?.action === "versions" ? (
         <VersionsDialog entry={dialog.entry} onClose={() => onDialog(null)} />
       ) : (
