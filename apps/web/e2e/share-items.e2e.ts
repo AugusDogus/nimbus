@@ -401,3 +401,45 @@ test("someone who manages one item of a link sees no address or other names, and
     await memberContext.close();
   }
 });
+
+test("items of a link that share a name are listed, opened and downloaded under names of their own", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  test.skip(isMobile, "The public endpoint is the same on mobile.");
+  const folder = `twins-${randomUUID()}`;
+  const root = path.join(await dataRoot(), folder);
+  await mkdir(path.join(root, "one"), { recursive: true });
+  await mkdir(path.join(root, "two"));
+  await writeFile(path.join(root, "one/report.txt"), "First report");
+  await writeFile(path.join(root, "two/report.txt"), "Second report");
+  const { token } = await (
+    await client(context)
+  ).shares.createForItems.mutate({
+    paths: [`${folder}/one/report.txt`, `${folder}/two/report.txt`],
+    expiresAt: null,
+  });
+  const top: unknown = await (
+    await page.request.get(`/api/share/${token}?path=`)
+  ).json();
+  expect(JSON.stringify(top)).toContain('"path":"report.txt"');
+  expect(JSON.stringify(top)).toContain('"path":"report (2).txt"');
+  const second = await page.request.get(
+    `/api/share/${token}?path=${encodeURIComponent("report (2).txt")}&preview=1`,
+  );
+  expect(await second.text()).toBe("Second report");
+  const zip = unzipSync(
+    new Uint8Array(
+      await (await page.request.get(`/api/share/${token}?download=1`)).body(),
+    ),
+  );
+  expect(
+    Object.fromEntries(
+      Object.entries(zip).map(([name, bytes]) => [name, strFromU8(bytes)]),
+    ),
+  ).toEqual({
+    "report.txt": "First report",
+    "report (2).txt": "Second report",
+  });
+});

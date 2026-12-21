@@ -23,9 +23,7 @@ export const resolveChild = Effect.fn("SharedTarget.resolveChild")(function* (
     const slash = child.indexOf("/");
     const name = slash === -1 ? child : child.slice(0, slash);
     rest = slash === -1 ? "" : child.slice(slash + 1);
-    target = SharedPaths.listed(open).find(
-      (candidate) => SharedPaths.nameOf(candidate) === name,
-    );
+    target = SharedPaths.named(share, open, name);
   }
   if (target === undefined) return yield* outside();
   const entry = yield* resolve([target, rest].filter(Boolean).join("/"));

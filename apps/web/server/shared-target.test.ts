@@ -5,6 +5,7 @@ import path from "node:path";
 import { accessFor, getAccess } from "@nimbus/api/access";
 import type { Share } from "@nimbus/api/drive-store";
 import { createTestDriveStore, linkTargets } from "@nimbus/api/testing";
+import { SharedPaths } from "./shared-paths";
 import { archiveAccess, sharedTarget } from "./shared-target";
 
 let root: string;
@@ -20,6 +21,10 @@ beforeEach(async () => {
   await writeFile(path.join(root, "a/bc/y.txt"), "y");
   await writeFile(path.join(root, "a/notes.txt"), "notes");
   await writeFile(path.join(root, "secret.txt"), "secret");
+  await mkdir(path.join(root, "one"));
+  await mkdir(path.join(root, "two"));
+  await writeFile(path.join(root, "one/report.pdf"), "first");
+  await writeFile(path.join(root, "two/report.pdf"), "second");
 });
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
@@ -168,4 +173,42 @@ test("an item its creator can no longer read does not open through the link", as
   const { access } = await sharedTarget(items, items.targets, creator, "");
   expect(access.can("a/b/x.txt", "read")).toBe(true);
   expect(access.can("a/notes.txt", "read")).toBe(false);
+});
+
+test("items of one link that share a name each open under a name of their own", async () => {
+  const twins: Share = {
+    ...share,
+    targets: linkTargets("one/report.pdf", "two/report.pdf", "a/notes.txt"),
+  };
+  expect([...SharedPaths.names(twins.targets)]).toEqual([
+    ["a/notes.txt", "notes.txt"],
+    ["one/report.pdf", "report.pdf"],
+    ["two/report.pdf", "report (2).pdf"],
+  ]);
+  expect(SharedPaths.visible(twins, "two/report.pdf", "two/report.pdf")).toBe(
+    "report (2).pdf",
+  );
+  const creator = await owner();
+  const open = (child: string) =>
+    sharedTarget(twins, twins.targets, creator, child);
+  expect((await open("report.pdf")).place).toMatchObject({
+    target: { relative: "one/report.pdf" },
+  });
+  expect((await open("report (2).pdf")).place).toMatchObject({
+    target: { relative: "two/report.pdf" },
+  });
+  // Names follow every item of the link, so one its creator cannot open keeps the others' names.
+  expect(
+    (
+      await sharedTarget(
+        twins,
+        linkTargets("two/report.pdf"),
+        creator,
+        "report (2).pdf",
+      )
+    ).place,
+  ).toMatchObject({ target: { relative: "two/report.pdf" } });
+  await expect(
+    sharedTarget(twins, linkTargets("two/report.pdf"), creator, "report.pdf"),
+  ).rejects.toThrow("outside the shared folder");
 });

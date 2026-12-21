@@ -1,5 +1,9 @@
 import type { Share } from "@nimbus/api/drive-store";
 import { DriveRoot } from "@nimbus/api/drive-root";
+import { numberedName } from "@nimbus/api/numbered-name";
+
+/** Names given to each link's targets, kept while the targets are, as a listing asks per entry. */
+const named = new WeakMap<readonly string[], ReadonlyMap<string, string>>();
 
 /**
  * How a visitor's paths name what a public link opens. A link to one item, as every link was
@@ -11,21 +15,37 @@ import { DriveRoot } from "@nimbus/api/drive-root";
 export const SharedPaths = {
   /** Whether `share` lists its items at its top, as a link made for several items does. */
   lists: (share: Pick<Share, "targets">) => share.targets.length > 1,
-  /** The name a visitor sees an item of a link to several under. */
-  nameOf: (target: string) => DriveRoot.nameOf(target),
   /**
-   * The targets of a link to several items as a visitor lists them, each under its name. Items
-   * moved to share a name are listed once, as the first of them by path, so a visitor's path
-   * names one item.
+   * The name a visitor sees each item of a link to several under, by path. Items that share a
+   * name, in any letter case, are numbered in path order like a download of them: "report.pdf",
+   * then "report (2).pdf". Names follow every item the link opens, not only those it can open
+   * now, so one stopping does not rename the others. The number goes before the last dot of any
+   * name, as names are given without reading the disk.
    */
-  listed(targets: readonly string[]): string[] {
-    const names = new Set<string>();
-    return targets.filter((target) => {
-      const name = SharedPaths.nameOf(target);
-      if (names.has(name)) return false;
-      names.add(name);
-      return true;
-    });
+  names(targets: readonly string[]): ReadonlyMap<string, string> {
+    const cached = named.get(targets);
+    if (cached) return cached;
+    const used = new Set<string>();
+    const names = new Map<string, string>();
+    for (const target of [...targets].sort()) {
+      const base = DriveRoot.nameOf(target);
+      let name = base;
+      for (let index = 2; used.has(name.toLowerCase()); index++)
+        name = numberedName(base, index, true);
+      used.add(name.toLowerCase());
+      names.set(target, name);
+    }
+    named.set(targets, names);
+    return names;
+  },
+  /** Which of `open`, items of `share`, a visitor names `name`. */
+  named(
+    share: Pick<Share, "targets">,
+    open: readonly string[],
+    name: string,
+  ): string | undefined {
+    const names = SharedPaths.names(share.targets);
+    return open.find((target) => names.get(target) === name);
   },
   /** The visitor's path of `relative`, inside `target` of `share`. */
   visible(share: Pick<Share, "targets">, target: string, relative: string) {
@@ -33,6 +53,8 @@ export const SharedPaths = {
       ? relative.slice(target.length).replace(/^\//, "")
       : relative;
     if (!SharedPaths.lists(share)) return inside;
-    return [SharedPaths.nameOf(target), inside].filter(Boolean).join("/");
+    const name =
+      SharedPaths.names(share.targets).get(target) ?? DriveRoot.nameOf(target);
+    return [name, inside].filter(Boolean).join("/");
   },
 } as const;

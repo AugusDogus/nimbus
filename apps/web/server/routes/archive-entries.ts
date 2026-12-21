@@ -63,7 +63,12 @@ const authorizer = (current: ArchiveAccess, relative: string) => async () => {
 
 /** Validate the requested items up front so permission errors fail the request, not the stream. */
 export const resolveArchiveRootsEffect = Effect.fn("Archive.resolveRoots")(
-  function* (paths: readonly string[], access: Access) {
+  function* (
+    paths: readonly string[],
+    access: Access,
+    /** Each root's name in the archive, when its caller already named them all apart. */
+    names?: ReadonlyMap<string, string>,
+  ) {
     if (paths.length === 0)
       return yield* new DriveRefusal({
         code: "BAD_REQUEST",
@@ -79,7 +84,9 @@ export const resolveArchiveRootsEffect = Effect.fn("Archive.resolveRoots")(
       );
       const item = yield* existing(target.relative);
       const isDirectory = item.stats.isDirectory();
-      const base = path.posix.basename(target.relative) || DriveRoot.label;
+      const base =
+        names?.get(requested) ??
+        (path.posix.basename(target.relative) || DriveRoot.label);
       // Items from different folders can share a name. Number them like the browser would.
       let name = base;
       for (let index = 1; used.has(name.toLowerCase()); index++)

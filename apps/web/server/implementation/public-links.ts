@@ -188,7 +188,7 @@ const openItems = Effect.fn("PublicLinks.openItems")(function* (
     recheck: ArchiveAccess;
   },
 ) {
-  const found = yield* Effect.forEach(SharedPaths.listed(open), (target) =>
+  const found = yield* Effect.forEach(open, (target) =>
     entryAtEffect(target).pipe(
       Effect.map((entry) =>
         access.can(target, "read") ? [{ target, entry }] : [],
@@ -209,6 +209,7 @@ const openItems = Effect.fn("PublicLinks.openItems")(function* (
     const roots = yield* resolveArchiveRootsEffect(
       found.map(({ target }) => target),
       access,
+      SharedPaths.names(share.targets),
     );
     const response = yield* check(
       "start ZIP download",
