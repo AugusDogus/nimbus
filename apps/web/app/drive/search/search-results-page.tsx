@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { trpc } from "@/lib/trpc";
 import { EntryColumns } from "../files/entry-columns";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { TransferDialog } from "../files/entry-dialogs";
 import { EntriesView } from "../files/entries-view";
@@ -352,9 +353,14 @@ export function SearchResultsPage({
       )}
       {(gathering || tooMany) && search.entries.length > 0 && (
         <p role="status" className="text-pretty text-sm text-muted-foreground">
-          {tooMany
-            ? `Sorting by ${order.label.toLowerCase()} needs every match, and there are more than ${count.format(sortCap)}: the most relevant show first. Narrow the search to sort them.`
-            : `Loading every match to sort them by ${order.label.toLowerCase()}…`}
+          {tooMany ? (
+            `Sorting by ${order.label.toLowerCase()} needs every match, and there are more than ${count.format(sortCap)}: the most relevant show first. Narrow the search to sort them.`
+          ) : (
+            <>
+              <Spinner className="mr-1.5 inline-block align-[-3px]" />
+              Loading every match to sort them by {order.label.toLowerCase()}
+            </>
+          )}
         </p>
       )}
       {!search.complete && (
@@ -383,7 +389,9 @@ export function SearchResultsPage({
             <Button
               variant="tertiary"
               size="compact"
-              className="aria-disabled:opacity-50"
+              className="aria-disabled:not-aria-busy:opacity-50"
+              loading={loadingAny}
+              aria-busy={loadingAny || undefined}
               // Keyboard focus stays on the button while the next page loads, which Base UI's
               // button keeps where this one renders it.
               render={
@@ -394,9 +402,7 @@ export function SearchResultsPage({
                 />
               }
             >
-              {loadingAny
-                ? "Loading…"
-                : `Show ${count.format(showMore.count)} more`}
+              {`Show ${count.format(showMore.count)} more`}
             </Button>
           )}
         </div>
