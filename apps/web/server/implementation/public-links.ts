@@ -55,6 +55,29 @@ const missing = () =>
 
 const noStore = { "Cache-Control": "no-store" };
 
+const discard = (response: Response) => {
+  const body = response.body;
+  if (!body) return Effect.void;
+  return io("discard public response", () => body.cancel()).pipe(
+    Effect.catch(({ cause }) =>
+      Effect.logWarning(
+        "Nimbus could not close a public response it withheld. The visitor received none of it.",
+        cause,
+      ),
+    ),
+  );
+};
+
+const confirmedOpen = Effect.fn("PublicLinks.confirmedOpen")(function* (
+  token: string,
+  within: string,
+  response: Response,
+) {
+  if (yield* Links.stillOpens(token, within)) return response;
+  yield* discard(response);
+  return yield* missing();
+});
+
 const bookFacts = Effect.fn("PublicLinks.bookFacts")(function* (
   relative: string,
 ) {
@@ -199,7 +222,9 @@ const openItems = Effect.fn("PublicLinks.openItems")(function* (
       }),
     ),
   ).pipe(Effect.map((lists) => lists.flat()));
-  if (found.length === 0) return yield* missing();
+  const current = yield* Links.openNow(share.token);
+  const confirmed = found.filter(({ target }) => current.includes(target));
+  if (confirmed.length === 0) return yield* missing();
   if (transfer.bytes) {
     if (share.mode === "view")
       return Transfer.refuse(
@@ -207,7 +232,7 @@ const openItems = Effect.fn("PublicLinks.openItems")(function* (
         "This link allows previews only. Ask the owner for a download link.",
       );
     const roots = yield* resolveArchiveRootsEffect(
-      found.map(({ target }) => target),
+      confirmed.map(({ target }) => target),
       access,
       SharedPaths.names(share.targets),
     );
@@ -241,12 +266,12 @@ const openItems = Effect.fn("PublicLinks.openItems")(function* (
       transfer.claim,
     );
   }
-  const mtime = Math.max(...found.map(({ entry }) => entry.mtime));
+  const mtime = Math.max(...confirmed.map(({ entry }) => entry.mtime));
   return Response.json(
     {
       entry: { name: "Shared items", path: "", type: "dir", size: 0, mtime },
       entries: sorted(
-        found.map(({ target, entry }) => ({
+        confirmed.map(({ target, entry }) => ({
           ...entry,
           path: SharedPaths.visible(share, target, target),
         })),
@@ -291,13 +316,15 @@ export const open = Effect.fn("PublicLinks.open")(function* (
   const relative = scoped.place.target.relative;
   const within = scoped.place.within;
   const entry = yield* entryAtEffect(relative);
+  const confirm = (response: Response) =>
+    confirmedOpen(token, within, response);
   if (bytes) {
     if (share.mode === "view" && (download || entry.type === "dir"))
       return Transfer.refuse(
         403,
         "This link allows previews only. Ask the owner for a download link.",
       );
-    const response =
+    const response = yield* confirm(
       entry.type === "dir"
         ? yield* serveZipEffect(relative, recheck(child))
         : yield* serveFileEffect(
@@ -307,7 +334,8 @@ export const open = Effect.fn("PublicLinks.open")(function* (
             !download,
             SharePolicy.servedBody(request, share, relative),
             { etag: FileVersion.etag },
-          );
+          ),
+    );
     return yield* Transfer.authorize(
       request,
       response,
@@ -327,17 +355,19 @@ export const open = Effect.fn("PublicLinks.open")(function* (
       : null;
   const publicPath = (requested: string) =>
     SharedPaths.visible(share, within, requested);
-  return Response.json(
-    {
-      entry: { ...entry, path: publicPath(entry.path) },
-      entries: entries.map((item) => ({
-        ...item,
-        path: publicPath(item.path),
-      })),
-      expiresAt: share.expiresAt,
-      mode: share.mode,
-      book,
-    },
-    { headers: noStore },
+  return yield* confirm(
+    Response.json(
+      {
+        entry: { ...entry, path: publicPath(entry.path) },
+        entries: entries.map((item) => ({
+          ...item,
+          path: publicPath(item.path),
+        })),
+        expiresAt: share.expiresAt,
+        mode: share.mode,
+        book,
+      },
+      { headers: noStore },
+    ),
   );
 });

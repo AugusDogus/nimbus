@@ -78,6 +78,27 @@ export const download = Effect.fn("Links.download")(function* (
   return { share, access, open };
 });
 
+const nothing: readonly string[] = [];
+
+export const openNow = Effect.fn("Links.openNow")(function* (token: string) {
+  return yield* download(token, "allow").pipe(
+    Effect.map(({ open }): readonly string[] => open),
+    Effect.catchTags({
+      DriveRefusal: (error) =>
+        error.code === "NOT_FOUND"
+          ? Effect.succeed(nothing)
+          : Effect.fail(error),
+    }),
+  );
+});
+
+export const stillOpens = Effect.fn("Links.stillOpens")(function* (
+  token: string,
+  within: string,
+) {
+  return (yield* openNow(token)).includes(within);
+});
+
 export const upload = Effect.fn("Links.upload")(function* (lookup: Lookup) {
   const links = yield* Links;
   const request = yield* links.request(lookup);

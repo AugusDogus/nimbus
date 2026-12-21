@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import { accessFor } from "@nimbus/api/access";
 import type { Share } from "@nimbus/api/drive-store";
 import { DriveFailure, DriveRefusal } from "@nimbus/api/drive-runtime";
-import { Links, download } from "./links";
+import { Links, download, stillOpens } from "./links";
 import { DeadShareMessage } from "../dead-share-message";
 
 const creator = accessFor(
@@ -154,4 +154,37 @@ it.effect("refuses an expired or used-up link to several items", () =>
       )).message,
     ).toBe(DeadShareMessage.exhausted);
   }),
+);
+
+it.effect(
+  "an item still opens through its link only while the link still holds it and its creator manages it",
+  () =>
+    Effect.gen(function* () {
+      const check = (overrides: Partial<Links["Service"]>, within: string) =>
+        stillOpens("token", within).pipe(
+          Effect.provideService(Links, { ...host, ...overrides }),
+        );
+      expect(yield* check({}, "private")).toBe(true);
+      expect(yield* check({}, "elsewhere")).toBe(false);
+      expect(
+        yield* check(
+          {
+            share: () =>
+              Effect.succeed({ ...share, targets: linkTargets("moved") }),
+          },
+          "private",
+        ),
+      ).toBe(false);
+      expect(
+        yield* check({ share: () => Effect.succeed(null) }, "private"),
+      ).toBe(false);
+      const reader = accessFor({ ...creator.user, role: "user" }, []);
+      expect(
+        yield* check({ access: () => Effect.succeed(reader) }, "private"),
+      ).toBe(false);
+      const failure = new DriveFailure({ operation: "read", cause: "offline" });
+      expect(
+        yield* Effect.flip(check({ share: () => failure }, "private")),
+      ).toBe(failure);
+    }),
 );
