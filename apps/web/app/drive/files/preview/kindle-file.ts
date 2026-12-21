@@ -1,6 +1,7 @@
 import { MOBI, ProtectedBookError } from "foliate-js/mobi.js";
 import { BookBudget } from "./book-budget";
 import { Inflate } from "./inflate";
+import { ResponseBytes } from "./response-bytes";
 
 /**
  * A Kindle book (MOBI or AZW3) read whole from its preview URL, for Foliate's MOBI reader, which
@@ -141,8 +142,14 @@ async function head(url: string): Promise<Head | KindleFile> {
     await response.body?.cancel();
     return tooLarge;
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength !== Number(range[1]) + 1) return cutShort;
+  // Read no further than the range it names, which is no more than was asked for.
+  const length = Number(range[1]) + 1;
+  if (length > HEAD_BYTES) {
+    await response.body?.cancel();
+    return cutShort;
+  }
+  const bytes = await ResponseBytes.read(response, length);
+  if (bytes === "too-large" || bytes.byteLength !== length) return cutShort;
   return { type: "head", bytes, size, etag: response.headers.get("etag") };
 }
 
