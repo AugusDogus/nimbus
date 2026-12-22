@@ -17,7 +17,7 @@ import type { FileActivity } from "../file-activity";
 import { withMutation } from "../file-mutations";
 import { LinkTargets } from "../link-targets";
 import { authorize } from "./access";
-import { existing, io, resolve } from "./drive";
+import { Drive, existing, io, resolve } from "./drive";
 import { share } from "./home-container-sharing";
 
 export class Sharing extends Context.Service<
@@ -52,8 +52,10 @@ export const manageablePath = Effect.fn("Sharing.manageablePath")(function* (
   access: Access,
   requested: string,
 ) {
-  const target = yield* resolve(requested);
-  yield* authorize(access, target.relative, "admin");
+  const drive = yield* Drive;
+  const located = yield* drive.locate(requested);
+  yield* authorize(access, located.relative, "admin");
+  const target = yield* resolve(located.relative);
   return target.relative;
 });
 

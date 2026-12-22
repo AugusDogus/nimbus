@@ -620,6 +620,27 @@ describe("drive workflows", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
+  it("checks who may manage an item's links before looking at its path on disk", async () => {
+    await mkdir(path.join(root, "vault"));
+    await symlink(root, path.join(root, "vault", "link"));
+    const refusals = await Promise.all(
+      ["vault/link/inner", "vault/missing"].map((item) =>
+        caller("reader")
+          .shares.forItem({ path: item })
+          .then(
+            () => null,
+            (error: unknown) =>
+              error instanceof Error ? error.message : String(error),
+          ),
+      ),
+    );
+    // A symbolic link outside the reader's reach answers like any other path there.
+    expect(refusals[0]).not.toBeNull();
+    expect(refusals[0]).toBe(refusals[1]);
+    await expect(
+      caller().shares.forItem({ path: "vault/link/inner" }),
+    ).rejects.toThrow("symbolic link");
+  });
   it("searches only accessible files and keeps password hashes out of API responses", async () => {
     await caller().access.grant({
       path: "docs",
