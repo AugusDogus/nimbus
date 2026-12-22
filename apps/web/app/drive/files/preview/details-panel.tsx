@@ -481,7 +481,10 @@ function sharingSummary(sharing: Sharing | undefined, now: number) {
     .filter((person) => !(person.kind === "user" && person.you))
     .map((person) => person.name);
   const live = sharing.links.filter(
-    (link) => link.expiresAt === null || link.expiresAt > now,
+    (link) =>
+      link.kind === "partial" ||
+      link.expiresAt === null ||
+      link.expiresAt > now,
   ).length;
   const parts = [
     names.length > 2 ? `${names[0]} +${names.length - 1}` : names.join(", "),
@@ -578,6 +581,16 @@ function SharingSection({
             />
           ))}
           {sharing.links.map((link) => {
+            if (link.kind === "partial")
+              return (
+                <ListRow
+                  key={link.id}
+                  avatar={<Avatar name="link" icon={<Link2 />} />}
+                  title={`Link${LinkReach.fromItem(link.others)}`}
+                  detail="You do not manage all its items"
+                  end={null}
+                />
+              );
             const expired = link.expiresAt !== null && link.expiresAt <= now;
             const name = `${FileFacts.linkMode(link.mode)} link${LinkReach.fromItem(link.others)}`;
             return (
@@ -588,9 +601,7 @@ function SharingSection({
                 title={name.charAt(0).toUpperCase() + name.slice(1)}
                 detail={FileFacts.linkFacts(link, now).join(" · ")}
                 end={
-                  // Only who manages every item a link opens may copy it.
-                  !expired &&
-                  link.kind === "managed" && (
+                  !expired && (
                     <Tooltip content="Copy link">
                       <Button
                         variant="ghost"

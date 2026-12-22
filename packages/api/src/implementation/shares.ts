@@ -47,23 +47,11 @@ export const list = Effect.fn("Shares.list")(function* (
   const links = yield* io("list public shares", () =>
     drive.listShares(access.user.id),
   );
-  return links.map((link) => {
-    const authority = LinkAuthority.of(access, link.targets);
-    if (authority.kind === "all") return publicShare(link);
-    const rest = link.targets.filter(
-      (target) => !authority.managed.includes(target),
-    );
-    const unreadable = rest.filter(
-      (target) => !access.can(target, "read"),
-    ).length;
-    return {
-      kind: "partial" as const,
-      ...settingsOf(link),
-      managed: authority.managed,
-      others: rest.length - unreadable,
-      unreadable,
-    };
-  });
+  return links.map((link) =>
+    LinkAuthority.of(access, link.targets).kind === "all"
+      ? publicShare(link)
+      : { kind: "partial" as const, id: link.id, items: link.targets.length },
+  );
 });
 
 export const forItem = Effect.fn("Shares.forItem")(function* (
@@ -92,9 +80,12 @@ export const forItem = Effect.fn("Shares.forItem")(function* (
       ? { ...publicShare(link), creator: creator(link.createdBy) }
       : {
           kind: "partial" as const,
-          ...settingsOf(link),
+          id: link.id,
           others: link.targets.length - 1,
-          creator: creator(link.createdBy),
+          creator:
+            link.createdBy === access.user.id
+              ? ({ kind: "you" } as const)
+              : ({ kind: "someone" } as const),
         },
   );
 });

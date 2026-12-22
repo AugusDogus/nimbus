@@ -60,6 +60,7 @@ it.effect("defaults new links and redacts passwords in decoded inputs", () =>
 
 it.effect("keeps passwords out of both link listings", () =>
   Effect.gen(function* () {
+    const manager = accessFor({ ...owner.user, role: "admin" }, []);
     const links = yield* Shares.list(
       {
         listShares: async () => [
@@ -72,7 +73,7 @@ it.effect("keeps passwords out of both link listings", () =>
           },
         ],
       },
-      owner,
+      manager,
     );
     const store = createTestFileRequestStore();
     yield* Effect.promise(() => store.create({ ...stored, ...limits }));

@@ -465,7 +465,19 @@ describe("MCP tools", () => {
     await memory.store.removeGrant("reader-admin-0");
     const listed = await value("list_public_links", {}, reader);
     expect(listed).toMatchObject({
-      links: [{ id: link.id, path: null, paths: [], otherItems: 1, url: null }],
+      links: [
+        {
+          id: link.id,
+          path: null,
+          paths: [],
+          otherItems: 1,
+          url: null,
+          createdAt: null,
+          expiresAt: null,
+          passwordProtected: null,
+          downloadCount: null,
+        },
+      ],
     });
     expect(JSON.stringify(listed)).not.toContain(token);
     expect(

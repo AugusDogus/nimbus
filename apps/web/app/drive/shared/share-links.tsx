@@ -6,6 +6,7 @@ import {
   ClockIcon,
   CopyIcon,
   EllipsisVerticalIcon,
+  Link2Icon,
   LockIcon,
   PencilIcon,
   PlusIcon,
@@ -52,7 +53,7 @@ type CopyableRow =
 type Confirming = { key: string; action: "turnOff" | "removeItem" };
 
 const keyOf = (row: LinkRow) => `${row.kind}:${row.link.id}`;
-const kindOf = (row: LinkRow) =>
+const kindOf = (row: CopyableRow) =>
   row.kind === "share" ? row.link.mode : "upload";
 const urlOf = (row: CopyableRow) =>
   `${window.location.origin}/${row.kind === "share" ? "s" : "r"}/${row.link.token}`;
@@ -62,6 +63,13 @@ const copyable = (row: LinkRow): CopyableRow | null =>
     : row.link.kind === "managed"
       ? { kind: "share", link: row.link }
       : null;
+/** When a row's link was made, as far as its viewer may know: those they cannot see last. */
+const createdOf = (row: LinkRow) => {
+  if (row.kind === "upload") return row.link.createdAt;
+  return row.link.kind === "partial"
+    ? Number.NEGATIVE_INFINITY
+    : row.link.createdAt;
+};
 /** How many items a public link opens besides this one. */
 const othersOf = (link: ItemShareLink) =>
   link.kind === "managed" ? link.targets.length - 1 : link.others;
@@ -93,7 +101,7 @@ const opens = (count: number) => `${count} ${count === 1 ? "open" : "opens"}`;
  * The facts under a link's type: who made it when someone else did, expiry, password, and its
  * opens or upload limits.
  */
-function LinkFacts({ row, now }: { row: LinkRow; now: number }) {
+function LinkFacts({ row, now }: { row: CopyableRow; now: number }) {
   const { expiresAt, passwordProtected } = row.link;
   const limits = row.kind === "upload" ? uploadLimits(row.link) : null;
   return (
@@ -132,6 +140,71 @@ function LinkFacts({ row, now }: { row: LinkRow; now: number }) {
         limits && <span>{limits}</span>
       )}
     </span>
+  );
+}
+
+/**
+ * A link to this item and others that its viewer does not all manage: how many it opens, and
+ * what they may do, never its address or settings.
+ */
+function PartialLinkRow({
+  link,
+  focusKey,
+  onChange,
+}: {
+  link: Extract<ItemShareLink, { kind: "partial" }>;
+  focusKey: string;
+  onChange: (action: Confirming["action"]) => void;
+}) {
+  return (
+    <li className="flex min-h-12 items-center gap-2.5 py-1.5">
+      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+        <Link2Icon className="size-4" aria-hidden="true" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium">
+          Link{LinkReach.fromItem(link.others)}
+        </span>
+        <span className="block text-pretty text-xs text-muted-foreground">
+          You do not manage all its items
+        </span>
+      </span>
+      <DropdownMenu>
+        <DropdownTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`Options for link${LinkReach.fromItem(link.others)}`}
+              data-focus-key={focusKey}
+            />
+          }
+        >
+          <EllipsisVerticalIcon aria-hidden="true" />
+        </DropdownTrigger>
+        <DropdownContent align="end" className="w-60">
+          <MenuItem
+            index={0}
+            icon={UnlinkIcon}
+            label="Remove items you manage"
+            destructive
+            closeOnClick
+            onSelect={() => onChange("removeItem")}
+          />
+          {link.creator.kind === "you" && (
+            <MenuItem
+              index={1}
+              icon={PowerIcon}
+              label="Turn off"
+              destructive
+              closeOnClick
+              onSelect={() => onChange("turnOff")}
+            />
+          )}
+        </DropdownContent>
+      </DropdownMenu>
+    </li>
   );
 }
 
@@ -194,9 +267,10 @@ function ChangeConfirm({
       <p className="min-w-44 flex-1 text-pretty text-sm">
         {action === "removeItem" ? (
           <>
-            <span className="font-medium">Remove this item from the link?</span>{" "}
-            The link stops opening the items you manage. Its other items stay
-            shared.
+            <span className="font-medium">
+              Remove the items you manage from this link?
+            </span>{" "}
+            The link stops opening them. Its other items stay shared.
           </>
         ) : (
           <>
@@ -267,7 +341,7 @@ export function ShareLinks({
     ...(folder ? (requests.data ?? []) : [])
       .filter((link) => link.path === entry.path)
       .map((link) => ({ kind: "upload" as const, link })),
-  ].sort((a, b) => b.link.createdAt - a.link.createdAt);
+  ].sort((a, b) => createdOf(b) - createdOf(a));
   const now = Math.max(shares.dataUpdatedAt, requests.dataUpdatedAt);
   const [editing, setEditing] = useState<
     (LinkEditing & { key: string }) | null
@@ -388,15 +462,23 @@ export function ShareLinks({
                     onConfirm={() => void change(row, confirming.action)}
                   />
                 );
-              const kind = kindOf(row);
+              // Who manages only some of a link's items sees how many it opens, may take theirs
+              // out of it, and may turn it off when they made it.
+              if (row.kind === "share" && row.link.kind === "partial")
+                return (
+                  <PartialLinkRow
+                    key={key}
+                    link={row.link}
+                    focusKey={key}
+                    onChange={(action) => {
+                      setEditing(null);
+                      setConfirming({ key, action });
+                    }}
+                  />
+                );
               const copy = copyable(row);
-              // Who manages only some of a link's items may only take theirs out of it, and turn
-              // it off when they made it.
-              const partial =
-                row.kind === "share" && row.link.kind === "partial";
-              const canTurnOff =
-                !partial ||
-                (row.kind === "share" && row.link.creator.kind === "you");
+              if (!copy) return null;
+              const kind = kindOf(copy);
               const Icon = LinkKind.icon(kind);
               return (
                 <li
@@ -412,11 +494,9 @@ export function ShareLinks({
                     <span className="block truncate text-sm font-medium">
                       {LinkKind.label(kind)}
                     </span>
-                    <LinkFacts row={row} now={now} />
+                    <LinkFacts row={copy} now={now} />
                   </span>
-                  {copy && (
-                    <CopyButton row={copy} label={LinkKind.label(kind)} />
-                  )}
+                  <CopyButton row={copy} label={LinkKind.label(kind)} />
                   <DropdownMenu>
                     <DropdownTrigger
                       render={
@@ -431,52 +511,32 @@ export function ShareLinks({
                     >
                       <EllipsisVerticalIcon aria-hidden="true" />
                     </DropdownTrigger>
-                    <DropdownContent
-                      align="end"
-                      className={partial ? "w-64" : "w-44"}
-                    >
-                      {copy && (
-                        <MenuItem
-                          index={0}
-                          icon={PencilIcon}
-                          label="Edit"
-                          closeOnClick
-                          onSelect={() => {
-                            setConfirming(null);
-                            setEditing(
-                              copy.kind === "share"
-                                ? { kind: "share", link: copy.link, key }
-                                : { kind: "upload", link: copy.link, key },
-                            );
-                          }}
-                        />
-                      )}
-                      {partial && (
-                        <MenuItem
-                          index={0}
-                          icon={UnlinkIcon}
-                          label="Remove this item from the link"
-                          destructive
-                          closeOnClick
-                          onSelect={() => {
-                            setEditing(null);
-                            setConfirming({ key, action: "removeItem" });
-                          }}
-                        />
-                      )}
-                      {canTurnOff && (
-                        <MenuItem
-                          index={1}
-                          icon={PowerIcon}
-                          label="Turn off"
-                          destructive
-                          closeOnClick
-                          onSelect={() => {
-                            setEditing(null);
-                            setConfirming({ key, action: "turnOff" });
-                          }}
-                        />
-                      )}
+                    <DropdownContent align="end" className="w-44">
+                      <MenuItem
+                        index={0}
+                        icon={PencilIcon}
+                        label="Edit"
+                        closeOnClick
+                        onSelect={() => {
+                          setConfirming(null);
+                          setEditing(
+                            copy.kind === "share"
+                              ? { kind: "share", link: copy.link, key }
+                              : { kind: "upload", link: copy.link, key },
+                          );
+                        }}
+                      />
+                      <MenuItem
+                        index={1}
+                        icon={PowerIcon}
+                        label="Turn off"
+                        destructive
+                        closeOnClick
+                        onSelect={() => {
+                          setEditing(null);
+                          setConfirming({ key, action: "turnOff" });
+                        }}
+                      />
                     </DropdownContent>
                   </DropdownMenu>
                 </li>

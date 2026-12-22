@@ -74,9 +74,9 @@ async function shareSelection(page: Page, count: number, mobile: boolean) {
 }
 
 const opens = async (page: Page, token: string) =>
-  (await (await client(page.context())).shares.list.query()).find(
-    (link) => link.kind === "managed" && link.token === token,
-  )?.downloadCount;
+  (await (await client(page.context())).shares.list.query()).flatMap((link) =>
+    link.kind === "managed" && link.token === token ? [link.downloadCount] : [],
+  )[0];
 
 /** The items the page lists, not the steps of its breadcrumbs. */
 const listed = (visitor: Page) =>
@@ -383,6 +383,10 @@ test("someone who manages one item of a link sees no address or other names, and
       .first();
     await expect(row).toContainText("Link to this and 1 other item");
     await expect(dialog).not.toContainText("report.txt");
+    // Only how many items, never the link's settings.
+    await expect(row).toHaveText(
+      "Link to this and 1 other itemYou do not manage all its items",
+    );
     await expect(row.getByRole("button", { name: /^Copy/ })).toHaveCount(0);
     const forItem = await (
       await client(memberContext)
@@ -399,7 +403,7 @@ test("someone who manages one item of a link sees no address or other names, and
     ).toHaveCount(0);
     await member
       .getByRole("menuitem", {
-        name: "Remove this item from the link",
+        name: "Remove items you manage",
         exact: true,
       })
       .click();

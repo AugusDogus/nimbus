@@ -18,23 +18,25 @@ import {
   readOnly,
 } from "./mcp-tool";
 
+const unmanaged =
+  "null when you no longer manage every item the link opens, so only its item count shows";
 const linkOutput = z.object({
   id: z.string().describe("Pass to revoke_public_link"),
   path: z
     .string()
     .nullable()
     .describe(
-      "The item the link opens; the first, when it opens several. Null when you manage none of them now",
+      `The item the link opens; the first, when it opens several. Or ${unmanaged}`,
     ),
   paths: z
     .array(z.string())
     .describe(
-      "Every item the link opens, or only those you still manage when you no longer manage all of them",
+      "Every item the link opens; empty when you no longer manage all of them",
     ),
   otherItems: z
     .number()
     .describe(
-      "Items the link also opens that you no longer manage, so they are not listed",
+      "How many items the link opens when you no longer manage all of them, so none is listed; otherwise 0",
     ),
   url: z
     .string()
@@ -42,41 +44,51 @@ const linkOutput = z.object({
     .describe(
       "Anyone with this URL can view and download the items. Null when you no longer manage every item, so you cannot copy or change the link, only revoke it",
     ),
-  createdAt: z.string(),
-  expiresAt: z.string().nullable(),
-  passwordProtected: z.boolean(),
-  downloadCount: z.number(),
+  createdAt: z.string().nullable().describe(unmanaged),
+  expiresAt: z.string().nullable().describe(`No expiry, or ${unmanaged}`),
+  passwordProtected: z.boolean().nullable().describe(unmanaged),
+  downloadCount: z.number().nullable().describe(unmanaged),
 });
 
-type Link = {
-  id: string;
-  createdAt: number;
-  expiresAt: number | null;
-  passwordProtected: boolean;
-  downloadCount: number;
-} & (
-  | { kind: "managed"; targets: readonly [string, ...string[]]; token: string }
+type Link =
   | {
-      kind: "partial";
-      managed: readonly string[];
-      others: number;
-      unreadable: number;
+      kind: "managed";
+      id: string;
+      createdAt: number;
+      expiresAt: number | null;
+      passwordProtected: boolean;
+      downloadCount: number;
+      targets: readonly [string, ...string[]];
+      token: string;
     }
-);
-const toLink = (origin: string, link: Link): z.input<typeof linkOutput> => {
-  const paths = link.kind === "managed" ? link.targets : link.managed;
-  return {
-    id: link.id,
-    path: paths[0] ?? null,
-    paths: [...paths],
-    otherItems: link.kind === "managed" ? 0 : link.others + link.unreadable,
-    url: link.kind === "managed" ? `${origin}/s/${link.token}` : null,
-    createdAt: isoTime(link.createdAt),
-    expiresAt: link.expiresAt === null ? null : isoTime(link.expiresAt),
-    passwordProtected: link.passwordProtected,
-    downloadCount: link.downloadCount,
-  };
-};
+  | { kind: "partial"; id: string; items: number };
+/** When a link was made, as far as its reader may know: those they cannot see last. */
+const createdOf = (link: Link) =>
+  link.kind === "managed" ? link.createdAt : Number.NEGATIVE_INFINITY;
+const toLink = (origin: string, link: Link): z.input<typeof linkOutput> =>
+  link.kind === "managed"
+    ? {
+        id: link.id,
+        path: link.targets[0],
+        paths: [...link.targets],
+        otherItems: 0,
+        url: `${origin}/s/${link.token}`,
+        createdAt: isoTime(link.createdAt),
+        expiresAt: link.expiresAt === null ? null : isoTime(link.expiresAt),
+        passwordProtected: link.passwordProtected,
+        downloadCount: link.downloadCount,
+      }
+    : {
+        id: link.id,
+        path: null,
+        paths: [],
+        otherItems: link.items,
+        url: null,
+        createdAt: null,
+        expiresAt: null,
+        passwordProtected: null,
+        downloadCount: null,
+      };
 
 const listLinks = defineEffectTool({
   name: "list_public_links",
@@ -89,7 +101,7 @@ const listLinks = defineEffectTool({
   *run({ caller, context }, input) {
     const links = [
       ...(yield* io("shares.list", () => caller.shares.list())),
-    ].sort((a, b) => b.createdAt - a.createdAt);
+    ].sort((a, b) => createdOf(b) - createdOf(a));
     const page = paginate(links, input);
     return {
       links: page.items.map((link) => toLink(context.origin, link)),

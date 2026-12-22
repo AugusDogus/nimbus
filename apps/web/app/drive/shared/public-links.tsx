@@ -23,27 +23,16 @@ import { BreadcrumbTrail } from "../files/breadcrumb-trail";
 type Link = Awaited<ReturnType<typeof trpcClient.shares.list.query>>[number];
 
 /**
- * The items a link's row names: all of them when its creator manages them all, otherwise only
- * those they manage, with how many others it opens and how many they can no longer open.
+ * A link's items as its row and buttons name them: its first and how many others when its
+ * creator manages them all, otherwise only how many it opens.
  */
-const shownOf = (share: Link) =>
+const itemsOf = (share: Link, top: string) =>
   share.kind === "managed"
-    ? { paths: share.targets, others: 0, unreadable: 0 }
-    : {
-        paths: share.managed,
-        others: share.others,
-        unreadable: share.unreadable,
-      };
-
-/** A link's items as its buttons name them: its first, and how many others. */
-const itemsOf = (share: Link, top: string) => {
-  const { paths, others, unreadable } = shownOf(share);
-  const [first] = paths;
-  const rest = paths.length - 1 + others + unreadable;
-  return first === undefined
-    ? `${rest + 1} ${rest === 0 ? "item" : "items"} you no longer manage`
-    : LinkReach.named(BreadcrumbTrail.name(first, top), rest);
-};
+    ? LinkReach.named(
+        BreadcrumbTrail.name(share.targets[0], top),
+        share.targets.length - 1,
+      )
+    : `${share.items} ${share.items === 1 ? "item" : "items"}`;
 
 /** What the confirmation asks before it changes a link. */
 type Pending = { id: string; action: "revoke" | "removeItems" };
@@ -95,129 +84,111 @@ export function PublicLinks() {
         <p className="text-muted-foreground">No public links yet.</p>
       ) : (
         <ul className="divide-y rounded-lg border">
-          {shares.data?.map((share) => {
-            const { paths, others, unreadable } = shownOf(share);
-            const [first] = paths;
-            const rest = paths.length - 1 + others;
-            const name =
-              first === undefined ? (
-                <span>{itemsOf(share, top)}</span>
-              ) : (
+          {shares.data?.map((share) => (
+            <li
+              key={share.id}
+              className="flex flex-wrap items-center gap-3 p-4"
+            >
+              {share.kind === "managed" ? (
                 <>
-                  <FileName name={BreadcrumbTrail.spell(first, top)} />
-                  {rest > 0 && (
-                    <span className="shrink-0 whitespace-pre">
-                      {LinkReach.named("", rest)}
-                    </span>
-                  )}
-                </>
-              );
-            return (
-              <li
-                key={share.id}
-                className="flex flex-wrap items-center gap-3 p-4"
-              >
-                <div className="min-w-0 flex-1 basis-60">
-                  {share.kind === "managed" ? (
+                  <div className="min-w-0 flex-1 basis-60">
                     <a
                       href={`/s/${share.token}`}
                       className="flex text-sm font-medium underline underline-offset-4"
                     >
-                      {name}
+                      <FileName
+                        name={BreadcrumbTrail.spell(share.targets[0], top)}
+                      />
+                      {share.targets.length > 1 && (
+                        <span className="shrink-0 whitespace-pre">
+                          {LinkReach.named("", share.targets.length - 1)}
+                        </span>
+                      )}
                     </a>
-                  ) : (
-                    <p className="flex text-sm font-medium">{name}</p>
-                  )}
-                  <p className="mt-1 text-xs tabular-nums text-muted-foreground">
-                    {share.passwordProtected
-                      ? "Password required"
-                      : "Anyone with the link"}{" "}
-                    ·{" "}
-                    {share.expiresAt
-                      ? `${share.expiresAt <= shares.dataUpdatedAt ? "Expired" : "Expires"} ${new Date(share.expiresAt).toLocaleString()}`
-                      : "No expiry"}{" "}
-                    ·{" "}
-                    {share.maxDownloads === null
-                      ? `${share.downloadCount} ${share.downloadCount === 1 ? "open" : "opens"}`
-                      : `${share.downloadCount} of ${share.maxDownloads} opens`}
-                    {share.mode === "view" ? " · Preview only" : ""}
-                    {unreadable > 0 &&
-                      ` · ${unreadable} ${unreadable === 1 ? "item" : "items"} you can no longer open`}
-                  </p>
-                  {share.kind === "partial" && (
+                    <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                      {share.passwordProtected
+                        ? "Password required"
+                        : "Anyone with the link"}{" "}
+                      ·{" "}
+                      {share.expiresAt
+                        ? `${share.expiresAt <= shares.dataUpdatedAt ? "Expired" : "Expires"} ${new Date(share.expiresAt).toLocaleString()}`
+                        : "No expiry"}{" "}
+                      ·{" "}
+                      {share.maxDownloads === null
+                        ? `${share.downloadCount} ${share.downloadCount === 1 ? "open" : "opens"}`
+                        : `${share.downloadCount} of ${share.maxDownloads} opens`}
+                      {share.mode === "view" ? " · Preview only" : ""}
+                    </p>
+                  </div>
+                  <Button
+                    size="compact"
+                    variant="tertiary"
+                    onClick={() =>
+                      void (async () => {
+                        try {
+                          await navigator.clipboard.writeText(
+                            `${window.location.origin}/s/${share.token}`,
+                          );
+                          toast.success("Link copied");
+                        } catch {
+                          setError(
+                            "Copy failed. Open the link and copy its address.",
+                          );
+                        }
+                      })()
+                    }
+                  >
+                    Copy link
+                    <span className="sr-only"> to {itemsOf(share, top)}</span>
+                  </Button>
+                  <Button
+                    size="compact"
+                    variant="tertiary"
+                    onClick={() => setEditing(share)}
+                  >
+                    Edit
+                    <span className="sr-only">
+                      {" "}
+                      link to {itemsOf(share, top)}
+                    </span>
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <div className="min-w-0 flex-1 basis-60">
+                    <p className="text-sm font-medium">
+                      Link to {itemsOf(share, top)}
+                    </p>
                     <p className="mt-1 text-pretty text-xs text-muted-foreground">
                       You no longer manage every item this link opens, so you
-                      cannot copy or change it.
+                      cannot see, copy or change it.
                     </p>
-                  )}
-                </div>
-                {share.kind === "managed" ? (
-                  <>
-                    <Button
-                      size="compact"
-                      variant="tertiary"
-                      onClick={() =>
-                        void (async () => {
-                          try {
-                            await navigator.clipboard.writeText(
-                              `${window.location.origin}/s/${share.token}`,
-                            );
-                            toast.success("Link copied");
-                          } catch {
-                            setError(
-                              "Copy failed. Open the link and copy its address.",
-                            );
-                          }
-                        })()
-                      }
-                    >
-                      Copy link
-                      <span className="sr-only"> to {itemsOf(share, top)}</span>
-                    </Button>
-                    <Button
-                      size="compact"
-                      variant="tertiary"
-                      onClick={() => setEditing(share)}
-                    >
-                      Edit
-                      <span className="sr-only">
-                        {" "}
-                        link to {itemsOf(share, top)}
-                      </span>
-                    </Button>
-                  </>
-                ) : (
-                  first !== undefined && (
-                    <Button
-                      size="compact"
-                      variant="tertiary"
-                      onClick={() =>
-                        setPending({ id: share.id, action: "removeItems" })
-                      }
-                    >
-                      Remove from link
-                      <span className="sr-only">
-                        {" "}
-                        the items you manage of the link to{" "}
-                        {itemsOf(share, top)}
-                      </span>
-                    </Button>
-                  )
-                )}
-                <Button
-                  size="compact"
-                  variant="ghost"
-                  onClick={() => setPending({ id: share.id, action: "revoke" })}
-                >
-                  Revoke
-                  <span className="sr-only">
-                    {" "}
-                    link to {itemsOf(share, top)}
-                  </span>
-                </Button>
-              </li>
-            );
-          })}
+                  </div>
+                  <Button
+                    size="compact"
+                    variant="tertiary"
+                    onClick={() =>
+                      setPending({ id: share.id, action: "removeItems" })
+                    }
+                  >
+                    Remove items you manage
+                    <span className="sr-only">
+                      {" "}
+                      from the link to {itemsOf(share, top)}
+                    </span>
+                  </Button>
+                </>
+              )}
+              <Button
+                size="compact"
+                variant="ghost"
+                onClick={() => setPending({ id: share.id, action: "revoke" })}
+              >
+                Revoke
+                <span className="sr-only"> link to {itemsOf(share, top)}</span>
+              </Button>
+            </li>
+          ))}
         </ul>
       )}
       {editing && (
@@ -233,7 +204,7 @@ export function PublicLinks() {
           <AlertDialogHeader>
             <AlertDialogTitle className="text-balance">
               {pending?.action === "removeItems"
-                ? "Remove your items from this link?"
+                ? "Remove the items you manage from this link?"
                 : "Revoke this link?"}
             </AlertDialogTitle>
             <AlertDialogDescription>
@@ -256,7 +227,7 @@ export function PublicLinks() {
               }}
             >
               {pending?.action === "removeItems"
-                ? "Remove from link"
+                ? "Remove items you manage"
                 : "Revoke link"}
             </AlertDialogAction>
           </AlertDialogFooter>

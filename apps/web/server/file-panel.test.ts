@@ -145,9 +145,7 @@ describe("file panel access", () => {
     const link = await drive.share("private/notes.txt", "team/plan.txt");
     const seen = await sharing("carol", "team/plan.txt");
     if (seen.kind !== "manager") throw new Error("expected a manager view");
-    expect(seen.links).toMatchObject([
-      { id: link, kind: "partial", others: 1 },
-    ]);
+    expect(seen.links).toEqual([{ id: link, kind: "partial", others: 1 }]);
     expect(JSON.stringify(seen)).not.toContain("private");
     expect(seen.links[0]).not.toHaveProperty("token");
     const own = await sharing("owner", "team/plan.txt");

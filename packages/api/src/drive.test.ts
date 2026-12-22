@@ -737,10 +737,11 @@ describe("drive workflows", () => {
       return { token, id: link.id };
     };
     it("someone who manages only some of a link's items sees how many others it opens, not its address or their names", async () => {
-      const { token } = await shareDocsWithReader();
+      const { token, id } = await shareDocsWithReader();
       const links = await caller("reader").shares.forItem({ path: "docs" });
-      expect(links).toMatchObject([
-        { kind: "partial", others: 1, creator: { kind: "person" } },
+      // Only how many others, and what they may do: nothing of the link's settings.
+      expect(links).toEqual([
+        { kind: "partial", id, others: 1, creator: { kind: "someone" } },
       ]);
       expect(JSON.stringify(links)).not.toContain(token);
       expect(JSON.stringify(links)).not.toContain("private");
@@ -940,9 +941,8 @@ describe("drive workflows", () => {
       for (const grant of await memory.store.grantsForPath("private.txt"))
         await memory.store.removeGrant(grant.id);
       const links = await caller("reader").shares.list();
-      expect(links).toMatchObject([
-        { kind: "partial", managed: ["docs"], others: 0, unreadable: 1 },
-      ]);
+      const [listed] = links;
+      expect(links).toEqual([{ kind: "partial", id: listed?.id, items: 2 }]);
       expect(JSON.stringify(links)).not.toContain(token);
       expect(JSON.stringify(links)).not.toContain("private");
       const [link] = links;
@@ -975,11 +975,17 @@ describe("drive workflows", () => {
       const links = await caller("reader").shares.forItem({ path: "docs" });
       expect(
         links
-          .map(({ creator, mode, passwordProtected }) => ({
-            creator,
-            mode,
-            passwordProtected,
-          }))
+          .flatMap((link) =>
+            link.kind === "managed"
+              ? [
+                  {
+                    creator: link.creator,
+                    mode: link.mode,
+                    passwordProtected: link.passwordProtected,
+                  },
+                ]
+              : [],
+          )
           .sort((a, b) => a.creator.kind.localeCompare(b.creator.kind)),
       ).toEqual([
         {

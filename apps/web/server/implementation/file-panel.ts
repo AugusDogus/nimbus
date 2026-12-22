@@ -241,19 +241,21 @@ export const sharingOf = Effect.fn("FilePanel.sharingOf")(function* (
     kind: "manager" as const,
     people,
     links: links.map((link) => {
-      const facts = {
-        id: link.id,
-        mode: link.mode,
-        expiresAt: link.expiresAt,
-        passwordProtected: link.passwordHash !== null,
-        downloadCount: link.downloadCount,
-        maxDownloads: link.maxDownloads,
-        madeBy: madeBy(link.createdBy),
-        others: link.targets.length - 1,
-      };
+      const others = link.targets.length - 1;
       return LinkAuthority.of(access, link.targets).kind === "all"
-        ? { kind: "managed" as const, ...facts, token: link.token }
-        : { kind: "partial" as const, ...facts };
+        ? {
+            kind: "managed" as const,
+            id: link.id,
+            mode: link.mode,
+            expiresAt: link.expiresAt,
+            passwordProtected: link.passwordHash !== null,
+            downloadCount: link.downloadCount,
+            maxDownloads: link.maxDownloads,
+            madeBy: madeBy(link.createdBy),
+            others,
+            token: link.token,
+          }
+        : { kind: "partial" as const, id: link.id, others };
     }),
   };
 });

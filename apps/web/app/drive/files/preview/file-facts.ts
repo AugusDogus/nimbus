@@ -297,7 +297,10 @@ function actorName(actor: ActivityEntry["actor"]) {
  * someone else did: "By Sam · No expiry".
  */
 function linkFacts(
-  link: Extract<Sharing, { kind: "manager" }>["links"][number],
+  link: Extract<
+    Extract<Sharing, { kind: "manager" }>["links"][number],
+    { kind: "managed" }
+  >,
   now = Date.now(),
 ) {
   const expiry =
