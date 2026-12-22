@@ -360,8 +360,11 @@ test("a copy-protected book on a view-only link says why without offering a down
     ).toHaveCount(0);
     await page.waitForTimeout(500);
     expect(
-      (await rpc.shares.list.query()).find((share) => share.token === token)
-        ?.downloadCount,
+      (await rpc.shares.list.query()).flatMap((share) =>
+        share.kind === "managed" && share.token === token
+          ? [share.downloadCount]
+          : [],
+      )[0],
     ).toBe(0);
   } finally {
     await visitor.close();
@@ -409,8 +412,11 @@ for (const [name, replacement] of [
       );
       expect(firsts).toEqual([{ ifMatch: expect.stringMatching(/^"/) }]);
       expect(
-        (await rpc.shares.list.query()).find((share) => share.token === token)
-          ?.downloadCount,
+        (await rpc.shares.list.query()).flatMap((share) =>
+          share.kind === "managed" && share.token === token
+            ? [share.downloadCount]
+            : [],
+        )[0],
       ).toBe(0);
     } finally {
       await visitor.close();
@@ -460,8 +466,11 @@ test("a view-only link to a book with damaged headers spends no view on its card
       } else await expect(start).toBeEnabled();
       await page.waitForTimeout(500);
       expect(
-        (await rpc.shares.list.query()).find((share) => share.token === token)
-          ?.downloadCount,
+        (await rpc.shares.list.query()).flatMap((share) =>
+          share.kind === "managed" && share.token === token
+            ? [share.downloadCount]
+            : [],
+        )[0],
       ).toBe(0);
       await page.close();
     }
