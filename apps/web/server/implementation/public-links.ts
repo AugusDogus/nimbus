@@ -229,7 +229,7 @@ const openItems = Effect.fn("PublicLinks.openItems")(function* (
       () =>
         new Response(
           zipStream(
-            archiveEntries(roots, transfer.recheck),
+            archiveEntries(roots, transfer.recheck, { opened: "asked" }),
             null,
             `${roots.length} shared items`,
           ),
@@ -314,7 +314,7 @@ export const open = Effect.fn("PublicLinks.open")(function* (
       );
     const response = yield* confirm(
       entry.type === "dir"
-        ? yield* serveZipEffect(relative, recheck(child))
+        ? yield* serveZipEffect(relative, recheck(child), false, "asked")
         : yield* serveFileEffect(
             request,
             relative,

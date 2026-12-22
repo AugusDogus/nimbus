@@ -20,6 +20,7 @@ import {
   archiveEntries,
   folderRootEffect,
   type ArchiveAccess,
+  type OpenedCheck,
 } from "./routes/archive-entries";
 import { ContentDisposition } from "./content-disposition";
 import { fileETag } from "./file-content";
@@ -673,12 +674,13 @@ function fileResponse(
 
 /**
  * Download a folder as a ZIP of its readable contents, checking `access` again before each
- * member (see ArchiveAccess).
+ * member and once it is open, as `opened` says (see ArchiveAccess and OpenedCheck).
  */
 export const serveZipEffect = Effect.fn("Download.serveZip")(function* (
   requested: string,
   access: ArchiveAccess,
   head: boolean = false,
+  opened: OpenedCheck = "cached",
 ) {
   const current = yield* io("read archive access", access);
   yield* permit(current, requested);
@@ -693,7 +695,11 @@ export const serveZipEffect = Effect.fn("Download.serveZip")(function* (
   };
   if (head) return new Response(null, { headers });
   return new Response(
-    zipStream(archiveEntries(roots, access), null, `the folder ${requested}`),
+    zipStream(
+      archiveEntries(roots, access, { opened }),
+      null,
+      `the folder ${requested}`,
+    ),
     { headers },
   );
 });

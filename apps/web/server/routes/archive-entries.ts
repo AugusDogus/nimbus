@@ -43,7 +43,8 @@ function recheckedEvery(current: ArchiveAccess, now: () => number) {
 /**
  * One member of a ZIP: a folder marker or a file read from disk. Names use `/` separators. A
  * file is listed long before the archive reaches and opens it, so `authorize` checks again
- * right before it is opened, and throws once it may no longer be read.
+ * right before it is opened, and `confirm` once it is open, before any of it is read; each
+ * throws once it may no longer be read.
  */
 export type ArchiveEntry =
   | { type: "dir"; name: string; mtime: Date }
@@ -54,7 +55,15 @@ export type ArchiveEntry =
       size: number;
       mtime: Date;
       authorize: () => Promise<void>;
+      confirm: () => Promise<void>;
     };
+
+/**
+ * How an archive confirms each file it opened: "cached" with the access asked within the last
+ * second, or "asked" again each time, as a link's must, since a path it held can leave it or be
+ * taken by other content between the check before the open and the open.
+ */
+export type OpenedCheck = "cached" | "asked";
 
 /** Throws unless `relative` may still be read, as of now. */
 const authorizer = (current: ArchiveAccess, relative: string) => async () => {
@@ -122,15 +131,19 @@ export const folderRoot = (relative: string) =>
  * named "" contributes its contents at the top level. Removed entries are skipped. Access is
  * checked again before each folder is listed and each file is yielded, and each file checks it
  * once more when the archive opens it (`authorize`), each time against access asked for within
- * the last second (`now` is the clock, in milliseconds); once it is gone, the walk or the open
- * throws, which ends the archive.
+ * the last second (`now` is the clock, in milliseconds), and once it is open (`confirm`, see
+ * `OpenedCheck`); once it is gone, the walk or the open throws, which ends the archive.
  */
 export async function* archiveEntries(
   roots: readonly { relative: string; name: string; isDirectory: boolean }[],
   asked: ArchiveAccess,
-  now: () => number = () => performance.now(),
+  {
+    now = () => performance.now(),
+    opened = "cached",
+  }: { now?: () => number; opened?: OpenedCheck } = {},
 ): AsyncGenerator<ArchiveEntry> {
   const current = recheckedEvery(asked, now);
+  const confirming = opened === "asked" ? asked : current;
   const dataRoot = getDataRoot();
   for (const root of roots) {
     (await current()).require(root.relative, "read");
@@ -143,6 +156,7 @@ export async function* archiveEntries(
         size: top.stats.size,
         mtime: top.stats.mtime,
         authorize: authorizer(current, root.relative),
+        confirm: authorizer(confirming, root.relative),
       };
       continue;
     }
@@ -173,6 +187,7 @@ export async function* archiveEntries(
           size: entry.size,
           mtime: new Date(entry.mtime),
           authorize: authorizer(current, entry.path),
+          confirm: authorizer(confirming, entry.path),
         };
       }
     }

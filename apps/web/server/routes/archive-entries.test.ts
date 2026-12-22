@@ -5,6 +5,7 @@ import path from "node:path";
 import { getAccess } from "@nimbus/api/access";
 import { createTestDriveStore } from "@nimbus/api/testing";
 import {
+  type ArchiveEntry,
   archiveEntries,
   archiveName,
   resolveArchiveRoots,
@@ -53,7 +54,9 @@ describe("archive entries", () => {
     let now = 0;
     const seen: string[] = [];
     const walking = (async () => {
-      for await (const entry of archiveEntries(roots, access, () => now)) {
+      for await (const entry of archiveEntries(roots, access, {
+        now: () => now,
+      })) {
         seen.push(entry.name);
         // Withdrawn once the archive has started: what is not yet read must stay unread.
         if (entry.name === "docs/") {
@@ -79,7 +82,9 @@ describe("archive entries", () => {
     let now = 0;
     const seen: string[] = [];
     const walking = (async () => {
-      for await (const entry of archiveEntries(roots, access, () => now)) {
+      for await (const entry of archiveEntries(roots, access, {
+        now: () => now,
+      })) {
         seen.push(entry.name);
         signedIn = false;
         now += 1_000;
@@ -101,14 +106,16 @@ describe("archive entries", () => {
     };
     let now = 0;
     const walk = async () => {
-      for await (const entry of archiveEntries(roots, access, () => now))
+      for await (const entry of archiveEntries(roots, access, {
+        now: () => now,
+      }))
         if (entry.type === "file") await entry.authorize();
     };
     await walk();
     expect(asked).toBe(1);
     // A second later, the next folder or file asks again.
     asked = 0;
-    const walking = archiveEntries(roots, access, () => now);
+    const walking = archiveEntries(roots, access, { now: () => now });
     await walking.next();
     now += 999;
     await walking.next();
@@ -116,6 +123,35 @@ describe("archive entries", () => {
     now += 1;
     await walking.next();
     expect(asked).toBe(2);
+  });
+
+  it("for a link, asks again without the cache once each file is open", async () => {
+    const roots = await resolveArchiveRoots(
+      ["docs"],
+      await getAccess(memory.store, "user-1"),
+    );
+    let asked = 0;
+    const access = async () => {
+      asked++;
+      return getAccess(memory.store, "user-1");
+    };
+    const files: ArchiveEntry[] = [];
+    for await (const entry of archiveEntries(roots, access, {
+      now: () => 0,
+      opened: "asked",
+    }))
+      if (entry.type === "file") {
+        await entry.authorize();
+        await entry.confirm();
+        files.push(entry);
+      }
+    expect(files.length).toBeGreaterThan(1);
+    expect(asked).toBe(1 + files.length);
+    // Signed in, the cached answer stands for the next second.
+    asked = 0;
+    for await (const entry of archiveEntries(roots, access, { now: () => 0 }))
+      if (entry.type === "file") await entry.confirm();
+    expect(asked).toBe(1);
   });
 
   it("places each selected item at the top level and walks folders", async () => {

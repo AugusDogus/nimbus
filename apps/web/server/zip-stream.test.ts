@@ -27,6 +27,7 @@ const file = (
   name: string,
   size: number,
   authorize: () => Promise<void> = async () => undefined,
+  confirm: () => Promise<void> = async () => undefined,
 ): ArchiveEntry => ({
   type: "file",
   name,
@@ -34,6 +35,7 @@ const file = (
   size,
   mtime: new Date(),
   authorize,
+  confirm,
 });
 
 test("a ZIP fails its download, not the server, when a listed file is gone before it is read", async () => {
@@ -111,4 +113,45 @@ test("a ZIP checks each file's access again when it opens it, not only when it w
     "no longer grants",
   );
   expect(opened).toEqual(["first.txt"]);
+});
+
+test("a ZIP confirms each file once it is open, and closes it unread when that fails", async () => {
+  await writeFile(path.join(root, "taken.txt"), "secret-content");
+  const openFile = DriveFile.openFile;
+  const closed: number[] = [];
+  const spy = spyOn(DriveFile, "openFile").mockImplementation(
+    async (absolute) => {
+      const opened = await openFile(absolute);
+      const close = opened.handle.close.bind(opened.handle);
+      opened.handle.close = async () => {
+        closed.push(opened.handle.fd);
+        await close();
+      };
+      return opened;
+    },
+  );
+  const order: string[] = [];
+  try {
+    const body = zipStream(
+      listed(
+        file(
+          "taken.txt",
+          14,
+          async () => void order.push("authorize"),
+          async () => {
+            order.push("confirm");
+            throw new Error("The link no longer holds this file.");
+          },
+        ),
+      ),
+      null,
+      "a folder",
+    );
+    const read = new Response(body).arrayBuffer();
+    await expect(read).rejects.toThrow("no longer holds");
+  } finally {
+    spy.mockRestore();
+  }
+  expect(order).toEqual(["authorize", "confirm"]);
+  expect(closed).toHaveLength(1);
 });

@@ -9,7 +9,7 @@ import type { ArchiveEntry } from "./routes/archive-entries";
 import { streamBody } from "./file-response";
 
 // yazl opens each file long after listing it. Check access again immediately before
-// opening, and keep ownership of the descriptor until its stream takes over.
+// opening and once open, and keep ownership of the descriptor until its stream takes over.
 const openEntry = previewPromise(
   Effect.fn("Zip.openEntry")(function* (
     entry: Extract<ArchiveEntry, { type: "file" }>,
@@ -22,6 +22,9 @@ const openEntry = previewPromise(
       DriveFile.openFile(entry.absolute),
     );
     const close = io("close ZIP entry", () => handle.close());
+    yield* io("confirm opened ZIP entry", () => entry.confirm()).pipe(
+      Effect.tapError(() => close),
+    );
     if (stopped()) {
       yield* close;
       return null;
