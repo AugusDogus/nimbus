@@ -271,10 +271,10 @@ const openItems = Effect.fn("PublicLinks.openItems")(function* (
     {
       entry: { name: "Shared items", path: "", type: "dir", size: 0, mtime },
       entries: sorted(
-        confirmed.map(({ target, entry }) => ({
-          ...entry,
-          path: SharedPaths.visible(share, target, target),
-        })),
+        confirmed.map(({ target, entry }) => {
+          const path = SharedPaths.visible(share, target, target);
+          return { ...entry, name: path, path };
+        }),
       ),
       expiresAt: share.expiresAt,
       mode: share.mode,

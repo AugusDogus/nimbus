@@ -421,28 +421,32 @@ test("someone who manages one item of a link sees no address or other names, and
 test("items of a link that share a name are listed, opened and downloaded under names of their own", async ({
   page,
   context,
-  isMobile,
 }) => {
-  test.skip(isMobile, "The public endpoint is the same on mobile.");
   const folder = `twins-${randomUUID()}`;
   const root = path.join(await dataRoot(), folder);
   await mkdir(path.join(root, "one"), { recursive: true });
   await mkdir(path.join(root, "two"));
-  await writeFile(path.join(root, "one/report.txt"), "First report");
-  await writeFile(path.join(root, "two/report.txt"), "Second report");
+  await writeFile(path.join(root, "one/report.pdf"), "First report");
+  await writeFile(path.join(root, "two/report.pdf"), "Second report");
   const { token } = await (
     await client(context)
   ).shares.createForItems.mutate({
-    paths: [`${folder}/one/report.txt`, `${folder}/two/report.txt`],
+    paths: [`${folder}/one/report.pdf`, `${folder}/two/report.pdf`],
     expiresAt: null,
   });
   const top: unknown = await (
     await page.request.get(`/api/share/${token}?path=`)
   ).json();
-  expect(JSON.stringify(top)).toContain('"path":"report.txt"');
-  expect(JSON.stringify(top)).toContain('"path":"report (2).txt"');
+  expect(JSON.stringify(top)).toContain('"path":"report.pdf"');
+  expect(JSON.stringify(top)).toContain('"path":"report (2).pdf"');
+  await page.goto(`/s/${token}`);
+  await expect(listed(page)).toHaveCount(2);
+  for (const name of ["report.pdf", "report (2).pdf"])
+    await expect(
+      listed(page).getByRole("button", { name, exact: true }),
+    ).toBeVisible();
   const second = await page.request.get(
-    `/api/share/${token}?path=${encodeURIComponent("report (2).txt")}&preview=1`,
+    `/api/share/${token}?path=${encodeURIComponent("report (2).pdf")}&preview=1`,
   );
   expect(await second.text()).toBe("Second report");
   const zip = unzipSync(
@@ -455,7 +459,7 @@ test("items of a link that share a name are listed, opened and downloaded under 
       Object.entries(zip).map(([name, bytes]) => [name, strFromU8(bytes)]),
     ),
   ).toEqual({
-    "report.txt": "First report",
-    "report (2).txt": "Second report",
+    "report.pdf": "First report",
+    "report (2).pdf": "Second report",
   });
 });
