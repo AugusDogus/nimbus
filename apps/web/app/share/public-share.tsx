@@ -8,6 +8,7 @@ import { NimbusLogo } from "@/components/nimbus-logo";
 import { NimbusWordmark } from "@/components/nimbus-wordmark";
 import { FileName } from "@/components/file-name";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { ByteSize } from "@/lib/byte-size";
 import { Input } from "@/components/ui/input";
 import { FieldLabel } from "@/components/ui/field";
@@ -21,9 +22,6 @@ import {
 } from "./share-result";
 import { FilePreview } from "@/app/drive/files/preview-dialog";
 import { lazyComponent } from "@/components/lazy-component";
-
-/** A placeholder bar, drawn here rather than by `Skeleton` to keep this page's startup code small. */
-const pulse = "animate-pulse bg-accent motion-reduce:animate-none";
 
 /**
  * An item's icon by its type, as the app draws it without an icon theme. Its code loads apart
@@ -86,17 +84,10 @@ export function PublicShare({ token }: { token: string }) {
       {share.isPending ? (
         <div
           role="status"
-          aria-label="Loading shared files"
-          className="flex flex-1 flex-col gap-6"
+          className="grid flex-1 place-items-center text-muted-foreground"
         >
-          <div aria-hidden className="space-y-2.5 py-1">
-            <div className={`${pulse} h-6 w-56 max-w-full rounded-md`} />
-            <div className={`${pulse} h-3.5 w-24 rounded-md`} />
-          </div>
-          <div
-            aria-hidden
-            className={`${pulse} min-h-[28rem] flex-1 rounded-lg`}
-          />
+          <Spinner size={24} />
+          <span className="sr-only">Loading shared files</span>
         </div>
       ) : unavailable !== null ||
         !share.data ||
