@@ -652,7 +652,11 @@ export function DestinationPicker({
       icon: Star,
       active: view.kind === "starred",
       open: () => go({ kind: "starred" }),
-      prefetch: () => void queryClient.prefetchQuery(bookmarksQuery),
+      prefetch: () =>
+        void queryClient.prefetchQuery({
+          ...bookmarksQuery,
+          staleTime: 10_000,
+        }),
     },
     {
       key: "recent",
