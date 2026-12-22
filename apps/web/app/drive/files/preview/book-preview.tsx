@@ -187,6 +187,11 @@ export default function BookPreview({
   const loads =
     source.facts?.protection === "none" ||
     (source.facts?.protection === "unknown" && requested);
+  // A book loaded only once asked offers its contents as one way to ask.
+  const browsable =
+    (source.facts?.protection === "unknown" && !requested) ||
+    state.kind === "waiting" ||
+    (state.kind === "ready" && state.contents);
   return (
     <div data-book className="relative flex min-h-0 min-w-0 flex-1">
       <div
@@ -242,10 +247,7 @@ export default function BookPreview({
                   <Button
                     variant="secondary"
                     className="pointer-coarse:h-11"
-                    disabled={
-                      state.kind !== "waiting" &&
-                      (state.kind !== "ready" || !state.contents)
-                    }
+                    disabled={!browsable}
                     onClick={() => {
                       setRequested(true);
                       setSheet("contents");

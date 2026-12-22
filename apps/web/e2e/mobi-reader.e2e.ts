@@ -479,6 +479,47 @@ test("a view-only link to a book with damaged headers spends no view on its card
   }
 });
 
+test("a book with damaged headers loads nothing until asked, also by its contents", async ({
+  page,
+  context,
+}) => {
+  const { folder } = await shelf(context, {
+    "Damaged.mobi": damagedExth(await mobi({ chapters: 4 })),
+  });
+  const loaded: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname === "/api/files/download" &&
+      url.searchParams.has("preview")
+    )
+      loaded.push(request.headers()["range"] ?? "whole");
+  });
+  const preview = await open(page, folder, "Damaged.mobi");
+  const card = preview.locator("[data-book]");
+  await expect(
+    card.getByRole("heading", { name: "Damaged.mobi" }),
+  ).toBeVisible();
+  // Its protection is unknown, so nothing loads before it is asked for, by either button.
+  await expect(
+    preview.getByRole("button", { name: "Start reading" }),
+  ).toBeEnabled();
+  const contents = preview.getByRole("button", {
+    name: "Contents",
+    exact: true,
+  });
+  await expect(contents).toBeEnabled();
+  await page.waitForTimeout(500);
+  expect(loaded).toEqual([]);
+  // Asked by its contents, it loads, and the contents say why the reader cannot open it.
+  await contents.click();
+  const sheet = page.getByRole("dialog", { name: "Contents" });
+  await expect(sheet.getByRole("alert")).toHaveText(
+    "This book could not be opened: it may be damaged or in a form the reader does not support.",
+  );
+  expect(loaded).toEqual(["bytes=0-65535"]);
+});
+
 const remote = "http://remote.nimbus.test";
 /** Markup a hostile book puts on its first page. */
 const hostile = `
