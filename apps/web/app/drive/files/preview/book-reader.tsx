@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Dialog,
   DialogContent,
@@ -567,7 +568,12 @@ export default function BookReader(props: BookReaderProps) {
             role={failed === null ? "status" : "alert"}
             className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-pretty text-[color:var(--ink-muted)]"
           >
-            {failed ?? "Opening the book…"}
+            {failed ?? (
+              <>
+                <Spinner size={24} />
+                <span className="sr-only">Opening the book</span>
+              </>
+            )}
           </p>
         )}
         {hidden && (
@@ -690,9 +696,14 @@ export default function BookReader(props: BookReaderProps) {
             className="px-3 py-2 text-sm text-pretty text-muted-foreground"
           >
             {failed ??
-              (toc === null
-                ? "Opening the book…"
-                : "This book has no contents.")}
+              (toc === null ? (
+                <span className="flex justify-center py-2">
+                  <Spinner />
+                  <span className="sr-only">Opening the contents</span>
+                </span>
+              ) : (
+                "This book has no contents."
+              ))}
           </p>
         ) : (
           <Contents
