@@ -15,6 +15,7 @@ import {
   io,
   resolve,
 } from "@nimbus/api/drive-runtime";
+import { WithheldResponse } from "./withheld-response";
 import { FileVersion } from "../file-version";
 import { SharePolicy } from "../share-policy";
 import { DeadShareMessage } from "../dead-share-message";
@@ -22,8 +23,13 @@ import { DeadShareMessage } from "../dead-share-message";
 export type Authorized = {
   access: Pick<Access, "require">;
   relative: string;
-  share: Share | null;
-};
+} & (
+  | { share: null }
+  | {
+      share: Share;
+      held: Effect.Effect<boolean, DriveFailure | DriveRefusal>;
+    }
+);
 export type Authorization = (
   url: URL,
 ) => Effect.Effect<
@@ -64,12 +70,14 @@ export const view = Effect.fn("PreviewViews.view")(function* (
   json: (status: number, message: string) => Response,
 ) {
   const { access, relative, share } = authorized;
+  const held = authorized.share === null ? null : authorized.held;
   yield* check("authorize preview", () => access.require(relative, "read"));
   const denied = yield* check("validate preview", validate);
   if (denied) return denied;
   const { absolute } = yield* resolve(relative);
   const drive = yield* Drive;
   const views = yield* PreviewViews;
+  const gone = () => json(404, DeadShareMessage.unknown);
   return yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       const result = yield* Effect.acquireUseRelease(
@@ -100,11 +108,23 @@ export const view = Effect.fn("PreviewViews.view")(function* (
                 charge: exhausted ? "exhausted" : uncounted ? "claim" : "none",
               }),
             );
-            if (plan instanceof Response) return plan;
+            if (plan instanceof Response)
+              return held && !(yield* held)
+                ? yield* WithheldResponse.instead(plan, gone)
+                : plan;
             if (uncounted && (exhausted || !(yield* views.claim(share.id))))
               return json(404, DeadShareMessage.exhausted);
+            const claimed = uncounted ? share : null;
             const answer = yield* Effect.exit(restore(plan));
-            return { answer, version, claimed: uncounted ? share : null };
+            if (held && Exit.isSuccess(answer) && !(yield* held)) {
+              const refused = yield* WithheldResponse.instead(
+                answer.value,
+                gone,
+              );
+              if (claimed) yield* views.refund(claimed.id);
+              return refused;
+            }
+            return { answer, version, claimed };
           }),
         (file) =>
           io("close preview file", () => file.handle.close()).pipe(

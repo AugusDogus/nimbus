@@ -2,14 +2,14 @@ import * as Effect from "effect/Effect";
 import { check, DriveRefusal, resolve } from "@nimbus/api/drive-runtime";
 import { requestAccessEffect } from "../http-files";
 import { linksLayer } from "../link-access";
-import { download } from "../implementation/links";
+import { download, stillOpens } from "../implementation/links";
 import { isShareUnlocked, sharedTargetEffect } from "../public-share";
 
 export const signedIn = (request: Request) =>
   Effect.fn("PreviewAccess.signedIn")(function* (url: URL) {
     const access = yield* requestAccessEffect(request);
     const { relative } = yield* resolve(url.searchParams.get("path") ?? "");
-    return { access, relative, share: null };
+    return { access, relative, share: null } as const;
   });
 
 export const shared = (
@@ -53,5 +53,8 @@ export const shared = (
       access: scoped.access,
       relative: scoped.place.target.relative,
       share,
+      held: stillOpens(token, scoped.place.within).pipe(
+        Effect.provide(linksLayer),
+      ),
     };
   });

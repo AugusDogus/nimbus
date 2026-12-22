@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -72,7 +73,11 @@ describe("the inspect endpoint", () => {
   });
 
   /** A request for `query` on a one-download link to `file`, or as its owner without `mode`. */
-  async function inspecting(file: string, mode: ShareMode | null) {
+  async function inspecting(
+    file: string,
+    mode: ShareMode | null,
+    held: Effect.Effect<boolean> = Effect.succeed(true),
+  ) {
     const { store } = createTestDriveStore();
     const created: Share = {
       id: "link",
@@ -93,11 +98,15 @@ describe("the inspect endpoint", () => {
         new Request(`http://localhost/api/share/token/inspect?path=${query}`, {
           headers: cookie ? { cookie } : {},
         }),
-        async () => ({
-          access,
-          relative: file,
-          share: mode === null ? null : created,
-        }),
+        async () =>
+          mode === null
+            ? { access, relative: file, share: null }
+            : {
+                access,
+                relative: file,
+                share: created,
+                held,
+              },
         store,
       );
     const count = async () =>
@@ -118,6 +127,18 @@ describe("the inspect endpoint", () => {
 
   const cookieOf = (response: Response) =>
     (response.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+
+  test("a link that stops holding the file once it is open answers nothing and counts no view", async () => {
+    const { ask, count } = await inspecting(
+      "tool.exe",
+      "download",
+      Effect.succeed(false),
+    );
+    const answer = await ask("&bytes=65536");
+    expect(answer.status).toBe(404);
+    expect(await answer.text()).not.toContain("Windows executable");
+    expect(await count()).toBe(0);
+  });
 
   test("answers a file's first bytes, its size and time", async () => {
     const { ask } = await inspecting("tool.exe", null);

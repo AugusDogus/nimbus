@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -46,11 +47,12 @@ describe.skipIf(!videoEncoder())(
             headers: { cookie },
             signal,
           }),
-          async () => ({
-            access,
-            relative,
-            share: await store.getShare("token"),
-          }),
+          async () => {
+            const share = await store.getShare("token");
+            return share
+              ? { access, relative, share, held: Effect.succeed(true) }
+              : { access, relative, share: null };
+          },
           store,
         );
       return {

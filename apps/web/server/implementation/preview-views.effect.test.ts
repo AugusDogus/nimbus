@@ -7,7 +7,7 @@ import { linkTargets } from "@nimbus/api/link-targets-testing";
 import { requestClock } from "../testing/request-clock";
 import { PreviewViews, view } from "./preview-views";
 
-function fixture() {
+function fixture(held = true) {
   const events: string[] = [];
   const relative = "preview-views.ts";
   const root = import.meta.dirname + "/";
@@ -31,6 +31,10 @@ function fixture() {
         events.push("authorize");
       },
     },
+    held: Effect.sync(() => {
+      events.push("held");
+      return held;
+    }),
   };
   const clock = requestClock();
   const request = new Request("https://example.test/preview");
@@ -108,4 +112,28 @@ it.effect("a failed render refunds the claim and preserves its cause", () =>
     expect(yield* Effect.flip(read(true, () => failed))).toBe(failed);
     expect(events).toEqual(["authorize", "claim", "refund"]);
   }),
+);
+
+it.effect(
+  "a preview its link stops holding once the file is open is refused, its body closed and its view refunded",
+  () =>
+    Effect.gen(function* () {
+      const { events, read } = fixture(false);
+      const body = new ReadableStream({
+        cancel: () => {
+          events.push("closed");
+        },
+      });
+      const response = yield* read(true, () =>
+        Effect.succeed(new Response(body)),
+      );
+      expect(response.status).toBe(404);
+      expect(events).toEqual([
+        "authorize",
+        "claim",
+        "held",
+        "closed",
+        "refund",
+      ]);
+    }),
 );

@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -68,7 +69,12 @@ describe.skipIf(!poppler)("a public link's counted PDF view", () => {
     const view = () =>
       PdfPagesRoute.serve(
         new Request("http://localhost/api/share/token/pdf?path=", { signal }),
-        async () => ({ access, relative: "page.pdf", share: created }),
+        async () => ({
+          access,
+          relative: "page.pdf",
+          share: created,
+          held: Effect.succeed(true),
+        }),
         store,
       );
     const count = async () =>
@@ -160,7 +166,12 @@ describe.skipIf(!poppler)("a public link's counted PDF view", () => {
       new Request("http://localhost/api/share/head/pdf?path=", {
         method: "HEAD",
       }),
-      async () => ({ access, relative: "page.pdf", share }),
+      async () => ({
+        access,
+        relative: "page.pdf",
+        share,
+        held: Effect.succeed(true),
+      }),
       store,
     );
     expect(answer.status).toBe(200);

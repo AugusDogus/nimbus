@@ -46,6 +46,7 @@ import { unlock } from "./link-password";
 import * as Links from "./links";
 import * as Transfer from "./public-transfer";
 import { SharedPaths } from "../shared-paths";
+import { WithheldResponse } from "./withheld-response";
 
 const missing = () =>
   new DriveRefusal({
@@ -55,26 +56,13 @@ const missing = () =>
 
 const noStore = { "Cache-Control": "no-store" };
 
-const discard = (response: Response) => {
-  const body = response.body;
-  if (!body) return Effect.void;
-  return io("discard public response", () => body.cancel()).pipe(
-    Effect.catch(({ cause }) =>
-      Effect.logWarning(
-        "Nimbus could not close a public response it withheld. The visitor received none of it.",
-        cause,
-      ),
-    ),
-  );
-};
-
 const confirmedOpen = Effect.fn("PublicLinks.confirmedOpen")(function* (
   token: string,
   within: string,
   response: Response,
 ) {
   if (yield* Links.stillOpens(token, within)) return response;
-  yield* discard(response);
+  yield* WithheldResponse.discard(response);
   return yield* missing();
 });
 
