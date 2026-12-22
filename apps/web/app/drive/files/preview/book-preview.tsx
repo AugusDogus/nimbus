@@ -289,6 +289,7 @@ export default function BookPreview({
             if (next.kind === "protected" || next.kind === "too-large") {
               setFull(false);
               setMode("cover");
+              setSheet(null);
             }
           }}
         />
