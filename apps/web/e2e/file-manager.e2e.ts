@@ -1111,6 +1111,43 @@ test("star controls say whether they add or remove stars, and do exactly that", 
   await expect(star).toBeVisible();
 });
 
+test("the selection bar knows an item was starred or unstarred from its menu", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "Selecting with modifier keys is a desktop interaction.");
+  const { folder } = await folderWithFiles(["one.txt"]);
+  await page.goto(`/browse/${folder}`);
+  const choose = async (name: string) => {
+    await page
+      .getByRole("button", { name: "Actions for one.txt", exact: true })
+      .click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  const toggle = () =>
+    entry(page, "one.txt")
+      .filter({ visible: true })
+      .click({ modifiers: ["ControlOrMeta"] });
+  const control = (name: string) =>
+    bar(page).getByRole("button", { name, exact: true });
+
+  await choose("Star");
+  await expect(
+    page.getByText("Added to Starred", { exact: true }),
+  ).toBeVisible();
+  await toggle();
+  await expect(control("Remove star")).toBeVisible();
+  await toggle();
+  await expect(bar(page)).toHaveCount(0);
+
+  await choose("Remove star");
+  await expect(
+    page.getByText("Removed from Starred", { exact: true }),
+  ).toBeVisible();
+  await toggle();
+  await expect(control("Star")).toBeVisible();
+});
+
 test("uploads to the drive root from the file picker, the folder picker and a drop", async ({
   page,
   context,

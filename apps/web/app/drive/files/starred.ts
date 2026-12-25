@@ -28,9 +28,11 @@ export function useStarredPaths(enabled: boolean): StarredPaths {
     select: starredPaths,
     enabled,
     // A menu or a selection reads the stars already loaded, without refreshing a list a page
-    // shows; star changes made here reload them. Loading the first time, a failure shows at
-    // once: using the control then says so and loads them again.
-    refetchOnMount: false,
+    // shows, unless something changed them since, such as starring from a menu now closed. After a
+    // failed refresh it keeps what it has. Loading the first time, a failure shows at once: using
+    // the control then says so and loads them again.
+    refetchOnMount: (current) =>
+      current.state.isInvalidated && current.state.status !== "error",
     retry: false,
   });
   if (query.data) return { kind: "ready", paths: query.data };
