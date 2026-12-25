@@ -2,9 +2,13 @@ import { assert, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Drive reports native stat structures, which only the host can make.
+import * as NodeFS from "node:fs";
+import { fileTag } from "@nimbus/api/file-content";
 import {
   lockFile,
   locksCovering,
+  setFileLockStore,
   unlockFile,
   withMutation,
 } from "@nimbus/api/file-mutations";
@@ -62,8 +66,8 @@ const url = "http://localhost/dav/document";
 const auth = (overrides: Partial<WebDavAuth["Service"]> = {}) =>
   Layer.succeed(WebDavAuth, {
     attempts: makeAttempts({
+      check: () => ({ allowed: true }),
       consume: () => ({ allowed: true }),
-      refund: () => {},
     }),
     passwordOwner: (password) =>
       Effect.succeed(password === "token" ? user.id : null),
@@ -117,11 +121,11 @@ it.effect(
       const calls: string[] = [];
       const layer = auth({
         attempts: makeAttempts({
-          consume: () => {
-            calls.push("count");
+          check: () => {
+            calls.push("check");
             return { allowed: false, retryAfterSeconds: 45 };
           },
-          refund: () => expect.fail("a refusal cannot refund an attempt"),
+          consume: () => expect.fail("a refusal cannot count an attempt"),
         }),
         passwordOwner: () => expect.fail("throttled before lookup"),
       });
@@ -139,7 +143,7 @@ it.effect(
         _tag: "WebDavThrottled",
         retryAfterSeconds: 45,
       });
-      expect(calls).toEqual(["count"]);
+      expect(calls).toEqual(["check"]);
     }),
 );
 
@@ -392,4 +396,171 @@ it.effect(
       });
       expect(inspected).toEqual(["/drive/document"]);
     }),
+);
+
+it.effect("refuses a partial PUT before staging any content", () =>
+  Effect.gen(function* () {
+    const response = yield* handle(
+      new Request(url, {
+        method: "PUT",
+        headers: { authorization, "content-range": "bytes 50-99/100" },
+        body: "tail",
+      }),
+    ).pipe(Effect.provide(writeLayer(fileLayer({}))));
+    expect(response.status).toBe(400);
+  }),
+);
+
+const fileStats = NodeFS.statSync(import.meta.filename);
+const currentTag = fileTag({ mtime: fileStats.mtimeMs, size: fileStats.size });
+
+const conditional = (
+  method: string,
+  headers: Record<string, string>,
+  operations: Partial<WebDavFiles["Service"]>,
+  stat: Drive["Service"]["stat"] = () => Effect.succeed(fileStats),
+) =>
+  handle(
+    new Request(url, { method, headers: { authorization, ...headers } }),
+  ).pipe(
+    Effect.provide(Layer.mergeAll(auth(), drive(stat), fileLayer(operations))),
+  );
+
+it.effect(
+  "refuses DELETE, MOVE, COPY and PROPPATCH when an entity tag condition fails",
+  () =>
+    Effect.gen(function* () {
+      const failing: Record<string, string>[] = [
+        { "if-match": '"stale"' },
+        { "if-none-match": currentTag },
+        { "if-match": '"stale"', if: `([${currentTag}])` },
+      ];
+      for (const method of ["DELETE", "MOVE", "COPY", "PROPPATCH"])
+        for (const condition of failing)
+          expect(
+            (yield* conditional(
+              method,
+              { ...condition, destination: "/dav/other" },
+              {},
+            )).status,
+          ).toBe(412);
+    }),
+);
+
+it.effect(
+  "deletes when If-Match names the current version or the item is missing",
+  () =>
+    Effect.gen(function* () {
+      const trashed: string[] = [];
+      const trash: WebDavFiles["Service"]["trash"] = (_, target) =>
+        Effect.sync(() => {
+          trashed.push(target);
+          return expect.fail("reached trash");
+        });
+      for (const [match, stats] of [
+        [`"other", ${currentTag}`, fileStats],
+        ['"stale"', null],
+      ] as const)
+        yield* conditional("DELETE", { "if-match": match }, { trash }, () =>
+          Effect.succeed(stats),
+        ).pipe(Effect.exit);
+      expect(trashed).toEqual(["document", "document"]);
+    }),
+);
+
+it.effect(
+  "rechecks If-Match under the mutation lock before deleting a newer version",
+  () =>
+    Effect.gen(function* () {
+      let current = fileStats;
+      const error = yield* conditional(
+        "DELETE",
+        { "if-match": currentTag },
+        {
+          trash: (_, target) =>
+            Effect.suspend(() => {
+              current = NodeFS.statSync(import.meta.dirname);
+              return withMutation(
+                [target],
+                { userId: user.id },
+                Effect.sync(() => expect.fail("deleted a newer version")),
+              );
+            }),
+        },
+        () => Effect.sync(() => current),
+      ).pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "DriveFailure",
+        cause: { code: "PRECONDITION_FAILED" },
+      });
+    }),
+);
+
+it.effect("reads the lock table once for a whole folder listing", () =>
+  Effect.gen(function* () {
+    const folder = NodeFS.statSync(import.meta.dirname);
+    const lock = {
+      path: "document/b",
+      token,
+      userId: user.id,
+      scope: "exclusive",
+      depth: "infinity",
+      owner: "",
+      timeoutSeconds: 600,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    } as const;
+    let reads = 0;
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        setFileLockStore({
+          active: () => {
+            reads++;
+            return [lock];
+          },
+          add: unexpected,
+          refresh: unexpected,
+          remove: unexpected,
+        }),
+      ),
+      () => Effect.sync(() => setFileLockStore(null)),
+    );
+    const names = ["a", "b", "c"];
+    const storage = Layer.succeed(Drive, {
+      root: () => "/drive",
+      join: (base, path) => `${base}/${path}`,
+      locate: (relative) =>
+        Effect.succeed({ relative, absolute: `/drive/${relative}` }),
+      stat: () => Effect.succeed(folder),
+      children: () =>
+        Effect.succeed(
+          names.map((name) => ({ name, type: "dir", mtime: null, size: null })),
+        ),
+      statChildren: () => Effect.succeed(names.map(() => folder)),
+    });
+    const list = (body?: string) =>
+      handle(
+        new Request(url, {
+          method: "PROPFIND",
+          headers: { authorization, depth: "1" },
+          body,
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            auth(),
+            storage,
+            fileLayer({ properties: () => Effect.succeed(new Map()) }),
+          ),
+        ),
+        Effect.flatMap((response) => Effect.promise(() => response.text())),
+      );
+    const text = yield* list();
+    expect(text.match(/<d:response>/g)).toHaveLength(4);
+    expect(text.match(/<d:activelock>/g)).toHaveLength(1);
+    expect(reads).toBe(1);
+    yield* list(
+      '<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>',
+    );
+    expect(reads).toBe(1);
+  }),
 );

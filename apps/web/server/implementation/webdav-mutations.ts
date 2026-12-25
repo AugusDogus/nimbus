@@ -21,6 +21,7 @@ import {
 import { isApiError, isFsError } from "@nimbus/api/safe-path";
 import { RequestBody } from "../request-body";
 import {
+  entityTagsHold,
   hasQueryOrFragment,
   requestedMtime,
   textResponse,
@@ -29,12 +30,6 @@ import { authenticate } from "./webdav-auth";
 import { changed, locate, WebDavFiles } from "./webdav-files";
 import { lock } from "./webdav-locks";
 import { proppatch } from "./webdav-properties";
-
-function matchesETag(header: string, tag: string) {
-  return (
-    header === "*" || header.split(",").some((value) => value.trim() === tag)
-  );
-}
 
 const written = (created: boolean, mtime: Date | null) =>
   new Response(null, {
@@ -47,11 +42,15 @@ const putFile = Effect.fn("WebDav.putFile")(function* (
   target: string,
   credentials: MutationCredentials,
 ) {
+  // external: Storing a fragment as the whole file would lose the rest (RFC 9110 section 14.5).
+  if (request.headers.has("content-range"))
+    return textResponse(
+      400,
+      "This server does not support partial uploads with Content-Range. Nothing was changed. Send the whole file.",
+    );
   const files = yield* WebDavFiles;
   const drive = yield* Drive;
   const mtime = requestedMtime(request);
-  const noneMatch = request.headers.get("if-none-match");
-  const match = request.headers.get("if-match");
   const outcome = yield* Effect.acquireUseRelease(
     files.stage(request.body, drive.join(drive.root(), target)),
     (staged) =>
@@ -63,12 +62,7 @@ const putFile = Effect.fn("WebDav.putFile")(function* (
           target,
           staged,
           (current) =>
-            !(
-              (noneMatch &&
-                current &&
-                matchesETag(noneMatch, fileTag(current))) ||
-              (match && (!current || !matchesETag(match, fileTag(current))))
-            ),
+            entityTagsHold(request, current ? fileTag(current) : null),
         );
       }),
     (staged) => io("discard WebDAV upload", staged.discard),

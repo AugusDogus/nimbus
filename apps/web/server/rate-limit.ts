@@ -10,8 +10,8 @@ export type RateLimitDecision =
   | { allowed: false; retryAfterSeconds: number };
 
 export type RateLimiter = {
-  /** Whether one more event for this key would be allowed, without counting it. */
-  check(key: string, now?: number): RateLimitDecision;
+  /** Whether `count` more events for this key, one by default, would be allowed, without counting them. */
+  check(key: string, now?: number, count?: number): RateLimitDecision;
   /** Counts one event and returns whether it was allowed. */
   consume(key: string, now?: number): RateLimitDecision;
   /** Gives back one event counted by `consume`, such as an attempt that turned out legitimate. */
@@ -21,9 +21,13 @@ export type RateLimiter = {
   readonly size: number;
 };
 
-const decide = (rule: RateLimitRule, tat: number | undefined, now: number) => {
-  const interval = rule.windowMs / rule.limit;
-  const next = Math.max(tat ?? now, now) + interval;
+const decide = (
+  rule: RateLimitRule,
+  tat: number | undefined,
+  now: number,
+  count = 1,
+) => {
+  const next = Math.max(tat ?? now, now) + (rule.windowMs * count) / rule.limit;
   return next - now > rule.windowMs
     ? ({
         allowed: false,
@@ -50,8 +54,8 @@ export const RateLimiter = {
       }
     };
     return {
-      check(key, now = Date.now()) {
-        const decision = decide(rule, arrivals.get(key), now);
+      check(key, now = Date.now(), count = 1) {
+        const decision = decide(rule, arrivals.get(key), now, count);
         return decision.allowed ? { allowed: true } : decision;
       },
       consume(key, now = Date.now()) {

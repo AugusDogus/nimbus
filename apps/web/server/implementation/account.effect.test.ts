@@ -1,5 +1,7 @@
 import { expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { AccountStore, audit, overview } from "./account";
 import { makeAttempts } from "./credential-attempts";
 import { Mail, send } from "./mail";
@@ -56,20 +58,34 @@ it.effect(
 );
 
 it.effect(
-  "refunds verification failures while charging rejected credentials",
+  "charges rejected credentials but not failed or interrupted verifications",
   () =>
     Effect.gen(function* () {
       let used = 0;
       const attempts = makeAttempts({
+        check: (_key, _now, count = 1) =>
+          used + count > 1
+            ? { allowed: false, retryAfterSeconds: 5 }
+            : { allowed: true },
         consume: () => {
-          if (used > 0) return { allowed: false, retryAfterSeconds: 5 };
           used++;
           return { allowed: true };
         },
-        refund: () => {
-          used--;
-        },
       });
+      const started = yield* Deferred.make<void>();
+      const fiber = yield* attempts
+        .runEffect(
+          "client",
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Effect.never),
+          ),
+        )
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(started);
+      expect(
+        yield* attempts.runEffect("client", Effect.die("must not verify")),
+      ).toMatchObject({ kind: "throttled" });
+      yield* Fiber.interrupt(fiber);
       const error = yield* Effect.flip(
         attempts.runEffect("client", Effect.fail("offline")),
       );

@@ -10,7 +10,7 @@ import {
 } from "@nimbus/api/drive-runtime";
 import { entryAtEffect, readDirectoryEffect } from "@nimbus/api/file-browser";
 import {
-  locksCovering,
+  lockSnapshot,
   withMutation,
   type MutationCredentials,
 } from "@nimbus/api/file-mutations";
@@ -63,14 +63,12 @@ export const propfind = Effect.fn("WebDav.propfind")(function* (
   const capacity = requestsQuota(parsed.value)
     ? yield* readCapacity(drive.root()).pipe(optionalCapacity)
     : null;
-  const responses = yield* check("render WebDAV properties", () =>
-    entries.map((item) =>
-      propfindResponse(item, parsed.value, dead.get(item.path) ?? [], {
-        locks: locksCovering,
-        capacity,
-      }),
-    ),
-  );
+  const responses = yield* check("render WebDAV properties", () => {
+    const context = { locks: lockSnapshot(), capacity };
+    return entries.map((item) =>
+      propfindResponse(item, parsed.value, dead.get(item.path) ?? [], context),
+    );
+  });
   return xmlResponse(
     `<d:multistatus xmlns:d="DAV:">${responses.join("")}</d:multistatus>`,
   );

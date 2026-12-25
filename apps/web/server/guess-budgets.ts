@@ -48,10 +48,14 @@ type Backend = {
   known: KnownAddresses;
 };
 
-/** One GCRA step, as RateLimiter decides it: the next arrival time, and whether it fits. */
-function decide(rule: RateLimitRule, tat: number | undefined, now: number) {
-  const interval = rule.windowMs / rule.limit;
-  const next = Math.max(tat ?? now, now) + interval;
+/** `count` GCRA steps, as RateLimiter decides them: the next arrival time, and whether they fit. */
+function decide(
+  rule: RateLimitRule,
+  tat: number | undefined,
+  now: number,
+  count = 1,
+) {
+  const next = Math.max(tat ?? now, now) + (rule.windowMs * count) / rule.limit;
   const decision: RateLimitDecision =
     next - now > rule.windowMs
       ? {
@@ -62,7 +66,7 @@ function decide(rule: RateLimitRule, tat: number | undefined, now: number) {
           ),
         }
       : { allowed: true };
-  return { decision, next, interval };
+  return { decision, next };
 }
 
 /** Budgets in the database, each change in one transaction, so concurrent guesses all count. */
@@ -82,8 +86,8 @@ function durable(db: Database): Backend {
       const where = (key: string) =>
         and(eq(guessBudgets.name, name), eq(guessBudgets.key, key));
       return {
-        check(key, now = Date.now()) {
-          return decide(rule, tatOf(db, name, key), now).decision;
+        check(key, now = Date.now(), count = 1) {
+          return decide(rule, tatOf(db, name, key), now, count).decision;
         },
         consume(key, now = Date.now()) {
           return db.transaction((tx) => {
@@ -317,7 +321,7 @@ export const GuessBudgets = {
     const local = RateLimiter.create(rule);
     const current = () => installed?.limiter(name, rule) ?? local;
     return {
-      check: (key, now) => current().check(key, now),
+      check: (key, now, count) => current().check(key, now, count),
       consume: (key, now) => current().consume(key, now),
       refund: (key, now) => current().refund(key, now),
       clear: () => current().clear(),

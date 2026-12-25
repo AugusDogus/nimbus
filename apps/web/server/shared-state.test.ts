@@ -13,6 +13,7 @@ import {
   unlockFile,
   setFileLockStore,
 } from "@nimbus/api/file-mutations";
+import { CredentialAttempts } from "./credential-attempts";
 import { DavLockStore } from "./dav-lock-store";
 import { GuessBudgets } from "./guess-budgets";
 import { LinkPasswordAttempts } from "./link-password-attempts";
@@ -310,6 +311,49 @@ describe("password guess budgets", () => {
     // The next server, with nothing in memory from the first.
     GuessBudgets.keepIn(servers[1].db);
     expect((await attempts.begin("link", request())).kind).toBe("refused");
+  });
+
+  test("right credentials write nothing, and wrong ones count on every server", async () => {
+    const attempts = CredentialAttempts.create("test-credentials", rule);
+    const changes = () =>
+      servers[0].sqlite
+        .query<{ total: number }, []>("SELECT total_changes() AS total")
+        .get()?.total;
+    GuessBudgets.keepIn(servers[0].db);
+    const before = changes();
+    for (let request = 0; request < 5; request++)
+      expect((await attempts.run("client", async () => "account")).kind).toBe(
+        "verified",
+      );
+    expect(changes()).toBe(before);
+    for (let guess = 0; guess < 3; guess++)
+      expect((await attempts.run("client", async () => null)).kind).toBe(
+        "rejected",
+      );
+    // The next server, with nothing in memory from the first.
+    GuessBudgets.keepIn(servers[1].db);
+    expect((await attempts.run("client", async () => "account")).kind).toBe(
+      "throttled",
+    );
+  });
+
+  test("parallel wrong credentials cannot all pass a budget kept in the database", async () => {
+    GuessBudgets.keepIn(servers[0].db);
+    const attempts = CredentialAttempts.create("test-credentials", rule);
+    let verified = 0;
+    const results = await Promise.all(
+      Array.from({ length: 50 }, () =>
+        attempts.run("client", async () => {
+          verified += 1;
+          await Bun.sleep(1);
+          return null;
+        }),
+      ),
+    );
+    expect(verified).toBe(3);
+    expect(
+      results.filter((result) => result.kind === "throttled"),
+    ).toHaveLength(47);
   });
 
   test("the sign-in throttle is counted once for every server", async () => {

@@ -485,3 +485,10 @@ export function forgetFileLocks(path: string) {
 export function locksCovering(path: string) {
   return activeLocks().filter((lock) => lockCovers(lock, path));
 }
+
+/** `locksCovering` for many resources at one moment: reads the locks once, on first use. */
+export function lockSnapshot() {
+  let locks: FileLock[] | undefined;
+  return (path: string) =>
+    (locks ??= activeLocks()).filter((lock) => lockCovers(lock, path));
+}
