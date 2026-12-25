@@ -64,20 +64,27 @@ function describe(
   }
 }
 
-/** Print a JSON answer; 0 when it was a success. */
-async function printed(response: Response | null) {
-  if (!response) return 1;
-  console.info(JSON.stringify(await response.json(), null, 2));
-  return response.ok ? 0 : 1;
+/** Print the JSON answer to `update <action>`; 0 when it was a success. */
+async function answered(action: "status" | "check", asked: Promise<Response>) {
+  try {
+    const response = await asked;
+    console.info(JSON.stringify(await response.json(), null, 2));
+    return response.ok ? 0 : 1;
+  } catch (error) {
+    console.error(
+      `The supervisor at ${socket} closed the connection before it answered the update ${action} (${message(error)}). The running server is not affected. ${action === "check" ? "The check may still be going on: see its outcome with `bun server/supervisor/control.ts update status`." : "Try again."}`,
+    );
+    return 1;
+  }
 }
 
 async function update(action: string | undefined) {
   if (!(await reach())) return 1;
   switch (action) {
     case "status":
-      return printed(await ControlClient.updateStatus(socket));
+      return answered("status", ControlClient.updateStatus(socket));
     case "check":
-      return printed(await ControlClient.checkForUpdate(socket));
+      return answered("check", ControlClient.checkForUpdate(socket));
     case "install":
     case "rollback":
       return streamed(

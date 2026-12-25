@@ -470,8 +470,11 @@ if (!started.ok) {
  */
 const closing = { Connection: "close" };
 
+// @ts-expect-error Bun honours idleTimeout on a Unix socket, but its types leave it out there.
 const control = Bun.serve({
   unix: socketPath,
+  // Bun's longest: a check says nothing until the update source answered, or an install ended.
+  idleTimeout: 255,
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/status")
