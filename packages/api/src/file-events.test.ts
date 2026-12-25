@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import {
   iterateFileEvents,
@@ -130,4 +130,42 @@ test("a subscriber that keeps up holds no read events and no growing state", asy
   expect(process.memoryUsage().heapUsed - before).toBeLessThan(4 * 1024 * 1024);
   controller.abort();
   expect((await events.next()).done).toBe(true);
+});
+
+test("live updates include names that start with two dots, but nothing outside the drive", async () => {
+  const memory = createTestDriveStore();
+  const controller = new AbortController();
+  const updates = await appRouter
+    .createCaller(
+      {
+        headers: new Headers(),
+        session: { user: { id: "user-1" } },
+        sessionStillValid: async () => true,
+        drive: memory.store,
+        preferences: {
+          getUserPreferences: async () => null,
+          setUserPreferences: async (_id, value) => value,
+        },
+      },
+      { signal: controller.signal },
+    )
+    .files.onChange({});
+  await mkdir(path.join(root, "..And Justice"));
+  await Bun.write(path.join(root, "plain.txt"), "plain");
+  const iterator = updates[Symbol.asyncIterator]();
+  const first = iterator.next();
+  await Bun.sleep(10);
+  for (const changed of ["../outside", "..And Justice", "plain.txt"])
+    publishFileEvent({
+      path: path.join(root, changed),
+      event: "rename",
+      ts: 1,
+    });
+  // The first update names it, so the event outside the drive before it was dropped.
+  expect(await first).toMatchObject({
+    value: {
+      1: { kind: "delta", path: "..And Justice", type: "dir", action: "added" },
+    },
+  });
+  controller.abort();
 });

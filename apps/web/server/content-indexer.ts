@@ -212,7 +212,8 @@ function filesFor(root: string, extractors: Extractors, textLimit: number) {
       const relative = path.relative(root, file);
       if (
         relative === "" ||
-        relative.startsWith("..") ||
+        relative === ".." ||
+        relative.startsWith(`..${path.sep}`) ||
         path.isAbsolute(relative)
       )
         return null;

@@ -38,7 +38,10 @@ export class UploadStore extends FileStore {
 
   static relativeLocation(published: string) {
     const relative = path.relative(getDataRoot(), published);
-    return relative && !relative.startsWith("..") && !path.isAbsolute(relative)
+    return relative &&
+      relative !== ".." &&
+      !relative.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relative)
       ? relative.split(path.sep).join("/")
       : null;
   }
