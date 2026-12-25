@@ -472,10 +472,14 @@ function looksLikeText(head: Uint8Array) {
   }
 }
 
+/** The kind `kinds` itself lists: a file named `constructor` must not find Object.prototype's. */
+const named = (kinds: Record<string, FileKind>, key: string) =>
+  Object.hasOwn(kinds, key) ? kinds[key] : undefined;
+
 function ofExtension(lower: string): FileKind {
   const dot = lower.lastIndexOf(".");
   if (dot < 0) return unknown;
-  const kind = byExtension[lower.slice(dot + 1)] ?? unknown;
+  const kind = named(byExtension, lower.slice(dot + 1)) ?? unknown;
   // A dotfile such as .eslintrc names its format. Only text formats count: a file named .png is
   // a hidden file, not a picture.
   if (dot === 0) return FileKind.isText(kind) ? kind : unknown;
@@ -487,7 +491,7 @@ export const FileKind = {
   of(name: string): FileKind {
     const lower = name.toLowerCase();
     const kind =
-      byName[lower] ??
+      named(byName, lower) ??
       (compressedTar.test(lower) ? archive("tar") : ofExtension(lower));
     if (kind.type !== "unknown") return kind;
     const original = lower.replace(copySuffix, "");
