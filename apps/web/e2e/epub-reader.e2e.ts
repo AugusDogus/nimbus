@@ -110,6 +110,33 @@ test("reads a book in place from its cover, keeps the place and still changes fi
   await expect(page.getByRole("dialog", { name: "Mill.epub" })).toBeVisible();
 });
 
+test("a book opened again without reloading the page continues where reading stopped", async ({
+  page,
+  context,
+}) => {
+  const { folder } = await shelf(context, {
+    "Mill.epub": await epub({ chapters: 4 }),
+  });
+  const preview = await open(page, folder, "Mill.epub");
+  const reader = preview.getByRole("region", { name: "Reading Mill.epub" });
+  await preview.getByRole("button", { name: "Contents", exact: true }).click();
+  await page.getByRole("button", { name: "Chapter 3", exact: true }).click();
+  await bookFrame(page, "Paragraph 1 of chapter 3");
+  await expect(reader.getByText("Chapter 3", { exact: true })).toBeVisible();
+  await reader.getByRole("button", { name: "Stop reading" }).click();
+  await expect(reader).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+
+  await page
+    .locator('[data-entry-name="Mill.epub"]')
+    .filter({ visible: true })
+    .click();
+  await preview.getByRole("button", { name: "Continue reading" }).click();
+  await bookFrame(page, "Paragraph 1 of chapter 3");
+  await expect(reader.getByText("Chapter 3", { exact: true })).toBeVisible();
+});
+
 test("Escape leaves full screen, then stops reading, then closes the preview", async ({
   page,
   context,
