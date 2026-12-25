@@ -1,10 +1,13 @@
-/** Queries a file change can make out of date: the listings, storage use and search. */
-const changed = ["files.list", "files.storage", "catalog"];
+/**
+ * Queries a file change can make out of date: the listings, storage use, search and a replaced
+ * file's versions.
+ */
+const changed = ["files.list", "files.storage", "catalog", "versions"];
 
 /**
  * A resync means the server dropped changes for this tab because it fell behind, so anything
  * derived from files may be out of date: trash, links, upload links (moved or trashed with their
- * folders), permissions, an open preview, versions.
+ * folders), permissions, an open preview.
  */
 const resynced = [
   ...changed,
@@ -13,7 +16,6 @@ const resynced = [
   "file-requests",
   "permissions",
   "preview",
-  "versions",
 ];
 
 /** Live updates collected between refreshes. */
