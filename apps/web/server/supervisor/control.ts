@@ -72,7 +72,7 @@ async function answered(action: "status" | "check", asked: Promise<Response>) {
     return response.ok ? 0 : 1;
   } catch (error) {
     console.error(
-      `The supervisor at ${socket} closed the connection before it answered the update ${action} (${message(error)}). The running server is not affected. ${action === "check" ? "The check may still be going on: see its outcome with `bun server/supervisor/control.ts update status`." : "Try again."}`,
+      `The supervisor at ${socket} closed the connection before it answered the update ${action} (${message(error)}). Asking changes nothing that runs. ${action === "check" ? "The check may still be going on: see its outcome with `bun server/supervisor/control.ts update status`." : "Try again."}`,
     );
     return 1;
   }
