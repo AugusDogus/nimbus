@@ -321,6 +321,11 @@ describe("FileKind", () => {
     );
   });
 
+  it("knows nothing of names that match an object's built-in members", () => {
+    for (const name of ["constructor", "a.constructor", "__proto__"])
+      expect(FileKind.of(name).type).toBe("unknown");
+  });
+
   it("offers thumbnails only for raster images, PDFs, videos, office packages and books", () => {
     for (const extension of thumbnailExtensions()) {
       const kind = FileKind.of(`a.${extension}`);

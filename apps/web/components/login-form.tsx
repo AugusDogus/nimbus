@@ -1,7 +1,8 @@
 import type { SubmitEvent } from "react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as z from "zod/mini";
 
+import { lazyComponent } from "@/components/lazy-component";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -46,10 +47,13 @@ const twoFactorChallenge = z.object({ twoFactorRedirect: z.literal(true) });
 /**
  * Fluid Functionalism's checkbox draws its check with motion, which the sign-in page otherwise never
  * loads. Only the second-factor step shows one, so it loads then, starting as the password is sent.
+ * Signing in works without it, so when it does not load the step only lacks the box.
  */
-const loadCheckbox = () => import("@/components/ui/checkbox");
-const Checkbox = lazy(() =>
-  loadCheckbox().then((module) => ({ default: module.Checkbox })),
+const TrustCheckbox = lazyComponent(
+  async () => ({
+    default: (await import("@/components/trust-checkbox")).TrustCheckbox,
+  }),
+  <span className="size-4 shrink-0" />,
 );
 
 type Step =
@@ -193,7 +197,7 @@ export function LoginForm({
       setError("Enter an email and password to continue.");
       return;
     }
-    void loadCheckbox();
+    void TrustCheckbox.preload();
     void run(async () => {
       const reply: { throttled: Response | null } = { throttled: null };
       const result = await signIn.email(
@@ -344,12 +348,10 @@ export function LoginForm({
                   />
                 </Field>
                 <label className="flex items-center gap-3 text-sm">
-                  <Suspense fallback={<span className="size-4 shrink-0" />}>
-                    <Checkbox
-                      checked={trustDevice}
-                      onCheckedChange={setTrustDevice}
-                    />
-                  </Suspense>
+                  <TrustCheckbox
+                    checked={trustDevice}
+                    onCheckedChange={setTrustDevice}
+                  />
                   Trust this browser for 30 days
                 </label>
                 <Field>

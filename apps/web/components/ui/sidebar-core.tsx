@@ -898,6 +898,9 @@ const SidebarShell = forwardRef<HTMLDivElement, SidebarShellProps>(
             variant === "inset" && "py-2"
           )}
           style={{ width }}
+          // Off screen, its links must take no focus. A drag that previews the
+          // collapse keeps it live: the rail inside holds the pointer.
+          inert={!open && !isResizing}
           initial={false}
           animate={{ x: open ? "0%" : side === "left" ? "-100%" : "100%" }}
           transition={widthTransition}
@@ -1089,6 +1092,8 @@ const SidebarRail = forwardRef<HTMLButtonElement, SidebarRailProps>(
     const [steppedByKey, setSteppedByKey] = useState(false);
 
     const onPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
+      // Only the primary button drags or clicks; touch and pen contact report it too.
+      if (event.button !== 0) return;
       const panel = railRef.current?.closest('[data-slot="sidebar"]') as HTMLElement | null;
       if (!panel) return;
       dragRef.current = {

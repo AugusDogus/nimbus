@@ -122,6 +122,11 @@ test("two-factor authentication guards password sign-in and recovers with a code
     });
     await trust.click();
     await expect(trust).toBeChecked();
+    // Its check draws in full: until motion's features load it stays at its start, unseen.
+    await expect(trust.locator("path")).toHaveAttribute(
+      "stroke-dasharray",
+      /^1(px)? /,
+    );
     await member.page
       .getByRole("button", { name: "Verify", exact: true })
       .click();

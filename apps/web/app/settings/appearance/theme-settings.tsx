@@ -1,3 +1,4 @@
+import { useRouteContext } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { ColorScheme, useColorScheme } from "@/lib/color-scheme";
 import { Plus, Upload } from "lucide-react";
@@ -51,11 +52,12 @@ const ListSettings = lazyComponent(
  */
 const loadSync = () => CodeLoad.load(() => import("@/lib/color-theme-sync"));
 
-async function change(
+async function saveChange(
   update: ThemeChange,
+  userId: string,
 ): Promise<ThemeResult<ThemePreferences>> {
   // Applied and queued before anything is awaited: see ThemeOutbox.
-  const staged = ThemeOutbox.stage(update);
+  const staged = ThemeOutbox.stage(update, userId);
   if (!staged.ok) return staged;
   try {
     const { ColorThemeSync } = await loadSync();
@@ -77,6 +79,11 @@ export function ThemeSettings() {
       // The first change tries again and reports the failure where it happens.
     });
   }, []);
+  const userId = useRouteContext({
+    from: "/_authed",
+    select: (context) => context.session.user.id,
+  });
+  const change = (update: ThemeChange) => saveChange(update, userId);
   const { scheme: mode, setScheme } = useColorScheme();
   const snapshot = useThemePreferences();
   const input = useRef<HTMLInputElement>(null);

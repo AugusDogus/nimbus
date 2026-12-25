@@ -257,12 +257,12 @@ const refinedByName: ReadonlySet<SignatureId> = new Set([
 
 function label(id: SignatureId, name: string) {
   const extension = extensionOf(name);
-  if (id === "unknown") return byExtension[extension] ?? "Binary data";
-  if (refinedByName.has(id)) {
-    const named = byExtension[extension];
-    if (named) return named;
-  }
-  return labels[id];
+  // Only its own keys: a file named `a.constructor` must not find Object.prototype's.
+  const named = Object.hasOwn(byExtension, extension)
+    ? byExtension[extension]
+    : undefined;
+  if (id === "unknown") return named ?? "Binary data";
+  return refinedByName.has(id) && named ? named : labels[id];
 }
 
 export const FileSignature = {

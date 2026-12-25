@@ -88,5 +88,8 @@ describe("FileSignature", () => {
     expect(FileSignature.identify(new Uint8Array(), "blob").label).toBe(
       "Binary data",
     );
+    expect(
+      FileSignature.identify(bytes([1, 2, 3]), "a.constructor").label,
+    ).toBe("Binary data");
   });
 });
