@@ -4,9 +4,7 @@ import { recordAudit } from "@nimbus/api/audit";
 import { ClientIp } from "./client-ip";
 import { LinkPasswordAttempts } from "./link-password-attempts";
 import { RateLimiter } from "./rate-limit";
-import { UnlockCookie } from "./unlock-cookie";
-
-export { activeFileRequest } from "./link-access";
+import { UnlockCookie, type UnlockStage } from "./unlock-cookie";
 
 const unlockScope = (
   request: FileRequest & { passwordHash: string },
@@ -32,11 +30,19 @@ export function fileRequestCookies(
   ];
 }
 
-export function isFileRequestUnlocked(request: FileRequest, incoming: Request) {
+export function isFileRequestUnlocked(
+  request: FileRequest,
+  incoming: Request,
+  stage: UnlockStage = "arriving",
+) {
   const { passwordHash } = request;
   return (
     passwordHash === null ||
-    UnlockCookie.verify(unlockScope({ ...request, passwordHash }), incoming)
+    UnlockCookie.verify(
+      unlockScope({ ...request, passwordHash }),
+      incoming,
+      stage,
+    )
   );
 }
 

@@ -15,6 +15,13 @@ export type UnlockScope = {
   binding: string;
 };
 
+/**
+ * How a request's proof is judged: `arriving` requests need one that has not expired. `admitted`
+ * is for a request that passed that check when it arrived and is still running, such as a long
+ * upload or folder download: its proof may have expired since, but must still match the binding.
+ */
+export type UnlockStage = "arriving" | "admitted";
+
 const lifetimeMs = 60 * 60 * 1000;
 
 function signature(scope: UnlockScope, expires: string) {
@@ -43,8 +50,12 @@ const cookies = (request: Request) =>
       : [];
   });
 
-/** The well-formed, unexpired proofs in the request's cookie named `name`, newest first. */
-function proofs(name: string, request: Request) {
+/** The well-formed proofs in the request's cookie named `name`, newest first; unexpired unless `admitted`. */
+function proofs(
+  name: string,
+  request: Request,
+  stage: UnlockStage = "arriving",
+) {
   const cookie = cookies(request).find((entry) => entry.name === name)?.value;
   return (cookie?.split("~") ?? []).flatMap((proof) => {
     const [expires, received] = proof.split(".");
@@ -52,7 +63,7 @@ function proofs(name: string, request: Request) {
       received &&
       /^\d{13}$/.test(expires) &&
       /^[a-f0-9]{64}$/.test(received) &&
-      Number(expires) > Date.now()
+      (stage === "admitted" || Number(expires) > Date.now())
       ? [{ expires, received }]
       : [];
   });
@@ -97,8 +108,12 @@ function family(prefix: string, request: Request) {
 const expire = (name: string, path: string) =>
   `${name}=; HttpOnly; SameSite=Lax; Path=${path}; Max-Age=0${secureAttribute}`;
 
-function verify(scope: UnlockScope, request: Request) {
-  return proofs(scope.name, request).some((proof) =>
+function verify(
+  scope: UnlockScope,
+  request: Request,
+  stage: UnlockStage = "arriving",
+) {
+  return proofs(scope.name, request, stage).some((proof) =>
     timingSafeEqual(
       Buffer.from(proof.received),
       Buffer.from(signature(scope, proof.expires)),

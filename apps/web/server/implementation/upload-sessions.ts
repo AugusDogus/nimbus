@@ -14,6 +14,7 @@ import { fileNameSchema } from "@nimbus/api/file-name";
 import type { FileRequest, FileRequestUpload } from "@nimbus/api/file-request";
 import type { Upload } from "@tus/server";
 import { UploadMetadata, UploadRefusal } from "../contracts/uploads";
+import type { UnlockStage } from "../unlock-cookie";
 import type { UploadStore } from "../upload-store";
 import type { Metadata } from "./upload-finisher";
 import { folderOnly } from "./uploads";
@@ -88,6 +89,7 @@ export class RequestUploads extends Context.Service<
     readonly unlocked: (
       link: FileRequest,
       request: Request,
+      stage: UnlockStage,
     ) => Effect.Effect<boolean, DriveFailure>;
     readonly limit: (
       request: Request,
@@ -100,10 +102,11 @@ export class RequestUploads extends Context.Service<
 const unlocked = Effect.fn("UploadSessions.unlocked")(function* (
   request: Request,
   lookup: Links.Lookup,
+  stage: UnlockStage,
 ) {
   const host = yield* RequestUploads;
   const active = yield* Links.upload(lookup);
-  if (!(yield* host.unlocked(active.request, request)))
+  if (!(yield* host.unlocked(active.request, request, stage)))
     return yield* new UploadRefusal({
       status_code: 401,
       body: "Enter this link's password before uploading.",
@@ -114,6 +117,7 @@ const unlocked = Effect.fn("UploadSessions.unlocked")(function* (
 export const reserved = Effect.fn("UploadSessions.reserved")(function* (
   request: Request,
   id: string,
+  stage: UnlockStage,
 ) {
   if (!validId.test(id))
     return yield* new UploadRefusal({
@@ -127,7 +131,7 @@ export const reserved = Effect.fn("UploadSessions.reserved")(function* (
       status_code: 404,
       body: "This upload expired or was cancelled. Start it again.",
     });
-  return yield* unlocked(request, { id: upload.requestId });
+  return yield* unlocked(request, { id: upload.requestId }, stage);
 });
 
 export const createRequest = Effect.fn("UploadSessions.createRequest")(
@@ -142,9 +146,11 @@ export const createRequest = Effect.fn("UploadSessions.createRequest")(
         status_code: 401,
         body: "Reload the upload page, then add the file again.",
       });
-    const link = yield* unlocked(request, {
-      token: upload.metadata?.request ?? "",
-    });
+    const link = yield* unlocked(
+      request,
+      { token: upload.metadata?.request ?? "" },
+      "arriving",
+    );
     yield* host.limit(request, link.id);
     const name = fileNameSchema.safeParse(upload.metadata?.filename);
     if (!name.success)

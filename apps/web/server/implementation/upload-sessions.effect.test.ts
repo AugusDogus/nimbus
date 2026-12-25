@@ -83,7 +83,7 @@ it.effect(
         access: () => expect.fail("Owner looked up for an unrelated uploader"),
       });
       const attempt = (host: RequestUploads["Service"]) =>
-        reserved(request, id).pipe(
+        reserved(request, id, "arriving").pipe(
           Effect.provide(
             Layer.mergeAll(
               links,
