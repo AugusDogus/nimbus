@@ -94,7 +94,14 @@ export const folderIcons = Effect.fn("IconFiles.folderIcons")(function* (
       message: listing.error.message,
     });
   const body = resolve(manifest, listing.entries);
-  for (const name of body.names.slice(0, maxFolderIcons))
-    body.icons[name] = yield* files.read(directory, name);
+  const icons = yield* Effect.forEach(
+    body.names.slice(0, maxFolderIcons),
+    (name) =>
+      files
+        .read(directory, name)
+        .pipe(Effect.map((icon) => [name, icon] as const)),
+    { concurrency: 16 },
+  );
+  for (const [name, icon] of icons) body.icons[name] = icon;
   return body;
 });
