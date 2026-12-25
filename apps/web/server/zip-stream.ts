@@ -37,6 +37,12 @@ const openEntry = previewPromise(
 );
 
 /**
+ * An entry's name inside the archive. yazl refuses a name that starts like a Windows drive
+ * (`A: notes.txt`), which would also extract there as a path on that drive.
+ */
+const archivedName = (name: string) => name.replace(/^([a-zA-Z]):/, "$1_");
+
+/**
  * Stream a ZIP of `entries` as a response body. Entries are stored without
  * compression: most large files are already compressed, and STORE runs at
  * disk speed (measured: 50,000 small files about five times faster than
@@ -90,11 +96,11 @@ export function zipStream(
     for await (const entry of entries) {
       if (stopped()) return;
       if (entry.type === "dir") {
-        zip.addEmptyDirectory(entry.name, { mtime: entry.mtime });
+        zip.addEmptyDirectory(archivedName(entry.name), { mtime: entry.mtime });
         continue;
       }
       zip.addReadStreamLazy(
-        entry.name,
+        archivedName(entry.name),
         { size: entry.size, mtime: entry.mtime, compress: false },
         (callback) => {
           void openEntry(entry, stopped).then(
