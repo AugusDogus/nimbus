@@ -2,7 +2,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as MutableList from "effect/MutableList";
 import { lookupAccess, type Access } from "../access";
-import { DriveRefusal, type SafePath } from "../contracts/drive";
+import { DriveFailure, DriveRefusal, type SafePath } from "../contracts/drive";
 import type {
   CopyDepth,
   CopyOptions,
@@ -122,7 +122,21 @@ const publish = Effect.fn("Transfers.publish")(function* (
       path: target.relative,
       incoming: transfer.kind === "copy" ? transfer.staging : source.absolute,
       archivedBy: access.user.id,
-    });
+    }).pipe(
+      Effect.catchTags({
+        DriveFailure: (error) =>
+          transfer.kind === "move"
+            ? new DriveFailure({
+                operation: error.operation,
+                cause: files.moveError(
+                  error.cause,
+                  source.relative,
+                  target.relative,
+                ),
+              })
+            : error,
+      }),
+    );
     if (transfer.kind === "move")
       yield* io("clear merged file's records", () =>
         store.claimVacant(source.relative),

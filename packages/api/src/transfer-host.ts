@@ -24,6 +24,22 @@ const crossDevice = (source: string, target: string) => {
   });
 };
 
+const trashElsewhere = (item: string) =>
+  new TRPCError({
+    code: "BAD_REQUEST",
+    message: `“${path.posix.basename(item)}” is on a different disk or share from Nimbus’s trash, so it cannot be moved to trash. Nothing was changed. Ask a server administrator to delete it on the server.`,
+  });
+
+const restoreElsewhere = () =>
+  new TRPCError({
+    code: "BAD_REQUEST",
+    message:
+      "The folder this item was in is now on a different disk or share from Nimbus’s trash, so it cannot be restored there. Nothing was changed, and the item is still in trash. Ask a server administrator to move it on the server.",
+  });
+
+const moveError = (cause: unknown, from: string, to: string) =>
+  isFsError(cause, "EXDEV") ? crossDevice(from, to) : cause;
+
 const isPartway = Schema.is(PartwayFailure);
 const id = Effect.sync(() => randomUUID());
 const copyMode = constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE;
@@ -74,6 +90,7 @@ export const transferLayer = Layer.succeed(TransferFiles, {
     ),
   rename: (from, to) =>
     io("publish staged copy", () => DriveFile.renameChecked(from, to)),
+  moveError,
   identity: ItemIdentity.identityEffect,
   match: ItemIdentity.matchEffect,
   relocate: (store, change) =>
@@ -81,8 +98,11 @@ export const transferLayer = Layer.succeed(TransferFiles, {
       identity: PendingChanges.identityAt,
       rename: DriveFile.renameChecked,
       partway: (cause) => new PartwayFailure({ cause }),
-      moveError: (cause, from, to) =>
-        isFsError(cause, "EXDEV") ? crossDevice(from, to) : cause,
+      moveError,
+      trashError: (cause, item) =>
+        isFsError(cause, "EXDEV") ? trashElsewhere(item) : cause,
+      restoreError: (cause) =>
+        isFsError(cause, "EXDEV") ? restoreElsewhere() : cause,
     }).pipe(
       Effect.mapError((error) =>
         isPartway(error.cause) ? error.cause : error,

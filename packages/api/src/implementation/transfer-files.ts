@@ -36,6 +36,7 @@ export class TransferFiles extends Context.Service<
       store: DriveStore,
       change: Parameters<typeof relocate>[1],
     ) => Effect.Effect<readonly LinkRemoval[], DriveFailure | PartwayFailure>;
+    readonly moveError: (cause: unknown, from: string, to: string) => unknown;
     readonly identity: (absolute: string) => Step<string>;
     readonly match: (
       absolute: string,
