@@ -44,12 +44,13 @@ test("tags change when the path, modification time or size change", () => {
   expect(thumbnailTag(a)).not.toBe(thumbnailTag(source("b.png")));
 });
 
-test("replaces letterboxed video thumbnails and keeps every other cached one", () => {
+test("replaces thumbnails drawn differently before and keeps every other cached one", () => {
   const firstFormat = (name: string) =>
     createHash("sha256").update(`1\0${name}\x001\x0010`).digest("hex");
   expect(thumbnailTag(source("a.png"))).toBe(firstFormat("a.png"));
-  expect(thumbnailTag(source("a.pdf"))).toBe(firstFormat("a.pdf"));
-  expect(thumbnailTag(source("a.mkv"))).not.toBe(firstFormat("a.mkv"));
+  expect(thumbnailTag(source("a.mobi"))).toBe(firstFormat("a.mobi"));
+  for (const name of ["a.mkv", "a.pdf", "a.epub"])
+    expect(thumbnailTag(source(name))).not.toBe(firstFormat(name));
 });
 
 test("renders once, then serves the cached file", async () => {

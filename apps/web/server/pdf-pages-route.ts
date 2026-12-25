@@ -42,6 +42,9 @@ const json = (status: number, error: string) =>
     { status, headers: { "Cache-Control": "no-store" } },
   );
 
+/** Bumped when pages are drawn differently, so browsers replace the images they keep. */
+const pageFormat = 2;
+
 // Revalidated on every use like thumbnails, so each view is permission checked, while an
 // unchanged page costs a 304 without rendering it again.
 const imageHeaders = (etag: string) => ({
@@ -118,7 +121,7 @@ const pages = Effect.fn("PdfPagesRoute.pages")(function* (
       if (wanted.type === "page") {
         if (charge !== "none")
           return json(403, "Reload the page to view this PDF.");
-        const pageTag = `"${version}-${wanted.page}-${wanted.width}"`;
+        const pageTag = `"${version}-${pageFormat}-${wanted.page}-${wanted.width}"`;
         const headers = {
           ...imageHeaders(pageTag),
           "Content-Type": "image/jpeg",

@@ -45,9 +45,15 @@ type RendererKind =
 export { THUMBNAIL_SIZE };
 /**
  * Bumped per kind when its thumbnails are drawn differently, so cached ones and ETags are
- * replaced. Video 2: the frame's own shape, no longer letterboxed into a square.
+ * replaced. Video 2: the frame's own shape, no longer letterboxed into a square. PDF 2: the
+ * page's crop box. EPUB 2: covers declared as image/jpg.
  */
-const formatVersion = (kind: FileKind) => (kind.type === "video" ? 2 : 1);
+const formatVersion = (kind: FileKind) =>
+  kind.type === "video" ||
+  kind.type === "pdf" ||
+  (kind.type === "book" && kind.format === "epub")
+    ? 2
+    : 1;
 // Matches the decoded-pixel bound used before this module; about 160 MB of RGBA.
 export const MAX_INPUT_PIXELS = 40_000_000;
 /** Content-addressed: changes whenever the file's path, mtime or size do. */

@@ -32,6 +32,17 @@ type Limits = {
  */
 type Capture = "stdout" | "stderr";
 
+/** A bounded run that ended by itself with a code other than 0. */
+export class BoundedExit extends Error {
+  override name = "BoundedExit";
+  constructor(
+    message: string,
+    readonly code: number,
+  ) {
+    super(message);
+  }
+}
+
 /**
  * Run a decoder under prlimit with no stdin and one captured, capped stream; the other is
  * discarded. Resolves with stdout only on a clean exit, and with stderr on any exit that was
@@ -90,10 +101,12 @@ export async function runBounded(
   if (
     (capture === "stdout" ? code !== 0 : child.signalCode !== null) ||
     size > limits.maxOutputBytes
-  )
-    throw new Error(
-      `${command[0]} exited with ${child.signalCode ?? `code ${code}`} after producing ${size} bytes.`,
-    );
+  ) {
+    const message = `${command[0]} exited with ${child.signalCode ?? `code ${code}`} after producing ${size} bytes.`;
+    throw child.signalCode === null
+      ? new BoundedExit(message, code)
+      : new Error(message);
+  }
   return Buffer.concat(chunks);
 }
 
@@ -110,6 +123,7 @@ export const pdfRenderer =
           "-l",
           "1",
           "-singlefile",
+          "-cropbox",
           "-scale-to",
           String(THUMBNAIL_SIZE),
           "-hide-annotations",

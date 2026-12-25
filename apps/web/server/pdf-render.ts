@@ -222,6 +222,8 @@ const page = Effect.fn("PdfRender.page")(function* (
           "-l",
           String(number),
           "-singlefile",
+          // The part of the page viewers show, whose size pdfinfo reports.
+          "-cropbox",
           "-scale-to-x",
           String(width),
           "-scale-to-y",

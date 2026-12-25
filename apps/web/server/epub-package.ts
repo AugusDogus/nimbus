@@ -181,9 +181,10 @@ function resolve(base: string, href: string) {
   return joined === "." || joined.startsWith("../") ? null : joined;
 }
 
-/** Pictures thumbnails are drawn from, as the manifest names them. */
+/** Pictures thumbnails are drawn from, as the manifest names them, a common mistake included. */
 const coverTypes = new Set([
   "image/jpeg",
+  "image/jpg",
   "image/png",
   "image/gif",
   "image/webp",

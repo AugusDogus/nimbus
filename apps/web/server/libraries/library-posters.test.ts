@@ -371,6 +371,17 @@ describe.skipIf(missing.length > 0)(
       );
     });
 
+    test("a PDF's posters are of a newer format than ones drawn before its crop box counted", async () => {
+      const token = await pair();
+      for (const [name, tag] of [
+        ["Trail map.pdf", '"poster-2-'],
+        ["Ridge photo.jpg", '"poster-1-'],
+      ] as const)
+        expect(
+          (await poster(token, await idOf(token, name), "w=400")).etag,
+        ).toStartWith(tag);
+    });
+
     test("an unchanged poster revalidates to 304, and HEAD has its headers", async () => {
       const token = await pair();
       const id = await idOf(token, "Sourdough basics.mp4");

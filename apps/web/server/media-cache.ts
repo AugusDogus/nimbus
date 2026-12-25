@@ -11,10 +11,11 @@ import type { FileVersion } from "./file-version";
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(MediaDetails));
 
 // Refresh only old rows of a kind whose details changed, including on the next background
-// crawl: audio after adding chapters, books after naming their format and protection.
+// crawl: audio after adding chapters, books after naming their format and protection, then after
+// finding covers declared as image/jpg.
 const kindVersions: Partial<Record<FileKind["type"], string>> = {
   audio: "audio2:",
-  book: "book2:",
+  book: "book3:",
 };
 const cacheVersion = (relative: string, version: FileVersion) =>
   (kindVersions[FileKind.of(relative).type] ?? "") + version;

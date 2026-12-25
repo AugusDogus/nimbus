@@ -9,14 +9,30 @@ import { makeLimiter } from "./implementation/preview-jobs";
 import { make, type Read } from "./implementation/file-details";
 import type { MediaCache } from "./media-cache";
 import { MediaProbe } from "./media-probe";
-import { PdfRender, PdfRenderEffects } from "./pdf-render";
+import { PdfRender, PdfRenderEffects, PdfRenderFailed } from "./pdf-render";
 import { ThumbnailDecoders } from "./thumbnail-decoders";
+import { BoundedExit } from "./thumbnail-renderers";
 import { decodeError, MAX_INPUT_PIXELS, THUMBNAIL_SIZE } from "./thumbnails";
 import { ArchiveContents } from "./archive-contents";
 import { EpubPackageEffects } from "./epub-package";
 import { MobiHeaderEffects } from "./mobi-header";
 
 const none: Read = { details: { kind: "none" }, place: null };
+
+/** What was read, or that the file itself cannot be: reading that version again finds the same. */
+type Attempt = Read | "unreadable";
+
+/** A decoder refused the image, rather than failing or running out of time itself. */
+class ImageUndecodable extends Error {
+  override name = "ImageUndecodable";
+}
+
+/** Whether the file caused `error`: its decoder refused it, or pdfinfo could not open it. */
+const fileCaused = (error: unknown) =>
+  error instanceof ImageUndecodable ||
+  (error instanceof PdfRenderFailed &&
+    error.cause instanceof BoundedExit &&
+    error.cause.code === 1);
 
 /** Linux names each open descriptor under /proc, where a child process can open it too. */
 const descriptorPaths = existsSync("/proc/self/fd");
@@ -64,7 +80,10 @@ const imageDetails = Effect.fn("FileDetails.imageDetails")(function* (
   if (reply.type !== "header")
     return yield* new DriveFailure({
       operation: "decode image header",
-      cause: decodeError(reply),
+      cause:
+        reply.type === "failed" && reply.undecodable
+          ? new ImageUndecodable(decodeError(reply).message)
+          : decodeError(reply),
     });
   const { width, height, orientation, exif } = reply.header;
   // EXIF orientations 5 to 8 turn the image a quarter.
@@ -89,13 +108,13 @@ const mediaDetails = Effect.fn("FileDetails.mediaDetails")(function* (
   kind: "video" | "audio",
   source: string,
   signal: AbortSignal,
-): Effect.fn.Return<Read, DriveFailure> {
+): Effect.fn.Return<Attempt, DriveFailure> {
   const tool = probeTool();
   if (!tool) return none;
   const report = yield* io("probe media header", () =>
     MediaProbe.probe(tool, source, signal),
   );
-  if (!report) return none;
+  if (!report) return "unreadable";
   if (kind === "audio" || !report.video)
     return {
       details: {
@@ -188,12 +207,15 @@ const bookDetails = Effect.fn("FileDetails.bookDetails")(function* (
   };
 });
 
-/** Reads one opened version. Failures the file causes are `none`; a full queue throws. */
-const read = Effect.fn("FileDetails.read")(function* (
+/**
+ * Reads one opened version. A file that cannot be read is `unreadable`; other failures, such as
+ * a missing tool or a passed deadline, are `none`; a full queue throws.
+ */
+const attempt = Effect.fn("FileDetails.attempt")(function* (
   name: string,
   file: OpenedDriveFile,
   signal?: AbortSignal,
-): Effect.fn.Return<Read, DriveFailure> {
+): Effect.fn.Return<Attempt, DriveFailure> {
   const fileKind = FileKind.of(name);
   const kind = fileKind.type;
   if (
@@ -210,7 +232,7 @@ const read = Effect.fn("FileDetails.read")(function* (
   if (!source) return none;
 
   const deadline = signal ?? AbortSignal.timeout(15_000);
-  const task =
+  const task: Effect.Effect<Attempt, DriveFailure> =
     fileKind.type === "image"
       ? imageDetails(source, deadline)
       : fileKind.type === "pdf"
@@ -225,14 +247,26 @@ const read = Effect.fn("FileDetails.read")(function* (
         error.cause.code === "TOO_MANY_REQUESTS"
       )
         return error;
-      if (!deadline.aborted)
-        console.warn(
-          `Nimbus could not read the details of a ${kind} file.`,
-          error.cause,
-        );
-      return Effect.succeed(none);
+      if (deadline.aborted) return Effect.succeed(none);
+      console.warn(
+        `Nimbus could not read the details of a ${kind} file.`,
+        error.cause,
+      );
+      return Effect.succeed<Attempt>(
+        fileCaused(error.cause) ? "unreadable" : none,
+      );
     }),
   );
+});
+
+/** As `attempt`, with `none` for a file that cannot be read too. */
+const read = Effect.fn("FileDetails.read")(function* (
+  name: string,
+  file: OpenedDriveFile,
+  signal?: AbortSignal,
+) {
+  const found = yield* attempt(name, file, signal);
+  return found === "unreadable" ? none : found;
 });
 
 const details = Effect.runSync(
@@ -242,7 +276,7 @@ export const FileDetailsEffects = {
   of: details.of,
   media: details.media,
   versioned: details.versioned,
-  read,
+  attempt,
 } as const;
 
 const run = <A>(effect: Effect.Effect<A, DriveFailure>) =>
