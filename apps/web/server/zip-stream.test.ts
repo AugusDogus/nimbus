@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DriveFile } from "@nimbus/api/drive-file";
+import { strFromU8, unzipSync } from "fflate";
 import type { ArchiveEntry } from "./routes/archive-entries";
 import { zipStream } from "./zip-stream";
 
@@ -154,4 +155,32 @@ test("a ZIP confirms each file once it is open, and closes it unread when that f
   }
   expect(order).toEqual(["authorize", "confirm"]);
   expect(closed).toHaveLength(1);
+});
+
+test("a ZIP holds items whose names start like a Windows drive, with that colon replaced", async () => {
+  await mkdir(path.join(root, "B: dir"));
+  await writeFile(path.join(root, "A: b.txt"), "side one");
+  await writeFile(path.join(root, "B: dir/C: d.txt"), "inner");
+  await writeFile(path.join(root, "plain:x.txt"), "plain");
+  const body = zipStream(
+    listed(
+      file("A: b.txt", 8),
+      { type: "dir", name: "B: dir/", mtime: new Date() },
+      file("B: dir/C: d.txt", 5),
+      file("plain:x.txt", 5),
+    ),
+    null,
+    "a folder",
+  );
+  const files = unzipSync(
+    new Uint8Array(await new Response(body).arrayBuffer()),
+  );
+  expect(
+    Object.entries(files).map(([name, bytes]) => [name, strFromU8(bytes)]),
+  ).toEqual([
+    ["A_ b.txt", "side one"],
+    ["B_ dir/", ""],
+    ["B_ dir/C: d.txt", "inner"],
+    ["plain:x.txt", "plain"],
+  ]);
 });

@@ -167,6 +167,32 @@ test("conditional requests answer 304 or 412 from the file's validators", async 
   expect(notModified.body).toBeNull();
 });
 
+test("a range resumed by date is served only while the file has that exact modification date", async () => {
+  const access = await admin();
+  const first = await serveFile(get(), "docs/a.txt", access);
+  await first.body?.cancel();
+  const resume = () =>
+    serveFile(
+      get({
+        range: "bytes=5-",
+        "if-range": first.headers.get("last-modified") ?? "",
+      }),
+      "docs/a.txt",
+      access,
+    );
+  const unchanged = await resume();
+  expect(unchanged.status).toBe(206);
+  expect(await unchanged.text()).toBe("56789");
+  // A restore or `mv` can put a file with an older date in its place.
+  const older = path.join(root, "docs/older.txt");
+  await writeFile(older, "BBBBBBBBBB");
+  await utimes(older, new Date("2024-01-01"), new Date("2024-01-01"));
+  await rename(older, path.join(root, "docs/a.txt"));
+  const replaced = await resume();
+  expect(replaced.status).toBe(200);
+  expect(await replaced.text()).toBe("BBBBBBBBBB");
+});
+
 test("a file replaced after its response starts is served whole, with its own length", async () => {
   const access = await admin();
   const response = await serveFile(get(), "docs/a.txt", access);
