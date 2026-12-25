@@ -693,6 +693,21 @@ test("a folder moved out of the library while it is read contributes nothing", a
   ).toEqual([]);
 });
 
+test("a folder holding more files than the cap is refused, unless it moved away while it was read", async () => {
+  for (let index = 0; index < 40; index++)
+    await file(`library/garage/${index}.md`, "x");
+  const options = { secret: t.ctx.secret, cap: 3 };
+  expect(await LibraryCatalog.scan(["library/garage"], options)).toEqual({
+    kind: "too_large",
+  });
+  const moved = await LibraryCatalog.scan(["library/garage"], {
+    ...options,
+    afterOpen: () =>
+      rename(t.drive.absolute("library/garage"), t.drive.absolute("elsewhere")),
+  });
+  expect(moved.kind === "ok" && moved.files).toEqual([]);
+});
+
 test("renaming a library does not make its folders count as never scanned", async () => {
   await create();
   await Libraries.update(t.ctx, await t.drive.access("owner"), false, {

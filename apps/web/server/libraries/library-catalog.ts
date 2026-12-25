@@ -51,6 +51,8 @@ export const MAX_TOMBSTONES = 2000;
 export const MAX_DEPTH = 32;
 /** How long after a reported change a library is reconciled, so a burst settles first. */
 const settleMs = 2000;
+/** Files of one folder looked up at a time. */
+const statBatch = 32;
 
 export type CatalogScan =
   | {
@@ -277,6 +279,7 @@ async function scan(
         const children: [string, number][] = [];
         const listed: Omit<ScannedFile, "firstScan">[] = [];
         const here: string[] = [];
+        const candidates: { name: string; child: string }[] = [];
         for (const entry of entries) {
           const child = `${relative}/${entry.name}`;
           here.push(child);
@@ -287,25 +290,41 @@ async function scan(
             if (depth < MAX_DEPTH) children.push([child, depth + 1]);
             continue;
           }
-          if (!entry.isFile()) continue;
-          let stats;
-          try {
-            stats = await lstat(path.join(opened.listing, entry.name));
-          } catch (error) {
-            if (!isFsError(error, "ENOENT")) skipped(child, error);
-            continue;
+          if (entry.isFile()) candidates.push({ name: entry.name, child });
+        }
+        // A folder past the cap is read no further than the batch that passes it.
+        for (
+          let start = 0;
+          start < candidates.length && files.length + listed.length <= cap;
+          start += statBatch
+        ) {
+          const batch = await Promise.all(
+            candidates
+              .slice(start, start + statBatch)
+              .map(async ({ name, child }) => {
+                try {
+                  const stats = await lstat(path.join(opened.listing, name));
+                  return { child, stats };
+                } catch (error) {
+                  if (!isFsError(error, "ENOENT")) skipped(child, error);
+                  return null;
+                }
+              }),
+          );
+          for (const candidate of batch) {
+            if (!candidate?.stats.isFile()) continue;
+            const { child, stats } = candidate;
+            if (stats.nlink > 1) {
+              staged ??= await HardLinks.staged(root);
+              if (!HardLinks.offered(stats, staged)) continue;
+            }
+            listed.push({
+              path: child,
+              version: versionOf(secret, child, stats),
+              sizeBytes: stats.size,
+              modifiedAt: Math.floor(stats.mtimeMs),
+            });
           }
-          if (!stats.isFile()) continue;
-          if (stats.nlink > 1) {
-            staged ??= await HardLinks.staged(root);
-            if (!HardLinks.offered(stats, staged)) continue;
-          }
-          listed.push({
-            path: child,
-            version: versionOf(secret, child, stats),
-            sizeBytes: stats.size,
-            modifiedAt: Math.floor(stats.mtimeMs),
-          });
         }
         // A folder moved elsewhere while it was read listed someone else's entries.
         if (!opened.stillThere()) continue;
