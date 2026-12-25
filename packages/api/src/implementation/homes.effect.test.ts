@@ -3,7 +3,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Drive } from "./drive";
-import { exposedBy, protection } from "./home-paths";
+import { exposedBy, protection, protectionWithin } from "./home-paths";
 import { HomeFolders, prepare } from "./homes";
 
 it.effect(
@@ -28,6 +28,44 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect(
+  "protects the same names within a folder as by their whole path",
+  () =>
+    Effect.gen(function* () {
+      const store = {
+        listHomes: async () => [],
+        listHomeContainers: async () => ["Team/Pe\u0301ople", "archive"],
+      };
+      const fixed = yield* protection(store);
+      const names = [
+        "TEAM",
+        "Team\uff0fP\u00e9ople",
+        "PE\u0301OPLE",
+        "People",
+        "archive",
+        "notes",
+      ];
+      const found: string[] = [];
+      for (const folder of ["", "team", "Team/P\u00e9ople", "photos"]) {
+        const within = yield* protectionWithin(store, folder);
+        for (const name of names) {
+          const path = folder ? `${folder}/${name}` : name;
+          expect({ path, fixed: within(name) }).toEqual({
+            path,
+            fixed: fixed(path),
+          });
+          if (within(name)) found.push(path);
+        }
+      }
+      expect(found).toEqual([
+        "TEAM",
+        "Team\uff0fP\u00e9ople",
+        "archive",
+        "team/PE\u0301OPLE",
+      ]);
+    }),
 );
 
 it.effect(

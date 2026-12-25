@@ -21,7 +21,7 @@ export const listing = Effect.fn("Drive.listing")(function* (
       message:
         "You do not have access to this folder. Ask its owner to share it with you.",
     });
-  const isFixed = yield* Homes.protectionEffect(store);
+  const isFixed = yield* Homes.protectionWithinEffect(store, relative);
   const { permissionOf } = FolderAccess.of(access, relative);
   const visible = (name: string) => permissionOf(name) !== null;
   // external: A folder may have changed while the store was loading home protections.
@@ -34,7 +34,6 @@ export const listing = Effect.fn("Drive.listing")(function* (
   const files = includeStats
     ? yield* detailed(directory, visible)
     : yield* children(directory, visible);
-  const prefix = relative ? `${relative}/` : "";
   const entries: Omit<ListedEntry, "path">[] = [];
   for (const file of files) {
     const permission = permissionOf(file.name);
@@ -43,7 +42,7 @@ export const listing = Effect.fn("Drive.listing")(function* (
       name: file.name,
       type: file.type,
       permission,
-      fixed: isFixed(prefix + file.name),
+      fixed: isFixed(file.name),
       mtime: file.mtime,
       size: file.size,
     });

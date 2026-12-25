@@ -109,7 +109,7 @@ export const listContainers = (store: Pick<DriveStore, "listHomeContainers">) =>
 export const sharedPaths = (store: Pick<DriveStore, "sharedPaths">) =>
   io("read shared paths", () => store.sharedPaths());
 
-export const protection = Effect.fn("Homes.protection")(function* (
+const protectedSpellings = Effect.fn("Homes.protectedSpellings")(function* (
   store: Pick<DriveStore, "listHomes" | "listHomeContainers">,
 ) {
   const protectedPaths = [
@@ -129,7 +129,31 @@ export const protection = Effect.fn("Homes.protection")(function* (
       covering.add(lower.slice(0, slash));
     covering.add(lower);
   }
+  return covering;
+});
+
+type ProtectionStore = Parameters<typeof protectedSpellings>[0];
+
+export const protection = Effect.fn("Homes.protection")(function* (
+  store: ProtectionStore,
+) {
+  const covering = yield* protectedSpellings(store);
   return (path: string) => covering.has(spelling(path));
+});
+
+export const protectionWithin = Effect.fn("Homes.protectionWithin")(function* (
+  store: ProtectionStore,
+  folder: string,
+) {
+  const covering = yield* protectedSpellings(store);
+  const prefix = folder ? `${spelling(folder)}/` : "";
+  // external: One name can spell a deeper path, as U+FF0F becomes "/", so keep every descendant.
+  const inside = new Set<string>();
+  for (const path of covering)
+    if (path.length > prefix.length && path.startsWith(prefix))
+      inside.add(path.slice(prefix.length));
+  if (inside.size === 0) return () => false;
+  return (name: string) => inside.has(spelling(name));
 });
 
 export const containers = Effect.fn("Homes.containers")(function* (

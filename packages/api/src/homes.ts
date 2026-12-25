@@ -95,6 +95,7 @@ export const Homes = {
   provisionEffect,
   backfillEffect,
   protectionEffect: Paths.protection,
+  protectionWithinEffect: Paths.protectionWithin,
   containersEffect,
   exposedByEffect,
   sharingOverContainersEffect,
