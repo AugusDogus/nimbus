@@ -228,6 +228,34 @@ function runNextSearch() {
   state = { phase: "idle" };
   const next = searches.take();
   if (!next) return;
+/** Lets searches, cancels and index updates that arrived meanwhile be handled. */
+const yieldToMessages = Effect.callback<void>((resume) => {
+  const handle = setImmediate(() => resume(Effect.void));
+  return Effect.sync(() => clearImmediate(handle));
+});
+
+const answerSnippets = Effect.fn("SearchWorker.answerSnippets")(function* ({
+  id,
+  query,
+  hits,
+}: Extract<SearchInbound, { type: "snippets" }>) {
+  const snippets = yield* Effect.forEach(hits, (hit) =>
+    check("load matching passages", () =>
+      ContentSearch.snippets(content(), query, [hit]),
+    ).pipe(Effect.tap(() => yieldToMessages)),
+  );
+  post({ type: "snippets", id, snippets: snippets.flat() });
+});
+
+const answerError = (id: number) => (cause: unknown) =>
+  Effect.sync(() =>
+    post({
+      type: "error",
+      id,
+      message: cause instanceof Error ? cause.message : String(cause),
+    }),
+  );
+
   const { id, item } = next;
   if (
     item.request.deadline !== undefined &&
@@ -239,14 +267,7 @@ function runNextSearch() {
   const fiber = Effect.runFork(
     answer(id, item).pipe(
       Effect.catchTags({
-        DriveFailure: ({ cause }) =>
-          Effect.sync(() => {
-            post({
-              type: "error",
-              id,
-              message: cause instanceof Error ? cause.message : String(cause),
-            });
-          }),
+        DriveFailure: ({ cause }) => answerError(id)(cause),
       }),
     ),
   );
@@ -314,24 +335,14 @@ self.onmessage = (event: MessageEvent<SearchInbound>) => {
       scheduleSearch();
       return;
     case "snippets":
-      // A page's worth of hits, each a small decompression: answered at once.
-      try {
-        post({
-          type: "snippets",
-          id: message.id,
-          snippets: ContentSearch.snippets(
-            content(),
-            message.query,
-            message.hits,
-          ),
-        });
-      } catch (error) {
-        post({
-          type: "error",
-          id: message.id,
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
+      // A long file takes many milliseconds to look through, so other work runs between hits.
+      Effect.runFork(
+        answerSnippets(message).pipe(
+          Effect.catchTags({
+            DriveFailure: ({ cause }) => answerError(message.id)(cause),
+          }),
+        ),
+      );
       return;
     case "cancel":
       searches.remove(message.id);
