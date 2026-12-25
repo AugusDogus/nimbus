@@ -321,13 +321,14 @@ describe("MCP OAuth flow", () => {
     access_token: z.string(),
     refresh_token: z.string(),
   });
-  const refreshWith = (clientId: string, token: string) =>
+  const refreshWith = (clientId: string, token: string, scope?: string) =>
     handleToken(
       ctx,
       post("/oauth/token", {
         grant_type: "refresh_token",
         client_id: clientId,
         refresh_token: token,
+        ...(scope === undefined ? {} : { scope }),
       }),
     );
 
@@ -351,6 +352,47 @@ describe("MCP OAuth flow", () => {
     expect(
       (await refreshWith(tokens.clientId, fresh.refresh_token)).status,
     ).toBe(200);
+  });
+
+  it("narrows only the access token when a refresh asks for fewer scopes", async () => {
+    const issued = pair.extend({ scope: z.string() });
+    for (const retry of [false, true]) {
+      const tokens = await connect();
+      const narrow = async () =>
+        issued.parse(
+          await (
+            await refreshWith(
+              tokens.clientId,
+              tokens.refresh_token,
+              "files:read",
+            )
+          ).json(),
+        );
+      let narrowed = await narrow();
+      if (retry) narrowed = await narrow();
+      expect(narrowed.scope).toBe("files:read");
+      expect(await bearer(narrowed.access_token)).toMatchObject({
+        kind: "authenticated",
+        scopes: ["files:read"],
+      });
+      const full = issued.parse(
+        await (
+          await refreshWith(tokens.clientId, narrowed.refresh_token)
+        ).json(),
+      );
+      expect(full.scope).toBe("files:read files:write files:share");
+    }
+  });
+
+  it("refuses a refresh for a scope that was never granted", async () => {
+    const tokens = await connect({});
+    const response = await refreshWith(
+      tokens.clientId,
+      tokens.refresh_token,
+      "files:read files:write",
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_scope" });
   });
 
   it("two refreshes racing with one token leave exactly one working pair", async () => {

@@ -1,4 +1,5 @@
 import {
+  Drive,
   resolve,
   entry as entryAt,
   authorize,
@@ -65,13 +66,31 @@ const listFolder = defineEffectTool({
     const target = yield* resolve(input.path);
     const entries = FileListing.entries(
       yield* io("files.list", () =>
-        caller.files.list({ path: target.relative, includeStats: true }),
+        caller.files.list({ path: target.relative, includeStats: false }),
       ),
     );
     const page = paginate([...entries].sort(byFolderThenName), input);
+    // Only this page is statted: a large folder takes many calls to read.
+    const drive = yield* Drive;
+    const stats = yield* drive.statChildren(
+      target.absolute,
+      page.items.map(({ name }) => name),
+    );
     return {
       path: target.relative,
-      entries: page.items.map(toEntry),
+      entries: page.items.flatMap((item, index) => {
+        const found = stats[index];
+        // It was removed or replaced by something else since the folder was listed.
+        if (!found || (!found.isDirectory() && !found.isFile())) return [];
+        return [
+          toEntry({
+            ...item,
+            type: found.isDirectory() ? "dir" : "file",
+            mtime: found.mtimeMs,
+            size: found.size,
+          }),
+        ];
+      }),
       nextCursor: page.nextCursor,
     };
   },
@@ -241,7 +260,8 @@ const readText = defineEffectTool({
     maxBytes: z
       .number()
       .int()
-      .min(1)
+      // The longest UTF-8 character, so every read advances.
+      .min(4)
       .max(MAX_TEXT_READ_BYTES)
       .default(64 * 1024),
   }),
@@ -379,7 +399,7 @@ const uploadLink = defineEffectTool({
         method: "PUT" as const,
         headers: {},
         expiresAt: isoTime(link.expiresAt),
-        curl: `cd ./local-folder && find . -type f | while IFS= read -r f; do f="\${f#./}"; curl -sS --fail-with-body --variable "p=$f" --expand-url "${link.url}/{{p:url}}" -T "$f" || break; done`,
+        curl: `cd ./local-folder && find . -type f | while IFS= read -r f; do f="\${f#./}"; curl -g -sS --fail-with-body --variable "p=$f" --expand-url "${link.url}/{{p:url}}" -T "$f" || break; done`,
       };
     }
     const name = fileNameSchema.safeParse(

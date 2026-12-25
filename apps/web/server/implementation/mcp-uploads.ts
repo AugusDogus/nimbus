@@ -30,7 +30,7 @@ import { numberedName } from "@nimbus/api/numbered-name";
 import { UploadDestination } from "@nimbus/api/upload-destination";
 import { uploads } from "../upload-publish";
 import { UploadClaims } from "../mcp/upload-claims";
-import type { McpUploadContext } from "../mcp/upload";
+import type { McpUploadContext, SpareReading } from "../mcp/upload";
 import { liveConnectionUserEffect } from "./mcp-connections";
 import { MAX_RUNNING_PER_LINK, type makeAdmission } from "./mcp-upload-claims";
 import { guardTransport } from "../mcp/request-guard";
@@ -40,22 +40,21 @@ type Identity = { dev: number; ino: number };
 type Body = {
   stream: ReadableStream<Uint8Array>;
   state: { failure: { kind: "none" | "floor" | "interrupted" } };
-  finish: () => void;
 };
 export class McpUploads extends Context.Service<
   McpUploads,
   {
     readonly context: Omit<McpUploadContext, "capacity">;
     withClaim: ReturnType<typeof makeAdmission>;
-    pending: () => number;
+    received: () => number;
     receive: (
       stream: ReadableStream<Uint8Array>,
-      budget: { spare: number; reserved: number } | null,
+      budget: { reading: SpareReading; reserved: number } | null,
       folder: string,
     ) => Body;
     landingFolder: (absolute: string) => Effect.Effect<string, DriveFailure>;
     versionNeedsCopy: (folder: string) => Effect.Effect<boolean, DriveFailure>;
-    spare: (folder: string) => Effect.Effect<number | null, DriveFailure>;
+    spare: (folder: string) => Effect.Effect<SpareReading | null, DriveFailure>;
     stat: (file: string) => Effect.Effect<Identity, DriveFailure>;
     holds: (
       relative: string,
@@ -250,7 +249,7 @@ const receiveAndCommit = Effect.fn("McpUpload.receiveAndCommit")(function* (
   if (early) return refuse(early.status, early.message);
 
   const folder = yield* host.landingFolder(destination.absolute);
-  const spare = yield* host.spare(folder);
+  const reading = yield* host.spare(folder);
 
   const reserved =
     current?.type === "file" &&
@@ -261,29 +260,27 @@ const receiveAndCommit = Effect.fn("McpUpload.receiveAndCommit")(function* (
       : 0;
   const declared = Number(request.headers.get("content-length") ?? 0);
   if (
-    spare !== null &&
-    (spare <= 0 ||
-      host.pending() +
+    reading !== null &&
+    (reading.spare <= 0 ||
+      host.received() -
+        reading.receivedBefore +
         reserved +
         (Number.isSafeInteger(declared) ? declared : 0) >
-        spare)
+        reading.spare)
   )
     return noSpace();
 
-  return yield* Effect.acquireUseRelease(
-    check(
-      "start upload stream",
-      () =>
-        request.body &&
-        host.receive(
-          request.body,
-          spare === null ? null : { spare, reserved },
-          folder,
-        ),
-    ),
-    (body) => stageAndCommit(request, link, destination, markCommitted, body),
-    (body) => Effect.sync(() => body?.finish()),
+  const body = yield* check(
+    "start upload stream",
+    () =>
+      request.body &&
+      host.receive(
+        request.body,
+        reading === null ? null : { reading, reserved },
+        folder,
+      ),
   );
+  return yield* stageAndCommit(request, link, destination, markCommitted, body);
 });
 
 const stageAndCommit = Effect.fn("McpUpload.stageAndCommit")(function* (

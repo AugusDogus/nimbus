@@ -6,6 +6,7 @@ import {
   rm,
   stat,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -136,6 +137,48 @@ describe("MCP tools", () => {
     );
   });
 
+  it("gives every listed item once across pages, with its own size and date", async () => {
+    const folder = path.join(root, "many");
+    await mkdir(path.join(folder, "sub"), { recursive: true });
+    const files = ["a.txt", "b.txt", "c.txt", "d.txt"];
+    for (const [index, name] of files.entries()) {
+      await writeFile(path.join(folder, name), "x".repeat(index + 1));
+      await utimes(path.join(folder, name), index + 1, index + 1);
+    }
+    await utimes(path.join(folder, "sub"), 9, 9);
+    const page = z.object({
+      entries: z.array(z.unknown()),
+      nextCursor: z.string().nullable(),
+    });
+    const listed: unknown[] = [];
+    let cursor: string | undefined;
+    do {
+      const next = page.parse(
+        await value("list_folder", { path: "many", limit: 2, cursor }),
+      );
+      listed.push(...next.entries);
+      cursor = next.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+    expect(listed).toEqual([
+      {
+        name: "sub",
+        path: "many/sub",
+        type: "folder",
+        size: null,
+        modifiedAt: "1970-01-01T00:00:09.000Z",
+        permission: "admin",
+      },
+      ...files.map((name, index) => ({
+        name,
+        path: `many/${name}`,
+        type: "file",
+        size: index + 1,
+        modifiedAt: `1970-01-01T00:00:0${index + 1}.000Z`,
+        permission: "admin",
+      })),
+    ]);
+  });
+
   it("refuses tools outside the connection's scopes without acting", async () => {
     const readOnly = context("user-1", [McpScope.read]);
     expect(
@@ -206,6 +249,23 @@ describe("MCP tools", () => {
     expect(await value("read_text", { path: "docs/photo.jpg" })).toMatchObject({
       content: { kind: "binary" },
     });
+  });
+
+  it("always advances through text, whatever its characters' length", async () => {
+    await writeFile(path.join(root, "docs", "emoji.txt"), "😀hello");
+    expect(
+      await failure("read_text", { path: "docs/emoji.txt", maxBytes: 3 }),
+    ).toContain("input schema");
+    expect(
+      await value("read_text", { path: "docs/emoji.txt", maxBytes: 4 }),
+    ).toMatchObject({ content: { text: "😀", nextOffset: 4 } });
+    expect(
+      await value("read_text", {
+        path: "docs/emoji.txt",
+        offset: 4,
+        maxBytes: 5,
+      }),
+    ).toMatchObject({ content: { text: "hello", nextOffset: null } });
   });
 
   it("creates files but replaces them only when asked, checking the etag", async () => {
@@ -551,6 +611,8 @@ describe("MCP tools", () => {
     expect(String(folder.curl)).toContain(
       "https://files.example.test/api/mcp/upload/2/{{p:url}}",
     );
+    // Without -g, curl reads [ ] and { } in a file name as a pattern and stops the loop.
+    expect(String(folder.curl)).toContain("curl -g ");
     const etag = z
       .object({ etag: z.string() })
       .parse(await value("get_item", { path: "docs/report.txt" })).etag;

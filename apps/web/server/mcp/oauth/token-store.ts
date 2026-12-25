@@ -55,7 +55,11 @@ export const revokeGrant = (db: Database, grantId: string, now: number) =>
     .set({ revokedAt: now })
     .where(and(eq(mcpGrants.id, grantId), isNull(mcpGrants.revokedAt)));
 
-/** Mark `row` used and issue a fresh token pair in one transaction. Null when a concurrent request consumed it first. */
+/**
+ * Mark `row` used and issue a fresh token pair in one transaction. Null when a concurrent
+ * request consumed it first. `scopes` narrow only the access token: the new refresh token
+ * keeps the scope of the one presented (RFC 6749 section 6).
+ */
 export function rotate(
   ctx: OAuthContext,
   row: TokenRow,
@@ -89,7 +93,7 @@ export function rotate(
           hash: refresh.hash,
           kind: "refresh_token",
           grantId: row.grantId,
-          scope,
+          scope: row.scope,
           expiresAt: now + REFRESH_TOKEN_TTL_MS,
           createdAt: now,
           parentHash: row.hash,
@@ -148,7 +152,7 @@ export function retryRotation(
           hash: refresh.hash,
           kind: "refresh_token",
           grantId: row.grantId,
-          scope,
+          scope: row.scope,
           expiresAt: now + REFRESH_TOKEN_TTL_MS,
           createdAt: now,
           parentHash: row.hash,
