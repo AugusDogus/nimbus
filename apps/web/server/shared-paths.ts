@@ -9,8 +9,9 @@ const named = new WeakMap<readonly string[], ReadonlyMap<string, string>>();
  * How a visitor's paths name what a public link opens. A link to one item, as every link was
  * before links had several, keeps its paths relative to that item, "" being the item itself. A
  * link to several items lists them at "": a path starts with the name of one of them, and the
- * rest is inside it. Which applies follows the targets the link was made with, not those it can
- * still open, so a visitor's paths keep their meaning when one item stops opening.
+ * rest is inside it. Which applies follows the targets the link still stores, not those it can
+ * open now, so a visitor's paths keep their meaning while its creator cannot open one item.
+ * Taking an item out for good, as trashing it does, may change them.
  */
 export const SharedPaths = {
   /** Whether `share` lists its items at its top, as a link made for several items does. */
@@ -18,8 +19,9 @@ export const SharedPaths = {
   /**
    * The name a visitor sees each item of a link to several under, by path. Items that share a
    * name, in any letter case, are numbered in path order like a download of them: "report.pdf",
-   * then "report (2).pdf". Names follow every item the link opens, not only those it can open
-   * now, so one stopping does not rename the others. The number goes before the last dot of any
+   * then "report (2).pdf". Names follow every item the link stores, not only those it can open
+   * now, so one its creator cannot open does not rename the others, while taking one out for
+   * good may renumber them. The number goes before the last dot of any
    * name, as names are given without reading the disk.
    */
   names(targets: readonly string[]): ReadonlyMap<string, string> {

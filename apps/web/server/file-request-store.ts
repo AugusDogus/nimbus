@@ -80,7 +80,8 @@ export function createFileRequestStore(database: Database): FileRequestStore {
     },
     async reserve(upload, { activeSince, maxActive, maxPendingBytes }) {
       const u = fileRequestUploads;
-      // Unfinished uploads of every link: their bytes are promised but not yet on disk.
+      // Unfinished uploads of every link, at their full size. Bytes already received have also
+      // left the free space, so this errs towards refusing an upload, never overfilling the disk.
       const pending = sql`(SELECT coalesce(sum(size), 0) FROM ${u} WHERE finished_at IS NULL AND created_at >= ${activeSince})`;
       const fits =
         maxPendingBytes === null
