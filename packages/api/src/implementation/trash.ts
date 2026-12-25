@@ -170,14 +170,14 @@ export const restoreUnlocked = Effect.fn("Trash.restoreUnlocked")(function* (
     target.relative,
     "write",
   );
-  yield* unused(target.absolute);
-  const parent = yield* existing(parentPath(item.path));
-  if (!parent.stats.isDirectory())
+  const folder = parentPath(target.relative);
+  const parent = yield* drive.stat(drive.join(drive.root(), folder));
+  if (!parent?.isDirectory())
     return yield* new DriveRefusal({
       code: "BAD_REQUEST",
-      message:
-        "Recreate the original parent folder before restoring this item.",
+      message: `The folder this item was in, “${folder}”, no longer exists. The item is still in trash. Restore or recreate that folder, then restore this item.`,
     });
+  yield* unused(target.absolute);
   yield* claim(store, target);
   yield* files.relocate(store, {
     id: PendingChanges.restoreMarker(id),
