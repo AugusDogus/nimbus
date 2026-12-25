@@ -62,8 +62,8 @@ const url = "http://localhost/dav/document";
 const auth = (overrides: Partial<WebDavAuth["Service"]> = {}) =>
   Layer.succeed(WebDavAuth, {
     attempts: makeAttempts({
+      check: () => ({ allowed: true }),
       consume: () => ({ allowed: true }),
-      refund: () => {},
     }),
     passwordOwner: (password) =>
       Effect.succeed(password === "token" ? user.id : null),
@@ -117,11 +117,11 @@ it.effect(
       const calls: string[] = [];
       const layer = auth({
         attempts: makeAttempts({
-          consume: () => {
-            calls.push("count");
+          check: () => {
+            calls.push("check");
             return { allowed: false, retryAfterSeconds: 45 };
           },
-          refund: () => expect.fail("a refusal cannot refund an attempt"),
+          consume: () => expect.fail("a refusal cannot count an attempt"),
         }),
         passwordOwner: () => expect.fail("throttled before lookup"),
       });
@@ -139,7 +139,7 @@ it.effect(
         _tag: "WebDavThrottled",
         retryAfterSeconds: 45,
       });
-      expect(calls).toEqual(["count"]);
+      expect(calls).toEqual(["check"]);
     }),
 );
 

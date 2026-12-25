@@ -39,6 +39,12 @@ describe("RateLimiter", () => {
     for (let attempt = 0; attempt < 20; attempt++)
       expect(limiter.check("a", 0)).toEqual({ allowed: true });
     expect(limiter.size).toBe(0);
+    limiter.consume("a", 0);
+    expect(limiter.check("a", 0, 4)).toEqual({ allowed: true });
+    expect(limiter.check("a", 0, 5)).toEqual({
+      allowed: false,
+      retryAfterSeconds: 12,
+    });
   });
 
   it("bounds memory by expiring idle keys, then the oldest", () => {

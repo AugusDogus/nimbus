@@ -10,10 +10,12 @@ export type CredentialAttempt<T> =
   | (Extract<RateLimitDecision, { allowed: false }> & { kind: "throttled" });
 
 /**
- * Limits wrong credentials per client. Each attempt is counted when it begins, so parallel
- * guesses cannot all pass a check that counts failures only afterwards, and given back when
- * the credentials are right, so a client making many correct requests is never slowed.
- * This is the pattern of the link password limiter (`link-password-attempts.ts`).
+ * Limits wrong credentials per client. Each attempt holds budget in this process while it is
+ * verified, so parallel guesses cannot all pass a check that counts failures only afterwards.
+ * Only a wrong one is then written to the budget, so correct requests, which WebDAV clients
+ * make many of, never wait for a disk write. Two servers side by side during an update share
+ * recorded failures but not attempts being verified, so parallel guesses across both can
+ * exceed the limit by at most one server's worth.
  */
 export type CredentialAttempts = ReturnType<typeof makeAttempts> & {
   /** Verifies with `verify` (null means wrong credentials) unless `key` is over the limit. */
