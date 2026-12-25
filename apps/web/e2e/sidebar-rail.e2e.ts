@@ -134,6 +134,11 @@ test.describe("the sidebar's rail", () => {
     await expect(column(page)).toHaveAttribute("data-state", "expanded");
     await page.mouse.move(0, 400, { steps: 8 });
     await expect(column(page)).toHaveAttribute("data-state", "collapsed");
+    // Pulling back before letting go opens it again.
+    await page.mouse.move(200, 400, { steps: 8 });
+    await expect(column(page)).toHaveAttribute("data-state", "expanded");
+    await page.mouse.move(0, 400, { steps: 8 });
+    await expect(column(page)).toHaveAttribute("data-state", "collapsed");
     await page.mouse.up();
     await expect(column(page)).toHaveAttribute("data-state", "collapsed");
     await expect.poll(() => cookie(page, "sidebar_state")).toBe("false");
@@ -154,6 +159,16 @@ test.describe("the sidebar's rail", () => {
     await page.getByRole("button", { name: "Toggle Sidebar" }).click();
     await expect(column(page)).toHaveAttribute("data-state", "expanded");
     await expect.poll(() => columnWidth(page)).toBe(296);
+  });
+
+  test("only the primary button works it", async ({ page }) => {
+    await home(page);
+    for (const button of ["middle", "right"] as const) {
+      await rail(page).click({ button });
+      await page.mouse.move(400, 400, { steps: 4 });
+      await expect(column(page)).toHaveAttribute("data-state", "expanded");
+      expect(await columnWidth(page)).toBe(256);
+    }
   });
 
   test("it works from the keyboard", async ({ page }) => {
@@ -185,6 +200,16 @@ test.describe("the sidebar's rail", () => {
     // The bare "[" toggles it from anywhere outside a text field.
     await page.locator("body").press("[");
     await expect(column(page)).toHaveAttribute("data-state", "collapsed");
+    // Collapsed, nothing in it takes focus or is announced. Role queries ignore `inert`.
+    await expect(
+      column(page)
+        .locator("[inert]")
+        .getByRole("link", { name: "Nimbus home" }),
+    ).toHaveCount(1);
+    for (let press = 0; press < 5; press++) {
+      await page.keyboard.press("Tab");
+      await expect(column(page).locator(":focus")).toHaveCount(0);
+    }
     await page.locator("body").press("[");
     await expect(column(page)).toHaveAttribute("data-state", "expanded");
   });
