@@ -551,6 +551,8 @@ describe("MCP tools", () => {
     expect(String(folder.curl)).toContain(
       "https://files.example.test/api/mcp/upload/2/{{p:url}}",
     );
+    // Without -g, curl reads [ ] and { } in a file name as a pattern and stops the loop.
+    expect(String(folder.curl)).toContain("curl -g ");
     const etag = z
       .object({ etag: z.string() })
       .parse(await value("get_item", { path: "docs/report.txt" })).etag;

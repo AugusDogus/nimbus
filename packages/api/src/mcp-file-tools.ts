@@ -379,7 +379,7 @@ const uploadLink = defineEffectTool({
         method: "PUT" as const,
         headers: {},
         expiresAt: isoTime(link.expiresAt),
-        curl: `cd ./local-folder && find . -type f | while IFS= read -r f; do f="\${f#./}"; curl -sS --fail-with-body --variable "p=$f" --expand-url "${link.url}/{{p:url}}" -T "$f" || break; done`,
+        curl: `cd ./local-folder && find . -type f | while IFS= read -r f; do f="\${f#./}"; curl -g -sS --fail-with-body --variable "p=$f" --expand-url "${link.url}/{{p:url}}" -T "$f" || break; done`,
       };
     }
     const name = fileNameSchema.safeParse(
