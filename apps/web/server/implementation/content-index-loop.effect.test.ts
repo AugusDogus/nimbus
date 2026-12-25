@@ -86,7 +86,6 @@ it.effect(
       const answer = yield* Deferred.make<void>();
       const job = yield* VectorIndex.make({
         ...stores,
-        brokenAfter: 1,
         retryMs: 5000,
         embedder: {
           documents: Effect.fn("IndexTest.slowFailure")(function* () {

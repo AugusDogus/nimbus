@@ -160,7 +160,8 @@ describe("createVectorIndexer", () => {
     run.created.start();
     try {
       await until(() => run.reports.length === 1);
-      expect(run.requests).toEqual([[1, 2, 3], [1], [2], [3]]);
+      // Request 0 is the known text that shows the embedder works.
+      expect(run.requests).toEqual([[1, 2, 3], [1], [2], [0], [3]]);
       expect(run.written.map((entry) => [entry.doc.id, entry.type])).toEqual([
         [1, "chunks"],
         [2, "failed"],
@@ -172,20 +173,48 @@ describe("createVectorIndexer", () => {
     }
   });
 
-  it("takes several files failing alone in a row as a broken embedder, keeping none as failed", async () => {
-    const run = indexer(
-      4,
-      async () => ({ type: "timeout", message: "too slow" }),
-      { brokenAfter: 2, retryMs: 60_000 },
+  it("keeps every file pending while the embedder is broken, and embeds them once it recovers", async () => {
+    let broken = true;
+    const run = indexer(4, async (ids) =>
+      broken ? { type: "timeout", message: "too slow" } : passages(ids),
     );
     run.created.start();
     try {
       await until(() => run.failures.length === 1);
-      expect(run.failures[0]).toContain("2 files in a row");
+      expect(run.failures[0]).toContain("file-1.txt");
       expect(run.failures[0]).toContain("too slow");
+      expect(run.written).toEqual([]);
+      broken = false;
+      run.created.nudge();
+      await until(() => run.reports.length === 1);
+      expect(run.written.map((entry) => [entry.doc.id, entry.type])).toEqual([
+        [1, "chunks"],
+        [2, "chunks"],
+        [3, "chunks"],
+        [4, "chunks"],
+      ]);
+    } finally {
+      await run.created.stop();
+    }
+  });
+
+  it("gets past several bad files in a row while the embedder works", async () => {
+    const run = indexer(5, async (ids) =>
+      ids.some((id) => id >= 1 && id <= 4)
+        ? { type: "failed", message: "bad text" }
+        : passages(ids),
+    );
+    run.created.start();
+    try {
+      await until(() => run.reports.length === 1);
       expect(run.written.map((entry) => [entry.doc.id, entry.type])).toEqual([
         [1, "failed"],
+        [2, "failed"],
+        [3, "failed"],
+        [4, "failed"],
+        [5, "chunks"],
       ]);
+      expect(run.failures).toEqual([]);
     } finally {
       await run.created.stop();
     }
