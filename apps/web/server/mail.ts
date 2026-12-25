@@ -64,12 +64,12 @@ const parse = Effect.fn("Mail.parse")(function* (
     return yield* invalid(
       `NIMBUS_SMTP_HOST "${host}" is not a host name or IP address.`,
     );
-  const security = env.NIMBUS_SMTP_SECURITY ?? "starttls";
+  const security = env.NIMBUS_SMTP_SECURITY || "starttls";
   if (security !== "starttls" && security !== "tls" && security !== "plain")
     return yield* invalid(
       `NIMBUS_SMTP_SECURITY is "${security}". Use starttls, tls, or plain.`,
     );
-  const portText = env.NIMBUS_SMTP_PORT ?? (security === "tls" ? "465" : "587");
+  const portText = env.NIMBUS_SMTP_PORT || (security === "tls" ? "465" : "587");
   const port = Number(portText);
   if (!/^\d+$/.test(portText) || port < 1 || port > 65535)
     return yield* invalid(
