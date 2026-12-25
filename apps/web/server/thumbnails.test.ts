@@ -49,7 +49,7 @@ test("replaces thumbnails drawn differently before and keeps every other cached 
     createHash("sha256").update(`1\0${name}\x001\x0010`).digest("hex");
   expect(thumbnailTag(source("a.png"))).toBe(firstFormat("a.png"));
   expect(thumbnailTag(source("a.mobi"))).toBe(firstFormat("a.mobi"));
-  for (const name of ["a.mkv", "a.pdf"])
+  for (const name of ["a.mkv", "a.pdf", "a.epub"])
     expect(thumbnailTag(source(name))).not.toBe(firstFormat(name));
 });
 

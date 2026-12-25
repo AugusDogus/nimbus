@@ -140,6 +140,17 @@ describe("EpubPackage.facts", () => {
     expect(performance.now() - started).toBeLessThan(1000);
   });
 
+  test("names a JPEG cover the manifest calls image/jpg", () => {
+    expect(
+      EpubPackage.facts(
+        opf(
+          '<item id="c" href="c.jpg" media-type="image/jpg" properties="cover-image"/>',
+        ),
+        "OEBPS/content.opf",
+      ).cover,
+    ).toBe("OEBPS/c.jpg");
+  });
+
   test("names no cover outside the book, of another scheme or not a picture", () => {
     for (const href of [
       "../../etc/cover.png",
