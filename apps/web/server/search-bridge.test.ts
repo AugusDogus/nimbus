@@ -315,6 +315,7 @@ describe("searches inside files", () => {
       hits: [{ id: 1, path: "a.txt", match: { type: "words" as const } }],
       total: 1,
       complete: true,
+      ranking: "words" as const,
     };
     worker?.answer({ type: "content", id: sent.id, answer });
     expect(await found).toEqual(answer);
@@ -387,7 +388,7 @@ describe("search worker", () => {
       ).toEqual({
         type: "content",
         id: 1,
-        answer: { hits: [], total: 0, complete: false },
+        answer: { hits: [], total: 0, complete: false, ranking: "words" },
       });
       const writer = ContentIndex.openWriter(contentIndex);
       writer.write([
@@ -557,6 +558,7 @@ describe.skipIf(extension === null || model === null)(
           ],
           total: 2,
           complete: true,
+          ranking: "fused",
         });
         expect(
           await ask({

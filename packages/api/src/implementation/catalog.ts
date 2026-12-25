@@ -131,7 +131,14 @@ export const text = Effect.fn("Catalog.text")(function* (
   signal?: AbortSignal,
 ) {
   const target = yield* root(access, input.path);
-  if (!target) return { entries: [], total: 0, more: false, complete: true };
+  if (!target)
+    return {
+      entries: [],
+      total: 0,
+      more: false,
+      complete: true,
+      ranking: "words" as const,
+    };
   const result = yield* Search.content(
     access,
     target.relative,

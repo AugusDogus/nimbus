@@ -92,6 +92,7 @@ it.effect(
             ],
             total: 3,
             complete: false,
+            ranking: "words",
           }),
         snippets: (_, hits) => {
           expect(hits).toEqual([]);
@@ -115,6 +116,7 @@ it.effect(
         total: 3,
         more: true,
         complete: false,
+        ranking: "words",
       });
     }),
 );
@@ -161,6 +163,7 @@ it.effect(
             hits: [{ path: "shared/test", id: 1, match: { type: "words" } }],
             total: 1,
             complete: true,
+            ranking: "words",
           }),
         snippets: () =>
           expect.fail("A failed lookup must not request snippets"),

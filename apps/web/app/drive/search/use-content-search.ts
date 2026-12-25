@@ -32,7 +32,8 @@ const retryable = (failures: number, error: unknown) =>
 
 /**
  * A search inside files, started once `enabled` (after the names answer, so typing stays as
- * fast as it was). Later pages continue by offset; a refetched first page drops them.
+ * fast as it was). Later pages continue the first
+ * one's ranking by offset; a refetched first page drops them.
  */
 export function useContentSearch(
   query: string,
@@ -87,7 +88,13 @@ export function useContentSearch(
     setLater({ query, base, pages: loaded, loading: true, error: null });
     trpcClient.catalog.searchText
       .query(
-        { query, path: "", limit: PAGE, offset: PAGE * (loaded.length + 1) },
+        {
+          query,
+          path: "",
+          limit: PAGE,
+          offset: PAGE * (loaded.length + 1),
+          ranking: data.ranking,
+        },
         { signal: controller.signal },
       )
       .then(

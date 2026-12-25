@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { MAX_SEALED_CURSOR } from "../search-cursor";
+import { ContentRanking } from "./search";
 
 const query = Schema.Trim.check(Schema.isMinLength(1), Schema.isMaxLength(200));
 const path = Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed("")));
@@ -35,6 +36,8 @@ export const Text = Schema.Struct({
   offset: Schema.Natural.check(Schema.isLessThanOrEqualTo(10_000)).pipe(
     Schema.withDecodingDefault(Effect.succeed(0)),
   ),
+  /** The first page's ranking, sent with later pages so they continue it. */
+  ranking: Schema.optional(ContentRanking),
 });
 export type Text = typeof Text.Type;
 
