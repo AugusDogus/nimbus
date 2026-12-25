@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -323,4 +323,48 @@ test("a file without an extension is named by the kind its bytes show, text once
   await expect(preview.getByText("File · 13 B", { exact: true })).toHaveCount(
     0,
   );
+});
+
+test("restoring a version from the details shows the restored content's SHA-256", async ({
+  account,
+  page,
+  context,
+  request,
+  isMobile,
+}) => {
+  const rpc = await client(context);
+  const folder = `hash-${randomUUID()}`;
+  await rpc.files.createFolder.mutate({ name: folder });
+  const { token } = await rpc.appPasswords.create.mutate({
+    name: `Hash ${randomUUID()}`,
+  });
+  const headers = {
+    Authorization: `Basic ${Buffer.from(`${account.email}:${token}`).toString("base64")}`,
+  };
+  const sha256 = (data: string) =>
+    createHash("sha256").update(data).digest("hex");
+  for (const [data, status] of [
+    ["first", 201],
+    ["second", 204],
+  ] as const)
+    expect(
+      (
+        await request.put(`/dav/${folder}/backup.zip`, { headers, data })
+      ).status(),
+    ).toBe(status);
+  await page.goto(`/browse/${folder}`);
+  const { details } = await openDetails(page, "backup.zip", isMobile);
+  await expect(details.getByTitle(sha256("second"))).toBeVisible();
+  await details.getByRole("button", { name: "1 earlier" }).click();
+  const versions = page.getByRole("dialog", {
+    name: "Versions of backup.zip",
+  });
+  await versions.getByRole("button", { name: "Restore", exact: true }).click();
+  await versions
+    .getByRole("button", { name: "Confirm restore", exact: true })
+    .click();
+  await expect(versions.getByRole("listitem")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(versions).toBeHidden();
+  await expect(details.getByTitle(sha256("first"))).toBeVisible();
 });

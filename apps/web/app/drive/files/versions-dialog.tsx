@@ -34,6 +34,11 @@ export default function VersionsDialog({
     try {
       await trpcClient.versions.restore.mutate({ path: entry.path, id });
       setConfirming(null);
+      // An open preview still names the replaced content's time and size. Reset, not only
+      // invalidated, so it stops offering that content's SHA-256 while the new one is computed.
+      void queryClient.resetQueries({
+        queryKey: ["details", "hash", entry.path],
+      });
       await queryClient.invalidateQueries({
         queryKey: ["versions", entry.path],
       });
