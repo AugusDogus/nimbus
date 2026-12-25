@@ -6,6 +6,7 @@ import {
   rm,
   stat,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import os from "node:os";
@@ -134,6 +135,48 @@ describe("MCP tools", () => {
     expect(await failure("list_folder", { path: "../outside" })).toContain(
       "inside your drive",
     );
+  });
+
+  it("gives every listed item once across pages, with its own size and date", async () => {
+    const folder = path.join(root, "many");
+    await mkdir(path.join(folder, "sub"), { recursive: true });
+    const files = ["a.txt", "b.txt", "c.txt", "d.txt"];
+    for (const [index, name] of files.entries()) {
+      await writeFile(path.join(folder, name), "x".repeat(index + 1));
+      await utimes(path.join(folder, name), index + 1, index + 1);
+    }
+    await utimes(path.join(folder, "sub"), 9, 9);
+    const page = z.object({
+      entries: z.array(z.unknown()),
+      nextCursor: z.string().nullable(),
+    });
+    const listed: unknown[] = [];
+    let cursor: string | undefined;
+    do {
+      const next = page.parse(
+        await value("list_folder", { path: "many", limit: 2, cursor }),
+      );
+      listed.push(...next.entries);
+      cursor = next.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+    expect(listed).toEqual([
+      {
+        name: "sub",
+        path: "many/sub",
+        type: "folder",
+        size: null,
+        modifiedAt: "1970-01-01T00:00:09.000Z",
+        permission: "admin",
+      },
+      ...files.map((name, index) => ({
+        name,
+        path: `many/${name}`,
+        type: "file",
+        size: index + 1,
+        modifiedAt: `1970-01-01T00:00:0${index + 1}.000Z`,
+        permission: "admin",
+      })),
+    ]);
   });
 
   it("refuses tools outside the connection's scopes without acting", async () => {
