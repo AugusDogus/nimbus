@@ -6,6 +6,8 @@ export type ColorScheme = "system" | "light" | "dark";
 
 const darkQuery = "(prefers-color-scheme: dark)";
 const listeners = new Set<() => void>();
+/** The list `notify` listens to: each `matchMedia` call returns a new one. */
+let systemQuery: MediaQueryList | null = null;
 
 const parse = (value: string | null): ColorScheme =>
   value === "light" || value === "dark" ? value : "system";
@@ -51,14 +53,16 @@ function notify() {
 export function subscribe(listener: () => void) {
   if (listeners.size === 0) {
     window.addEventListener("storage", onStorage);
-    window.matchMedia(darkQuery).addEventListener("change", notify);
+    systemQuery = window.matchMedia(darkQuery);
+    systemQuery.addEventListener("change", notify);
   }
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) {
       window.removeEventListener("storage", onStorage);
-      window.matchMedia(darkQuery).removeEventListener("change", notify);
+      systemQuery?.removeEventListener("change", notify);
+      systemQuery = null;
     }
   };
 }
