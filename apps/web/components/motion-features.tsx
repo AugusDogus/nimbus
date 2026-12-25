@@ -4,22 +4,46 @@ import {
   type ValueAnimationTransition,
 } from "motion/react";
 import type { ReactNode } from "react";
+import { CodeLoad } from "@/lib/code-load";
 
 type Engine = typeof import("@/lib/motion-features");
 
 let engine: Engine | null = null;
 let loading: Promise<Engine> | null = null;
 
-/** Motion's animation engine, loaded once. */
+let arrived: (loaded: Engine) => void = () => undefined;
+/** Settles once the engine has loaded, however many tries that takes; it never rejects. */
+const arrival = new Promise<Engine>((resolve) => {
+  arrived = resolve;
+});
+
+/**
+ * Motion's animation engine, loaded once. A load that fails, also after its retries, shows the
+ * code load notice, and the next use tries again.
+ */
 function loadEngine(): Promise<Engine> {
-  loading ??= import("@/lib/motion-features").then((loaded) => {
-    engine = loaded;
-    return loaded;
-  });
+  loading ??= CodeLoad.load(() => import("@/lib/motion-features")).then(
+    (loaded) => {
+      engine = loaded;
+      arrived(loaded);
+      return loaded;
+    },
+    (error: unknown) => {
+      loading = null;
+      CodeLoad.failed(error);
+      throw error;
+    },
+  );
   return loading;
 }
 
-const features = () => loadEngine().then((loaded) => loaded.domAnimation);
+/** LazyMotion asks only once and handles no failure, so it waits for whichever try succeeds. */
+const features = () => {
+  loadEngine().catch(() => {
+    // The notice says so and offers Reload.
+  });
+  return arrival.then((loaded) => loaded.domAnimation);
+};
 
 /**
  * Animates the `m` components inside it once motion's engine has loaded, which starts when this
@@ -42,7 +66,7 @@ export const MotionEngine = {
 
   /**
    * Animates `value` to `to`, at once when the engine has loaded and otherwise once it has.
-   * Stopping before then cancels it.
+   * Stopping before then cancels it. When the engine does not load, `value` jumps to `to`.
    */
   animate(
     value: MotionValue<number>,
@@ -52,9 +76,16 @@ export const MotionEngine = {
     if (engine) return engine.animate(value, to, options);
     let run: { stop(): void } | null = null;
     let stopped = false;
-    void loadEngine().then((loaded) => {
-      if (!stopped) run = loaded.animate(value, to, options);
-    });
+    void loadEngine().then(
+      (loaded) => {
+        if (!stopped) run = loaded.animate(value, to, options);
+      },
+      () => {
+        if (stopped) return;
+        value.set(to);
+        options.onComplete?.();
+      },
+    );
     return {
       stop() {
         stopped = true;
