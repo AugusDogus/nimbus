@@ -2,9 +2,12 @@ import { assert, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Drive reports native stat structures, which only the host can make.
+import * as NodeFS from "node:fs";
 import {
   lockFile,
   locksCovering,
+  setFileLockStore,
   unlockFile,
   withMutation,
 } from "@nimbus/api/file-mutations";
@@ -392,4 +395,73 @@ it.effect(
       });
       expect(inspected).toEqual(["/drive/document"]);
     }),
+);
+
+it.effect("reads the lock table once for a whole folder listing", () =>
+  Effect.gen(function* () {
+    const folder = NodeFS.statSync(import.meta.dirname);
+    const lock = {
+      path: "document/b",
+      token,
+      userId: user.id,
+      scope: "exclusive",
+      depth: "infinity",
+      owner: "",
+      timeoutSeconds: 600,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    } as const;
+    let reads = 0;
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        setFileLockStore({
+          active: () => {
+            reads++;
+            return [lock];
+          },
+          add: unexpected,
+          refresh: unexpected,
+          remove: unexpected,
+        }),
+      ),
+      () => Effect.sync(() => setFileLockStore(null)),
+    );
+    const names = ["a", "b", "c"];
+    const storage = Layer.succeed(Drive, {
+      root: () => "/drive",
+      join: (base, path) => `${base}/${path}`,
+      locate: (relative) =>
+        Effect.succeed({ relative, absolute: `/drive/${relative}` }),
+      stat: () => Effect.succeed(folder),
+      children: () =>
+        Effect.succeed(
+          names.map((name) => ({ name, type: "dir", mtime: null, size: null })),
+        ),
+      statChildren: () => Effect.succeed(names.map(() => folder)),
+    });
+    const list = (body?: string) =>
+      handle(
+        new Request(url, {
+          method: "PROPFIND",
+          headers: { authorization, depth: "1" },
+          body,
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            auth(),
+            storage,
+            fileLayer({ properties: () => Effect.succeed(new Map()) }),
+          ),
+        ),
+        Effect.flatMap((response) => Effect.promise(() => response.text())),
+      );
+    const text = yield* list();
+    expect(text.match(/<d:response>/g)).toHaveLength(4);
+    expect(text.match(/<d:activelock>/g)).toHaveLength(1);
+    expect(reads).toBe(1);
+    yield* list(
+      '<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>',
+    );
+    expect(reads).toBe(1);
+  }),
 );
