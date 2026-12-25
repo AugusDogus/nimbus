@@ -7,7 +7,7 @@ import { withMutation, type MutationCredentials } from "../file-mutations";
 import { replaceContent, type ContentDrive } from "../file-versions";
 import { Staging } from "../staging";
 import { authorize } from "./access";
-import { Drive, check, entry, existing, io, resolve } from "./drive";
+import { Drive, check, entry, existing, io, locate, resolve } from "./drive";
 
 export type Credentials<E, R> = MutationCredentials & {
   readonly authorize: () => Effect.Effect<Access, E, R>;
@@ -81,7 +81,7 @@ export const commit = Effect.fn("StagedFile.commit")(function* <E, R>(
   accepts: (current: FileEntry | null) => boolean,
   publish: Publish,
 ) {
-  const { relative } = yield* resolve(requested);
+  const { relative } = yield* locate(requested);
   return yield* withMutation(
     [relative],
     credentials,

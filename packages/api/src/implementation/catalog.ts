@@ -8,7 +8,7 @@ import { DriveRefusal } from "../contracts/drive";
 import type { DriveStore } from "../drive-store";
 import { Homes } from "../homes";
 import { isWithinPath } from "../safe-path";
-import { entry, io, resolve } from "./drive";
+import { entry, io, locate, resolve } from "./drive";
 import * as Search from "./search";
 
 const listBookmarks = (store: DriveStore, access: Access) =>
@@ -191,7 +191,7 @@ export const bookmark = Effect.fn("Catalog.bookmark")(function* (
   access: Pick<Access, "canBrowse" | "user">,
   input: Contract.Bookmark,
 ) {
-  const target = yield* resolve(input.path);
+  const target = yield* locate(input.path);
   if (!access.canBrowse(target.relative))
     return yield* new DriveRefusal({
       code: "FORBIDDEN",

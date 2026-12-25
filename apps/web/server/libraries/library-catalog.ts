@@ -551,7 +551,7 @@ function invalidate(changed: string) {
     .relative(getDataRoot(), path.resolve(getDataRoot(), changed))
     .split(path.sep)
     .join("/");
-  if (relative.startsWith("..")) return false;
+  if (relative === ".." || relative.startsWith("../")) return false;
   const touches = (key: string) =>
     key
       .split("\0")

@@ -54,6 +54,10 @@ export class Drive extends Context.Service<
 export const symbolicLinkRefused =
   "This path goes through a symbolic link on the server. Symbolic links are never followed, so they cannot reach files outside the drive. Nothing was changed. To use what the link points to, ask a server administrator to replace it with the real file or folder, or to mount that folder inside the drive.";
 
+// external: Authorize this path before `resolve` reads the disk, so a refusal says nothing about what is there.
+export const locate = (requested: string) =>
+  Drive.use((drive) => drive.locate(requested));
+
 export const resolve = Effect.fn("Drive.resolve")(function* (
   requested: string,
 ) {

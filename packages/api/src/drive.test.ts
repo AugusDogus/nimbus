@@ -334,6 +334,35 @@ describe("drive workflows", () => {
     );
     expect(await caller().trash.list()).toEqual([]);
   });
+  it("says to restore the parent folder first when an item's folder was deleted too", async () => {
+    await caller().files.delete({ path: "docs/report.txt" });
+    await caller().files.delete({ path: "docs" });
+    const trashed = await caller().trash.list();
+    const idOf = (original: string) => {
+      const item = trashed.find((entry) => entry.path === original);
+      if (!item) throw new Error(`Expected ${original} in trash`);
+      return item.id;
+    };
+    const refused = {
+      code: "BAD_REQUEST",
+      message:
+        "The folder this item was in, “docs”, no longer exists. The item is still in trash. Restore or recreate that folder, then restore this item.",
+    };
+    const report = idOf("docs/report.txt");
+    await expect(caller().trash.restore({ id: report })).rejects.toMatchObject(
+      refused,
+    );
+    await writeFile(path.join(root, "docs"), "now a file");
+    await expect(caller().trash.restore({ id: report })).rejects.toMatchObject(
+      refused,
+    );
+    await rm(path.join(root, "docs"));
+    await caller().trash.restore({ id: idOf("docs") });
+    await caller().trash.restore({ id: report });
+    expect(await readFile(path.join(root, "docs/report.txt"), "utf8")).toBe(
+      "report",
+    );
+  });
   it("leaves the account's own home folder out of what is shared with it", async () => {
     await mkdir(path.join(root, "users/reader/notes"), { recursive: true });
     await memory.store.createHome(

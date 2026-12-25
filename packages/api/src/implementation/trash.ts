@@ -9,6 +9,7 @@ import type {
   DriveUser,
   LinkRemoval,
   TrashItem,
+  TrashReturn,
 } from "../drive-store";
 import { ActivityActor, FileActivityQueue } from "../file-activity";
 import { publishFileEvent } from "../file-events";
@@ -22,7 +23,7 @@ import { Homes } from "../homes";
 import { LinkTargets } from "../link-targets";
 import { PendingChanges } from "../pending-changes";
 import { authorize } from "./access";
-import { Drive, check, existing, io, resolve } from "./drive";
+import { Drive, check, existing, io, locate, resolve } from "./drive";
 import {
   TransferFiles,
   claim,
@@ -90,7 +91,7 @@ export const trashUnlocked = Effect.fn("Trash.trashUnlocked")(function* (
 ) {
   const drive = yield* Drive;
   const files = yield* TransferFiles;
-  const target = yield* resolve(requested);
+  const target = yield* locate(requested);
   yield* mutable(target.relative);
   yield* authorize(access, target.relative, "write");
   const source = yield* existing(target.relative);
@@ -149,6 +150,7 @@ export const restoreUnlocked = Effect.fn("Trash.restoreUnlocked")(function* (
   store: DriveStore,
   access: Access,
   id: string,
+  returning: TrashReturn = "restore",
 ) {
   const drive = yield* Drive;
   const files = yield* TransferFiles;
@@ -170,19 +172,23 @@ export const restoreUnlocked = Effect.fn("Trash.restoreUnlocked")(function* (
     target.relative,
     "write",
   );
-  yield* unused(target.absolute);
-  const parent = yield* existing(parentPath(item.path));
-  if (!parent.stats.isDirectory())
+  const folder = parentPath(target.relative);
+  const parent = yield* drive.stat(drive.join(drive.root(), folder));
+  if (!parent?.isDirectory())
     return yield* new DriveRefusal({
       code: "BAD_REQUEST",
-      message:
-        "Recreate the original parent folder before restoring this item.",
+      message: `The folder this item was in, “${folder}”, no longer exists. The item is still in trash. Restore or recreate that folder, then restore this item.`,
     });
+  yield* unused(target.absolute);
   yield* claim(store, target);
   yield* files.relocate(store, {
-    id: PendingChanges.restoreMarker(id),
+    id:
+      returning === "undo"
+        ? PendingChanges.trashMarker(id)
+        : PendingChanges.restoreMarker(id),
     kind: "restore",
     trashId: id,
+    returning,
     source: drive.join(drive.root(), FileVersions.trashLocation(item.id)),
     destination: target.absolute,
   });
@@ -235,7 +241,7 @@ export const trash = Effect.fn("Trash.trash")(function* (
   lockTokens?: MutationCredentials["lockTokens"],
 ) {
   const files = yield* TransferFiles;
-  const target = yield* resolve(requested);
+  const target = yield* locate(requested);
   yield* authorize(access, target.relative, "write");
   const id = yield* files.id;
   return yield* withMutation(
@@ -295,7 +301,7 @@ const emptyConfirmed = Effect.fn("Trash.emptyConfirmed")(function* (
   const items = visible.filter((item) => confirmed.has(item.id));
   let deleted = 0;
   const failures: { path: string; cause: unknown }[] = [];
-  // external: Already started database commits must finish before the whole-trash grant is released.
+  // external: Already started database commits must finish before the grant on these items is released.
   yield* Effect.forEach(
     items,
     (item) =>
@@ -337,12 +343,14 @@ export const empty = (
   access: Access,
   ids: readonly string[],
 ) =>
-  withMutation(
-    [],
-    { userId: access.user.id },
-    emptyConfirmed(store, access.user.id, ids),
-    { trash: "all" },
-  );
+  ids.length === 0
+    ? emptyConfirmed(store, access.user.id, ids)
+    : withMutation(
+        [],
+        { userId: access.user.id },
+        emptyConfirmed(store, access.user.id, ids),
+        { trash: ids },
+      );
 
 export type ListedTrashItem = TrashItem & { type: "dir" | "file" };
 

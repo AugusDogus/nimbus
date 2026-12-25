@@ -8,7 +8,7 @@ import type { DriveStore, DriveUser, Grant, Group } from "../drive-store";
 import { withMutation } from "../file-mutations";
 import { TopFolder } from "../top-folder";
 import { authorize, authorizeAdmin } from "./access";
-import { existing, io, resolve } from "./drive";
+import { existing, io, locate } from "./drive";
 import { manageablePath } from "./sharing";
 import { share } from "./home-container-sharing";
 
@@ -36,7 +36,7 @@ export const capabilities = Effect.fn("Management.capabilities")(function* (
   access: Access,
   requested: string,
 ) {
-  const { relative } = yield* resolve(requested);
+  const { relative } = yield* locate(requested);
   const segments = relative ? relative.split("/") : [];
   return {
     canRead: access.can(relative, "read"),
@@ -126,7 +126,7 @@ export const grant = Effect.fn("Management.grant")(function* (
   userId: string,
   input: GrantInput,
 ) {
-  const { relative } = yield* resolve(input.path);
+  const { relative } = yield* locate(input.path);
   yield* withMutation(
     [],
     { userId },

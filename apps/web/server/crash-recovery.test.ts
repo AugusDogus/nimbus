@@ -24,6 +24,7 @@ import { FileVersions } from "@nimbus/api/file-versions";
 import { PendingChanges } from "@nimbus/api/pending-changes";
 import { FileMutations, setScopeAuthority } from "@nimbus/api/file-mutations";
 import { createPathLocks } from "@nimbus/api/path-locks";
+import { linkTargets } from "@nimbus/api/testing";
 import { openDatabase } from "./db/connection";
 import { migrateDatabase } from "./db/migrate-database";
 import { createDriveStore } from "./drive-store";
@@ -78,6 +79,7 @@ describe("changes interrupted by a crash", () => {
       | "trash"
       | "trashed"
       | "restore"
+      | "rollback"
       | "move"
       | "version"
       | "batch-trash"
@@ -142,6 +144,35 @@ describe("changes interrupted by a crash", () => {
       expect((await getAccess(store, "carol")).can("doc.txt", "read")).toBe(
         false,
       );
+    });
+  });
+
+  test("putting a replaced folder back after a failed move, killed before its sharing returned", async () => {
+    await Bun.write(path.join(root, "incoming/new.txt"), "new");
+    await Bun.write(path.join(root, "replaced/old.txt"), "old");
+    await withStore((store) =>
+      store.createShare({
+        id: "link",
+        token: "link",
+        targets: linkTargets("replaced"),
+        createdBy: "owner",
+        createdAt: Date.now(),
+        expiresAt: null,
+        passwordHash: null,
+        downloadCount: 0,
+        maxDownloads: null,
+        mode: "download",
+      }),
+    );
+    await crashDuring("rollback");
+    await withStore(async (store) => {
+      const [recovered] = await PendingChanges.recover(store, root);
+      expect(recovered?.outcome).toBe("undone");
+      expect(await readFile(path.join(root, "replaced/old.txt"), "utf8")).toBe(
+        "old",
+      );
+      expect(await store.listTrash(null)).toEqual([]);
+      expect(await store.getShare("link")).not.toBeNull();
     });
   });
 

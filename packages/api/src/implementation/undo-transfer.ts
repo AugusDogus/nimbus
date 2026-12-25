@@ -79,6 +79,7 @@ const undoClaimed = Effect.fn("UndoTransfer.undoClaimed")(function* (
   original: string,
   trashId: string,
 ) {
+  const drive = yield* Drive;
   const files = yield* TransferFiles;
   const at = yield* resolve(landed);
   // external: A moved folder may gain entries, but a copy with new entries must never be trashed.
@@ -93,6 +94,15 @@ const undoClaimed = Effect.fn("UndoTransfer.undoClaimed")(function* (
   else {
     yield* authorize(current, original, "write");
     const back = yield* resolve(original);
+    const parent = yield* drive.stat(
+      drive.join(drive.root(), parentPath(back.relative)),
+    );
+    if (!parent?.isDirectory())
+      return kept(
+        receipt,
+        "refused",
+        `The folder ${folderOf(receipt.from)} it came from no longer exists. Restore or recreate that folder, then move it back yourself.`,
+      );
     if (yield* files.stat(back.absolute))
       return kept(receipt, "original-taken");
     yield* moveUnlocked(

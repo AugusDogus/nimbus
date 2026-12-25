@@ -3,7 +3,7 @@
  * data root the test prepared, and kills itself with SIGKILL between the operation's
  * filesystem and database steps, as a power cut or OOM kill would.
  *
- *   CRASH_DATABASE=… NIMBUS_DATA_ROOT=… CRASH_AT=trash|trashed|restore|move|version|batch-trash|batch-move bun crash-recovery.fixture.ts
+ *   CRASH_DATABASE=… NIMBUS_DATA_ROOT=… CRASH_AT=trash|trashed|restore|rollback|move|version|batch-trash|batch-move bun crash-recovery.fixture.ts
  *
  * The batch ones change batch/0.txt to batch/19.txt all at once, as a batch request does, and
  * are killed partway, while the items are at different steps.
@@ -45,10 +45,13 @@ const store: DriveStore = {
   },
   // After the rename out of trash, before sharing is reattached.
   async restoreTrash(id, kind) {
-    return at === "restore" ? crash() : real.restoreTrash(id, kind);
+    return at === "restore" || at === "rollback"
+      ? crash()
+      : real.restoreTrash(id, kind);
   },
   // After the rename, before sharing and history are relocated.
   async movePath(from, to, settles) {
+    if (at === "rollback") throw new Error("disk I/O error");
     if (at === "batch-move" && ++moved > batchKill) crash();
     return at === "move" ? crash() : real.movePath(from, to, settles);
   },
@@ -69,6 +72,11 @@ if (at === "restore") {
   await restoreItem(store, access, item.id);
 }
 if (at === "move") await moveItem(store, access, "doc.txt", "moved.txt");
+// Killed while the replaced folder is being put back.
+if (at === "rollback")
+  await moveItem(store, access, "incoming", "replaced", {
+    existing: "replace",
+  });
 const batch = Array.from({ length: 20 }, (_, index) => `batch/${index}.txt`);
 // Started a moment apart, as a batch's items arrive, so they are at different steps.
 const staggered = (work: (item: string) => Promise<unknown>) =>

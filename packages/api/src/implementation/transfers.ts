@@ -2,7 +2,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as MutableList from "effect/MutableList";
 import { lookupAccess, type Access } from "../access";
-import { DriveRefusal, type SafePath } from "../contracts/drive";
+import { DriveFailure, DriveRefusal, type SafePath } from "../contracts/drive";
 import type {
   CopyDepth,
   CopyOptions,
@@ -17,7 +17,7 @@ import { replaceContent } from "../file-versions";
 import { Homes } from "../homes";
 import { isWithinPath } from "../safe-path";
 import { authorize } from "./access";
-import { Drive, check, existing, io, list, resolve } from "./drive";
+import { Drive, check, existing, io, list, locate, resolve } from "./drive";
 import {
   TransferFiles,
   basename,
@@ -122,7 +122,21 @@ const publish = Effect.fn("Transfers.publish")(function* (
       path: target.relative,
       incoming: transfer.kind === "copy" ? transfer.staging : source.absolute,
       archivedBy: access.user.id,
-    });
+    }).pipe(
+      Effect.catchTags({
+        DriveFailure: (error) =>
+          transfer.kind === "move"
+            ? new DriveFailure({
+                operation: error.operation,
+                cause: files.moveError(
+                  error.cause,
+                  source.relative,
+                  target.relative,
+                ),
+              })
+            : error,
+      }),
+    );
     if (transfer.kind === "move")
       yield* io("clear merged file's records", () =>
         store.claimVacant(source.relative),
@@ -131,7 +145,7 @@ const publish = Effect.fn("Transfers.publish")(function* (
   }
   yield* trashUnlocked(store, access, target.relative, trashId);
   yield* publishVacant(store, transfer).pipe(
-    Effect.tapError(() => restoreUnlocked(store, access, trashId)),
+    Effect.tapError(() => restoreUnlocked(store, access, trashId, "undo")),
   );
   return "trashed" as const;
 });
@@ -187,13 +201,14 @@ export const moveUnlocked = Effect.fn("Transfers.moveUnlocked")(function* (
   existingDestination: ExistingDestination,
   trashId: string,
 ) {
-  const source = yield* resolve(sourcePath);
-  const target = yield* resolve(targetPath);
+  const source = yield* locate(sourcePath);
+  const target = yield* locate(targetPath);
   yield* mutable(source.relative);
   yield* mutable(target.relative);
   yield* Homes.requireNotReservedEffect(store, target.relative);
   yield* authorize(access, source.relative, "write");
   yield* authorize(access, target.relative, "write");
+  yield* resolve(target.relative);
   const item = yield* existing(source.relative);
   // external: A moved folder will inherit its destination's sharing for the whole subtree.
   if (item.stats.isDirectory())
@@ -238,8 +253,8 @@ export const move = Effect.fn("Transfers.move")(function* (
   options: TransferOptions = {},
 ) {
   const files = yield* TransferFiles;
-  const source = yield* resolve(sourcePath);
-  const target = yield* resolve(targetPath);
+  const source = yield* locate(sourcePath);
+  const target = yield* locate(targetPath);
   yield* authorize(access, source.relative, "write");
   yield* authorize(access, target.relative, "write");
   const trashId = yield* files.id;

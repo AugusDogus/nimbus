@@ -4,6 +4,7 @@ import type {
   LinkRemoval,
   PendingChange,
   TrashItem,
+  TrashReturn,
 } from "../drive-store";
 import { DriveFailure } from "../contracts/drive";
 import type { Recovery } from "../pending-changes";
@@ -12,7 +13,7 @@ import { io } from "./drive";
 type Change = { id: string; source: string; destination: string } & (
   | { kind: "move"; from: string; to: string }
   | { kind: "trash"; item: TrashItem }
-  | { kind: "restore"; trashId: string }
+  | { kind: "restore"; trashId: string; returning: TrashReturn }
 );
 
 type Journal = Pick<
@@ -29,6 +30,8 @@ type RelocationFiles = {
   readonly rename: (from: string, to: string) => Promise<void>;
   readonly partway: (cause: unknown) => Error;
   readonly moveError: (cause: unknown, from: string, to: string) => unknown;
+  readonly trashError: (cause: unknown, path: string) => unknown;
+  readonly restoreError: (cause: unknown) => unknown;
 };
 
 function steps(store: Journal, change: Change, files: RelocationFiles) {
@@ -78,10 +81,18 @@ const move = Effect.fn("Changes.move")(function* (
 const trash = Effect.fn("Changes.trash")(function* (
   store: Journal,
   item: TrashItem,
+  files: RelocationFiles,
   { rename, settle, partway }: Steps,
 ) {
   const removals = yield* io("detach sharing", () => store.addTrash(item));
   yield* rename.pipe(
+    Effect.mapError(
+      (error) =>
+        new DriveFailure({
+          operation: error.operation,
+          cause: files.trashError(error.cause, item.path),
+        }),
+    ),
     Effect.tapError(() =>
       io("undo trash record", () => store.restoreTrash(item.id, "undo")).pipe(
         Effect.andThen(settle),
@@ -94,15 +105,37 @@ const trash = Effect.fn("Changes.trash")(function* (
 
 const restore = Effect.fn("Changes.restore")(function* (
   store: Journal,
-  trashId: string,
+  { trashId, returning }: Extract<Change, { kind: "restore" }>,
+  files: RelocationFiles,
   { rename, reverse, settle }: Steps,
 ) {
-  yield* rename.pipe(Effect.tapError(() => settle));
+  yield* rename.pipe(
+    Effect.mapError(
+      (error) =>
+        new DriveFailure({
+          operation: error.operation,
+          cause: files.restoreError(error.cause),
+        }),
+    ),
+    Effect.tapError(() => settle),
+  );
   yield* io("restore sharing", () =>
-    store.restoreTrash(trashId, "restore"),
+    store.restoreTrash(trashId, returning),
   ).pipe(Effect.tapError(() => reverse.pipe(Effect.andThen(settle))));
   yield* settle;
 });
+
+function recordOf(change: Change) {
+  if (change.kind === "move")
+    return { kind: change.kind, from: change.from, to: change.to };
+  if (change.kind === "trash")
+    return { kind: change.kind, trashId: change.item.id };
+  // external: Recovery undoes an interrupted trash, links included, so undoing one is journaled as one.
+  return {
+    kind: change.returning === "undo" ? ("trash" as const) : change.kind,
+    trashId: change.trashId,
+  };
+}
 
 export const relocate = Effect.fn("Changes.relocate")(function* (
   store: Journal,
@@ -111,15 +144,8 @@ export const relocate = Effect.fn("Changes.relocate")(function* (
 ) {
   const { source, id } = change;
   const identity = yield* io("identify source", () => files.identity(source));
-  const record =
-    change.kind === "move"
-      ? { kind: change.kind, from: change.from, to: change.to }
-      : {
-          kind: change.kind,
-          trashId: change.kind === "trash" ? change.item.id : change.trashId,
-        };
   yield* io("journal relocation", () =>
-    store.addPendingChange({ id, identity, ...record }),
+    store.addPendingChange({ id, identity, ...recordOf(change) }),
   );
   const actions = steps(store, change, files);
   const none: readonly LinkRemoval[] = [];
@@ -127,8 +153,9 @@ export const relocate = Effect.fn("Changes.relocate")(function* (
     yield* move(store, change, files, actions);
     return none;
   }
-  if (change.kind === "trash") return yield* trash(store, change.item, actions);
-  yield* restore(store, change.trashId, actions);
+  if (change.kind === "trash")
+    return yield* trash(store, change.item, files, actions);
+  yield* restore(store, change, files, actions);
   return none;
 }, Effect.uninterruptible);
 

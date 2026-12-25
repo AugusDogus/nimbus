@@ -189,6 +189,13 @@ describe("content indexer", () => {
     expect(writer.paths()).toEqual(["Other.txt"]);
   });
 
+  it("reads a new file in a folder whose name starts with two dots", async () => {
+    await start();
+    put("..And Justice/lyrics.txt", "blackened");
+    indexer?.changed(path.join(root, "..And Justice/lyrics.txt"));
+    await until(() => find("blackened ").length === 1);
+  });
+
   it("follows a rename made outside Nimbus without reading the file again", async () => {
     put("Drafts/letter.docx", "Dear Sam");
     await start();

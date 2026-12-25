@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { getAccess } from "@nimbus/api/access";
 import { commitStagedFile, stageFile } from "@nimbus/api/file-content";
-import { copyItem, moveItem } from "@nimbus/api/file-operations";
+import { copyItem, moveItem, trashItem } from "@nimbus/api/file-operations";
 import { FileVersions } from "@nimbus/api/file-versions";
 import { createTestDriveStore } from "@nimbus/api/testing";
 import { cleanExpiredData } from "@/server/maintenance";
@@ -257,6 +257,53 @@ else
         expect(existsSync(path.join(root, folder, "outside.txt"))).toBe(false);
         expect(await memory.store.listPendingChanges()).toEqual([]);
         await rm(path.join(root, "outside.txt"));
+      });
+
+      test(`${folder}: deleting in the mount says why it cannot, and changes nothing`, async () => {
+        const relative = `${folder}/kept.txt`;
+        await writeFile(path.join(root, relative), "kept");
+        await expect(
+          trashItem(
+            memory.store,
+            await getAccess(memory.store, "user-1"),
+            relative,
+          ),
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message:
+            "“kept.txt” is on a different disk or share from Nimbus’s trash, so it cannot be moved to trash. Nothing was changed. Ask a server administrator to delete it on the server.",
+        });
+        expect(await readFile(path.join(root, relative), "utf8")).toBe("kept");
+        expect(await memory.store.listTrash(null)).toEqual([]);
+        expect(await memory.store.listPendingChanges()).toEqual([]);
+      });
+
+      test(`${folder}: moving over a file in the mount says why it cannot, and changes nothing`, async () => {
+        const relative = `${folder}/existing.txt`;
+        await writeFile(path.join(root, "incoming.txt"), "incoming");
+        await writeFile(path.join(root, relative), "existing");
+        await expect(
+          moveItem(
+            memory.store,
+            await getAccess(memory.store, "user-1"),
+            "incoming.txt",
+            relative,
+            { existing: "replace" },
+          ),
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: `“incoming.txt” is on a different disk or share from “${folder}”, so Nimbus cannot move it there in one step. Nothing was changed. Copy it there instead, then move the original to trash once you have checked the copy.`,
+        });
+        expect(await readFile(path.join(root, "incoming.txt"), "utf8")).toBe(
+          "incoming",
+        );
+        expect(await readFile(path.join(root, relative), "utf8")).toBe(
+          "existing",
+        );
+        expect(
+          await FileVersions.history(memory.store.versions, relative),
+        ).toEqual([]);
+        await rm(path.join(root, "incoming.txt"));
       });
 
       test(`${folder}: COPY into the mount works`, async () => {

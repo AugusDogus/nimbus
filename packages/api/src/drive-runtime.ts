@@ -19,6 +19,7 @@ export {
   io,
   check,
   existing,
+  locate,
   resolve,
   entry,
 } from "./implementation/drive";
@@ -26,14 +27,26 @@ export {
 const isDriveFailure = Schema.is(DriveFailure);
 const isVersionConflict = Schema.is(VersionConflict);
 
+// external: The conflict's own message names the absolute host path, so it stays in the cause.
+const changedMeanwhile = (cause: VersionConflict) =>
+  new TRPCError({
+    code: "CONFLICT",
+    message:
+      "This file changed on the server while it was being saved, so nothing was replaced. Try again.",
+    cause,
+  });
+
 export const driveError = (
   failure: DriveFailure | DriveRefusal | PathError | VersionConflict,
-) =>
-  isDriveFailure(failure)
-    ? failure.cause
-    : isVersionConflict(failure)
-      ? failure
-      : new TRPCError({ code: failure.code, message: failure.message });
+) => {
+  if (isDriveFailure(failure))
+    return isVersionConflict(failure.cause)
+      ? changedMeanwhile(failure.cause)
+      : failure.cause;
+  return isVersionConflict(failure)
+    ? changedMeanwhile(failure)
+    : new TRPCError({ code: failure.code, message: failure.message });
+};
 
 export const runDrive = <A>(
   program: Effect.Effect<

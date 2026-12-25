@@ -8,7 +8,7 @@ import { publishFileEvent } from "../file-events";
 import { withMutation } from "../file-mutations";
 import { isFsError } from "../safe-path";
 import { authorize } from "./access";
-import { Drive, check, existing, resolve } from "./drive";
+import { Drive, check, existing, locate, resolve } from "./drive";
 import { TransferFiles } from "./transfer-files";
 import { claim } from "./vacant-path";
 
@@ -75,7 +75,7 @@ export const create = Effect.fn("Folders.create")(function* (
   requested: string,
   name: string,
 ) {
-  const parent = yield* resolve(requested);
+  const parent = yield* locate(requested);
   const relative = joinPath(parent.relative, name);
   // external: WebDAV lock conflicts must not disclose unwritable paths.
   yield* authorize(access, relative, "write");

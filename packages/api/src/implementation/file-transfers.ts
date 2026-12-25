@@ -8,7 +8,7 @@ import { numberedName } from "../numbered-name";
 import { TransferCancel } from "../transfer-cancel";
 import { TransferReceipt } from "../transfer-receipt";
 import { authorize } from "./access";
-import { Drive, check, existing, resolve } from "./drive";
+import { check, existing, locate, resolve } from "./drive";
 import { joinPath, requireFolder } from "./folders";
 import { TransferFiles, basename, parentPath } from "./transfer-files";
 import { copy, move } from "./transfers";
@@ -20,7 +20,7 @@ export const rename = Effect.fn("Files.rename")(function* (
   requested: string,
   newName: string,
 ) {
-  const { relative } = yield* resolve(requested);
+  const { relative } = yield* locate(requested);
   return yield* move(
     store,
     access,
@@ -36,17 +36,11 @@ export const prepare = Effect.fn("Files.prepareTransfer")(function* (
   operation: Operation,
   input: TransferInput,
 ) {
-  const drive = yield* Drive;
   const moving = operation === "move";
-  const source = moving
-    ? yield* resolve(input.sourcePath)
-    : yield* drive.locate(input.sourcePath);
-  // external: COPY must authorize the source before resolving the destination or inspecting either path.
-  if (!moving) yield* authorize(access, source.relative, "read");
-  const destination = moving
-    ? yield* resolve(input.destinationPath)
-    : yield* drive.locate(input.destinationPath);
-  if (moving) yield* authorize(access, source.relative, "write");
+  const source = yield* locate(input.sourcePath);
+  // external: Authorize both paths before inspecting either, so a refusal says nothing about what is there.
+  yield* authorize(access, source.relative, moving ? "write" : "read");
+  const destination = yield* locate(input.destinationPath);
   yield* authorize(access, destination.relative, "write");
   const item = yield* existing(source.relative);
   yield* requireFolder(destination.relative);

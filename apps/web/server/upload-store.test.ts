@@ -51,6 +51,14 @@ test("publishing shares file data and staging cleanup preserves the destination"
   expect(await readFile(destination, "utf8")).toBe("original bytes");
 });
 
+test("a published location may start with two dots, but is never outside the drive", () => {
+  const located = (relative: string) =>
+    UploadStore.relativeLocation(path.join(root, relative));
+  expect(located("...And Justice/One.flac")).toBe("...And Justice/One.flac");
+  expect(located("../outside.txt")).toBeNull();
+  expect(located("..")).toBeNull();
+});
+
 test("publishing never overwrites a different existing file", async () => {
   await writeFile(path.join(store.directory, "upload"), "new upload");
   await writeFile(destination, "keep this file");

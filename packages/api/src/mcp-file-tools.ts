@@ -1,5 +1,5 @@
 import {
-  resolve,
+  locate,
   entry as entryAt,
   authorize,
   io,
@@ -62,7 +62,7 @@ const listFolder = defineEffectTool({
     ...pageOutput,
   }),
   *run({ caller }, input) {
-    const target = yield* resolve(input.path);
+    const target = yield* locate(input.path);
     const entries = FileListing.entries(
       yield* io("files.list", () =>
         caller.files.list({ path: target.relative, includeStats: true }),
@@ -94,7 +94,7 @@ const stat = defineEffectTool({
     canShare: z.boolean(),
   }),
   *run({ access, caller }, input) {
-    const target = yield* resolve(input.path);
+    const target = yield* locate(input.path);
     const current = yield* access();
     if (!current.canBrowse(target.relative))
       return yield* new DriveRefusal({
@@ -298,7 +298,7 @@ const downloadLink = defineEffectTool({
     type: z.enum(["file", "folder"]),
   }),
   *run({ access, context }, input) {
-    const target = yield* resolve(input.path);
+    const target = yield* locate(input.path);
     yield* authorize(yield* access(), target.relative, "read");
     const entry = yield* entryAt(target.relative);
     const link = yield* io("downloadLink", () =>
@@ -358,7 +358,7 @@ const uploadLink = defineEffectTool({
         message:
           "expectedEtag names one version of one file, so it cannot be combined with folder: true or onConflict. Nothing was created. Pass only one of them.",
       });
-    const target = yield* resolve(input.path);
+    const target = yield* locate(input.path);
     yield* authorize(yield* access(), target.relative, "write");
     const current = yield* entryOrNull(target.relative);
     if (input.folder) {
@@ -525,7 +525,7 @@ const writeText = defineEffectTool({
         code: "BAD_REQUEST",
         message: `The content is larger than ${MAX_TEXT_WRITE_BYTES / 1024 / 1024} MiB. Nothing was written. Upload it with get_upload_link instead.`,
       });
-    const target = yield* resolve(input.path);
+    const target = yield* locate(input.path);
     const name = fileNameSchema.safeParse(
       target.relative.split("/").pop() ?? "",
     );
@@ -766,7 +766,7 @@ const restoreVersion = defineEffectTool({
   input: z.object({ path: pathInput, versionId: z.uuid() }),
   output: z.object({ path: z.string() }),
   *run({ caller }, input) {
-    const target = yield* resolve(input.path);
+    const target = yield* locate(input.path);
     yield* io("versions.restore", () =>
       caller.versions.restore({
         path: target.relative,
@@ -822,7 +822,7 @@ const star = defineEffectTool({
   input: z.object({ path: pathInput, starred: z.boolean() }),
   output: z.object({ path: z.string(), starred: z.boolean() }),
   *run({ caller }, input) {
-    const target = yield* resolve(input.path);
+    const target = yield* locate(input.path);
     yield* io("catalog.bookmark", () =>
       caller.catalog.bookmark({
         path: target.relative,
