@@ -25,7 +25,17 @@ const make = Effect.fn("MediaIndexer.make")(function* (
   );
   yield* Effect.addFinalizer(() => Effect.sync(FileDetails.closeDecoders));
   const { db } = store;
-  const { enqueue, next, dequeue, found, cancel, forget } = queries;
+  const {
+    enqueue,
+    next,
+    dequeue,
+    found,
+    cancel,
+    forget,
+    unreadable,
+    markUnreadable,
+    forgetUnreadable,
+  } = queries;
   let warned = false;
   function failed(error: unknown) {
     if (
@@ -62,19 +72,16 @@ const make = Effect.fn("MediaIndexer.make")(function* (
             stopped,
             AbortSignal.timeout(15_000),
           ]);
-          const { details } = yield* FileDetailsEffects.read(
+          const read = yield* FileDetailsEffects.attempt(
             relative,
             file,
             signal,
           );
-          if (
-            !signal.aborted &&
-            details.kind !== "none" &&
-            (yield* unchanged(file))
-          )
-            yield* check("cache media details", () =>
-              store.put(relative, version, details),
-            );
+          if (signal.aborted || !(yield* unchanged(file))) return;
+          yield* check("cache media details", () => {
+            if (read === "unreadable") markUnreadable.run(relative, version);
+            else store.put(relative, version, read.details);
+          });
         }),
       root,
     );
@@ -110,7 +117,9 @@ const make = Effect.fn("MediaIndexer.make")(function* (
         return;
       try {
         found.run(relative);
-        if (store.has(relative, FileVersion.of(stats))) return;
+        const version = FileVersion.of(stats);
+        if (store.has(relative, version) || unreadable.get(relative, version))
+          return;
         enqueue.run(relative, live ? 0 : kind === "audio" ? 1 : 2);
         wake();
       } catch (error) {
@@ -122,6 +131,7 @@ const make = Effect.fn("MediaIndexer.make")(function* (
       try {
         cancel.run(relative, relative + "/", relative + "0");
         forget.run(relative, relative + "/", relative + "0");
+        forgetUnreadable.run(relative, relative + "/", relative + "0");
       } catch (error) {
         failed(error);
       }
@@ -161,6 +171,10 @@ function statements(store: MediaCache) {
   db.run(
     "CREATE TEMP TABLE missing (path TEXT PRIMARY KEY, version TEXT NOT NULL)",
   );
+  // Versions no reader can read, so later crawls leave them alone. Each start tries them again.
+  db.run(
+    "CREATE TEMP TABLE unreadable (path TEXT PRIMARY KEY, version TEXT NOT NULL)",
+  );
   const enqueue = db.query(`INSERT INTO pending VALUES (?, ?)
     ON CONFLICT(path) DO UPDATE SET priority = min(priority, excluded.priority)`);
   const next = db.query<{ path: string }, []>(
@@ -171,7 +185,24 @@ function statements(store: MediaCache) {
   const subtree = "path=? OR (path>=? AND path<?)";
   const forget = db.query(`DELETE FROM media WHERE ${subtree}`);
   const cancel = db.query(`DELETE FROM pending WHERE ${subtree}`);
-  return { enqueue, next, dequeue, found, cancel, forget };
+  const unreadable = db.query(
+    "SELECT 1 FROM unreadable WHERE path=? AND version=?",
+  );
+  const markUnreadable = db.query(
+    "INSERT OR REPLACE INTO unreadable VALUES (?, ?)",
+  );
+  const forgetUnreadable = db.query(`DELETE FROM unreadable WHERE ${subtree}`);
+  return {
+    enqueue,
+    next,
+    dequeue,
+    found,
+    cancel,
+    forget,
+    unreadable,
+    markUnreadable,
+    forgetUnreadable,
+  };
 }
 
 export type MediaIndexer = Effect.Success<ReturnType<typeof make>>;

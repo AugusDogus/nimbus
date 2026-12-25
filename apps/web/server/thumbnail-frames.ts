@@ -56,7 +56,8 @@ export type DecodeReply =
   | { type: "picture"; bytes: Uint8Array; size: Dimensions; source: Dimensions }
   /** libvips stopped at its own deadline. */
   | { type: "timeout"; message: string }
-  | { type: "failed"; message: string };
+  /** `undecodable` when the decoder says so of the image, not when the decoder itself failed. */
+  | { type: "failed"; message: string; undecodable?: true };
 
 const requestTypes = {
   path: 1,
@@ -325,7 +326,8 @@ export const ThumbnailFrames = {
     }
     const message = new TextDecoder().decode(payload);
     if (type === replyTypes.timeout) return { type: "timeout", message };
-    if (type === replyTypes.failed) return { type: "failed", message };
+    if (type === replyTypes.failed)
+      return { type: "failed", message, undecodable: true };
     return null;
   },
   /** Whether `reply` answers `request`: what it asked for, or why there is none. */
