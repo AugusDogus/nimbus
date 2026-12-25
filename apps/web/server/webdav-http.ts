@@ -156,7 +156,7 @@ export function parseLock(info: XmlElement, request: Request) {
         .map((node) =>
           typeof node === "string"
             ? escapeXml(node)
-            : serializeXml(node, DAV, ownerElement.lang),
+            : serializeXml(node, null, ownerElement.lang),
         )
         .join("")
     : "";

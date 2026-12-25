@@ -175,8 +175,14 @@ export function parsePropfind(
   return { ok: true, value: { kind: "prop", names: names(prop) } };
 }
 
-const sameName = (a: XmlName, b: XmlName) =>
-  a.namespace === b.namespace && a.local === b.local;
+/** A Map or Set key for a name. Unambiguous, as a local name cannot contain a newline. */
+const nameKey = ({ namespace, local }: XmlName) => `${namespace}\n${local}`;
+
+function append(byStatus: Map<number, string[]>, status: number, xml: string) {
+  const properties = byStatus.get(status);
+  if (properties) properties.push(xml);
+  else byStatus.set(status, [xml]);
+}
 
 /** One DAV:response element for a resource. */
 export function propfindResponse(
@@ -186,16 +192,17 @@ export function propfindResponse(
   context: PropfindContext,
 ) {
   const byStatus = new Map<number, string[]>();
-  const add = (status: number, xml: string) =>
-    byStatus.set(status, [...(byStatus.get(status) ?? []), xml]);
+  const add = (status: number, xml: string) => append(byStatus, status, xml);
   const live = (local: LiveName) => {
     const value = liveValue(entry, local, context);
     return value === null ? null : `<d:${local}>${value}</d:${local}>`;
   };
-  const deadXml = (name: XmlName) =>
-    dead.find((property) =>
-      sameName({ namespace: property.namespace, local: property.name }, name),
-    )?.xml;
+  const deadXml = new Map(
+    dead.map(({ namespace, name, xml }) => [
+      nameKey({ namespace, local: name }),
+      xml,
+    ]),
+  );
   if (request.kind === "propname") {
     for (const local of allpropNames)
       if (liveValue(entry, local, context) !== null) add(200, `<d:${local}/>`);
@@ -216,11 +223,12 @@ export function propfindResponse(
             })),
             ...request.include,
           ];
-    const seen: XmlName[] = [];
+    const seen = new Set<string>();
     for (const name of requested) {
-      if (seen.some((other) => sameName(other, name))) continue;
-      seen.push(name);
-      const xml = isLive(name) ? live(name.local) : deadXml(name);
+      const key = nameKey(name);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const xml = isLive(name) ? live(name.local) : deadXml.get(key);
       if (xml !== undefined && xml !== null) add(200, xml);
       // allprop omits live properties that do not apply, rather than reporting them missing.
       else if (request.kind === "prop" || !isLive(name))
@@ -305,34 +313,30 @@ export type PropertyPlan =
 export function planPropertyUpdate(
   updates: readonly PropertyUpdate[],
 ): PropertyPlan {
-  const failures = updates.map((update) =>
-    isLive(update.name)
+  // Instructions apply in document order, so the last one for each name wins.
+  const final = new Map<string, PropertyUpdate>();
+  /** The first failure of each name. */
+  const failures = new Map<string, number>();
+  for (const update of updates) {
+    const key = nameKey(update.name);
+    final.set(key, update);
+    const status = isLive(update.name)
       ? 403
       : update.kind === "set" &&
           Buffer.byteLength(update.property.xml) > maxPropertyBytes
         ? 507
-        : null,
-  );
-  const names: XmlName[] = [];
-  for (const update of updates)
-    if (!names.some((name) => sameName(name, update.name)))
-      names.push(update.name);
-  if (failures.some((status) => status !== null))
+        : null;
+    if (status !== null && !failures.has(key)) failures.set(key, status);
+  }
+  const names = [...final.values()].map((update) => update.name);
+  if (failures.size)
     return {
       kind: "reject",
       statuses: names.map((name) => ({
         name,
-        status:
-          failures.find(
-            (status, index) =>
-              status !== null && sameName(updates[index]?.name ?? name, name),
-          ) ?? 424,
+        status: failures.get(nameKey(name)) ?? 424,
       })),
     };
-  // Instructions apply in document order, so the last one for each name wins.
-  const final = new Map<string, PropertyUpdate>();
-  for (const update of updates)
-    final.set(`${update.name.namespace}\n${update.name.local}`, update);
   const set: DavProperty[] = [];
   const remove: DavPropertyName[] = [];
   for (const update of final.values())
@@ -352,7 +356,7 @@ export function proppatchResponse(
 ) {
   const byStatus = new Map<number, string[]>();
   for (const { name, status } of statuses)
-    byStatus.set(status, [...(byStatus.get(status) ?? []), emptyElement(name)]);
+    append(byStatus, status, emptyElement(name));
   const propstats = [...byStatus]
     .map(
       ([status, properties]) =>
