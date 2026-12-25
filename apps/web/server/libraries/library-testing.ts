@@ -10,15 +10,14 @@ import { LibraryThrottle } from "./library-throttle";
 export const testOrigin = "https://nimbus.example.test";
 
 /**
- * A library API context over a test drive: a fixed clock tests move with `advance`, and the
- * browser session `signIn` chooses, which the pairing page reads.
+ * A library API context over a test drive, with a fixed clock tests move with `advance`.
+ * `signIn` makes the browser session of an account, for the pairing page's calls.
  */
 export async function openLibraryTest() {
   const drive = await openTestDrive();
   LibraryThrottle.resetForTest();
   LibraryCatalog.resetForTest();
   let now = Date.UTC(2026, 10, 15, 12);
-  let session: BrowserSession | null = null;
   let run = 1;
   const ctx: LibraryContext = {
     db: drive.db,
@@ -27,7 +26,6 @@ export async function openLibraryTest() {
     secret: "test-secret-that-is-at-least-32-characters-long",
     now: () => now,
     run: () => `test-run-${run}`,
-    getSession: async () => session,
   };
   return {
     drive,
@@ -44,8 +42,7 @@ export async function openLibraryTest() {
       id: TestAccount,
       impersonatedBy: string | null = null,
     ): BrowserSession {
-      session = { userId: id, sessionId: `session-${id}`, impersonatedBy };
-      return session;
+      return { userId: id, sessionId: `session-${id}`, impersonatedBy };
     },
     async close() {
       LibraryCatalog.resetForTest();

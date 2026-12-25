@@ -524,7 +524,6 @@ export const DevicePairing = {
 
   startEffect,
   pollEffect,
-  redeem,
   start: (...args: Parameters<typeof startEffect>): ApiResult<PairStart> =>
     deviceResultSync(startEffect(...args)),
   poll: (...args: Parameters<typeof pollEffect>): ApiResult<PairPoll> =>

@@ -297,7 +297,6 @@ export const LibraryAccess = {
   target,
   scopeOf,
   openItem,
-  confined,
 
   /**
    * When library `libraryId`'s title or folders last changed, read synchronously, or null when

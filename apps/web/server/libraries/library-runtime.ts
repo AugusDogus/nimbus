@@ -1,11 +1,9 @@
 import type { DriveFailure } from "@nimbus/api/drive-runtime";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
-import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import { subscribeFileEvents } from "@nimbus/api/file-events";
 import { ServerRun } from "@nimbus/api/server-run";
-import { sessions } from "@/lib/auth";
 import { db } from "../db";
 import { reconcileIntervalMs } from "../search-protocol";
 import { driveStore } from "../services";
@@ -22,16 +20,6 @@ export function libraryRuntime(): LibraryContext {
     secret: process.env.BETTER_AUTH_SECRET ?? "",
     now: Date.now,
     run: () => ServerRun.current().id,
-    getSession: async (headers) => {
-      const session = await sessions.get(headers);
-      return session
-        ? {
-            userId: session.user.id,
-            sessionId: session.session.id,
-            impersonatedBy: session.session.impersonatedBy ?? null,
-          }
-        : null;
-    },
   };
 }
 
@@ -83,15 +71,3 @@ export const watchLibraryCatalogsEffect = Effect.fn("LibraryCatalog.watch")(
     );
   },
 );
-
-export function watchLibraryCatalogs() {
-  const fiber = Effect.runFork(
-    watchLibraryCatalogsEffect().pipe(
-      Effect.andThen(Effect.never),
-      Effect.scoped,
-    ),
-  );
-  return () => {
-    void Effect.runPromise(Fiber.interrupt(fiber));
-  };
-}
