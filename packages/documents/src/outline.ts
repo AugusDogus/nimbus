@@ -303,11 +303,41 @@ function odfBlocks(
           });
         break;
       }
+      // What change tracking keeps of deleted text.
+      case "text:tracked-changes":
+        break;
       default:
         odfBlocks(child, budget, blocks, level);
     }
   }
   return blocks;
+}
+
+/** A slide's title and what its shapes hold, in order, without speaker notes or comments. */
+function odpSlide(page: XmlElement, budget: Budget): Section {
+  const blocks: Block[] = [];
+  let title: string | null = null;
+  const visit = (node: XmlElement) => {
+    for (const child of node.children) {
+      if (budget.more) return;
+      if (typeof child === "string") continue;
+      if (
+        child.name === "presentation:notes" ||
+        child.name === "office:annotation"
+      )
+        continue;
+      if (child.name === "draw:g") visit(child);
+      else if (
+        child.name === "draw:frame" &&
+        child.attributes["presentation:class"] === "title" &&
+        title === null
+      )
+        title = clean(textOf(child));
+      else odfBlocks(child, budget, blocks);
+    }
+  };
+  visit(page);
+  return { title, blocks };
 }
 
 function odp(files: Record<string, Uint8Array>, budget: Budget): Section[] {
@@ -320,20 +350,7 @@ function odp(files: Record<string, Uint8Array>, budget: Budget): Section[] {
       budget.more = true;
       break;
     }
-    let title: string | null = null;
-    const blocks: Block[] = [];
-    for (const frame of XmlTree.findAll(page, "draw:frame")) {
-      if (budget.more) break;
-      if (
-        frame.attributes["presentation:class"] === "title" &&
-        title === null
-      ) {
-        title = clean(textOf(frame));
-        continue;
-      }
-      odfBlocks(frame, budget, blocks);
-    }
-    sections.push({ title, blocks });
+    sections.push(odpSlide(page, budget));
   }
   return sections;
 }
