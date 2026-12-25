@@ -574,10 +574,90 @@ describe("MCP upload links", () => {
       }),
     );
     await streaming;
+    capacity = { totalBytes: 10 * gib, availableBytes: gib + 1 };
     expect((await put(second.token, streamOf(["abc"]))).status).toBe(507);
     release();
     expect((await running).status).toBe(201);
     await expect(stat(drive.absolute("docs/second.bin"))).rejects.toThrow();
+  });
+
+  /** Starts an upload of `bytes` that stays open until `release`; resolves once they arrived. */
+  async function hold(name: string, bytes: number) {
+    const { token } = await link({
+      kind: "file",
+      path: `docs/${name}`,
+      rule: { kind: "refuse" },
+    });
+    const received = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    const response = put(
+      token,
+      streamOf(["x".repeat(bytes)], async () => {
+        received.resolve();
+        await held.promise;
+      }),
+    );
+    await received.promise;
+    return { response, release: held.resolve };
+  }
+
+  it("does not charge a running upload's bytes again once they are on the disk", async () => {
+    capacity = { totalBytes: 10 * gib, availableBytes: gib + 100 };
+    const running = await hold("first.bin", 60);
+    capacity = { totalBytes: 10 * gib, availableBytes: gib + 40 };
+    const send = async (name: string, bytes: number) => {
+      const { token } = await link({
+        kind: "file",
+        path: `docs/${name}`,
+        rule: { kind: "refuse" },
+      });
+      return (await put(token, streamOf(["x".repeat(bytes)]))).status;
+    };
+    expect(await send("fits.bin", 10)).toBe(201);
+    expect(await send("too-big.bin", 50)).toBe(507);
+    running.release();
+    expect((await running.response).status).toBe(201);
+  });
+
+  it("keeps charging a running upload for files that others saved since it started", async () => {
+    capacity = { totalBytes: 10 * gib, availableBytes: gib + 100 };
+    const first = await hold("first.bin", 10);
+    capacity = { totalBytes: 10 * gib, availableBytes: gib + 90 };
+    const second = await link({
+      kind: "file",
+      path: "docs/second.bin",
+      rule: { kind: "refuse" },
+    });
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    let sent = 0;
+    const running = put(
+      second.token,
+      new ReadableStream<Uint8Array>(
+        {
+          async pull(controller) {
+            if (sent++ === 0) {
+              controller.enqueue(new Uint8Array(10));
+              return;
+            }
+            started.resolve();
+            await resume.promise;
+            if (sent === 2) controller.enqueue(new Uint8Array(50));
+            else controller.close();
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+    );
+    await started.promise;
+    const third = await hold("third.bin", 40);
+    for (const { response, release } of [first, third]) {
+      release();
+      expect((await response).status).toBe(201);
+    }
+    // 90 bytes were spare when it started: 40 went to the third file and 60 would go to it.
+    resume.resolve();
+    expect((await running).status).toBe(507);
   });
 
   it("keeps its single use when saving fails after the file was replaced", async () => {

@@ -26,6 +26,8 @@ export type McpUploadContext = {
   capacity: (directory: string) => Promise<FilesystemCapacity | null>;
 };
 export { MAX_RUNNING_PER_LINK } from "../implementation/mcp-upload-claims";
+/** Free space above the floor, and the total bytes uploads had received just before it was read. */
+export type SpareReading = { spare: number; receivedBefore: number };
 /** How often, in received bytes, a running upload re-reads free space. */
 const capacityCheckBytes = 64 * 1024 * 1024;
 
@@ -44,16 +46,23 @@ async function landingFolder(absolute: string) {
 
 /**
  * Bytes that may still be written on the file's filesystem and the data root's, which holds
- * versions, keeping both floors free.
+ * versions, keeping both floors free. Bytes received before the reading are on the disk, so
+ * only those received after it count against it.
  */
-async function spareBytes(context: McpUploadContext, folder: string) {
-  return FilesystemCapacity.spareBytes(
+async function readSpare(
+  total: { bytes: number },
+  context: McpUploadContext,
+  folder: string,
+): Promise<SpareReading | null> {
+  const receivedBefore = total.bytes;
+  const spare = FilesystemCapacity.spareBytes(
     await Promise.all([
       context.capacity(getDataRoot()),
       context.capacity(folder),
     ]),
     FilesystemCapacity.minimumFreeBytes,
   );
+  return spare === null ? null : { spare, receivedBefore };
 }
 
 /** Why reading a request body stopped early, when it did. */
@@ -63,20 +72,20 @@ type BodyFailure =
   | { kind: "interrupted" };
 
 /**
- * `body`, read one chunk at a time as staging writes it. It fails once it passes the bytes
- * spare when it started, or when a periodic re-read finds the free-space floor reached (other
- * writers share the disk), and records why it failed, or that the client's body broke off.
+ * `body`, read one chunk at a time as staging writes it. It fails once the bytes every upload
+ * received since free space was last read pass what was spare then. Free space is read again
+ * periodically, as other writers share the disk. It records why it failed, or that the
+ * client's body broke off.
  */
 function receive(
-  pending: { bytes: number },
+  total: { bytes: number },
   body: ReadableStream<Uint8Array>,
-  budget: { spare: number; reserved: number } | null,
-  reread: () => Promise<number | null>,
+  budget: { reading: SpareReading; reserved: number } | null,
+  reread: () => Promise<SpareReading | null>,
 ) {
-  const state: { failure: BodyFailure; received: number } = {
-    failure: { kind: "none" },
-    received: 0,
-  };
+  const state: { failure: BodyFailure } = { failure: { kind: "none" } };
+  let received = 0;
+  let reading = budget?.reading ?? null;
   const reader = body.getReader();
   let nextCheck = capacityCheckBytes;
   const stream = new ReadableStream<Uint8Array>(
@@ -93,14 +102,18 @@ function receive(
           controller.close();
           return;
         }
-        state.received += chunk.value.byteLength;
-        pending.bytes += chunk.value.byteLength;
-        if (budget !== null && state.received >= nextCheck) {
-          nextCheck = state.received + capacityCheckBytes;
-          const now = await reread();
-          if (now !== null && now < 0) state.failure = { kind: "floor" };
+        received += chunk.value.byteLength;
+        if (budget !== null && received >= nextCheck) {
+          nextCheck = received + capacityCheckBytes;
+          reading = (await reread()) ?? reading;
         }
-        if (budget !== null && pending.bytes + budget.reserved > budget.spare)
+        // Counted after the re-read: this chunk is not on the disk yet.
+        total.bytes += chunk.value.byteLength;
+        if (
+          budget !== null &&
+          reading !== null &&
+          total.bytes - reading.receivedBefore + budget.reserved > reading.spare
+        )
           state.failure = { kind: "floor" };
         if (state.failure.kind === "floor") {
           await reader.cancel().catch(() => undefined);
@@ -140,30 +153,22 @@ async function holds(
 }
 
 function makeUploads() {
-  const pending = { bytes: 0 };
+  // Every byte received since the server started. It never decreases, so readings stay comparable.
+  const total = { bytes: 0 };
   const withClaim = makeAdmission();
   return (context: McpUploadContext) =>
     Layer.succeed(McpUploads, {
       context,
       withClaim,
-      pending: () => pending.bytes,
-      receive: (body, budget, folder) => {
-        const transfer = receive(pending, body, budget, () =>
-          spareBytes(context, folder),
-        );
-        return {
-          ...transfer,
-          finish: () => {
-            pending.bytes -= transfer.state.received;
-          },
-        };
-      },
+      received: () => total.bytes,
+      receive: (body, budget, folder) =>
+        receive(total, body, budget, () => readSpare(total, context, folder)),
       landingFolder: (absolute) =>
         io("locate upload filesystem", () => landingFolder(absolute)),
       versionNeedsCopy: (folder) =>
         io("compare upload filesystems", () => versionNeedsCopy(folder)),
       spare: (folder) =>
-        io("read upload capacity", () => spareBytes(context, folder)),
+        io("read upload capacity", () => readSpare(total, context, folder)),
       stat: (file) => io("identify staged upload", () => stat(file)),
       holds: (relative, incoming) =>
         Effect.promise(() => holds(relative, incoming)),
