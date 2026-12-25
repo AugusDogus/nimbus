@@ -79,7 +79,7 @@ export const purgeAuditEventsEffect = Effect.fn("AuditLog.purge")(function* (
           db
             .delete(auditEvents)
             .where(
-              sql`${auditEvents.id} IN (SELECT ${auditEvents.id} FROM ${auditEvents} WHERE ${auditEvents.at} < ${cutoff} ORDER BY ${auditEvents.id} LIMIT ${limit})`,
+              sql`${auditEvents.id} IN (SELECT ${auditEvents.id} FROM ${auditEvents} WHERE ${auditEvents.at} < ${cutoff} ORDER BY ${auditEvents.at} LIMIT ${limit})`,
             )
             .returning({ id: auditEvents.id })
             .all().length,
