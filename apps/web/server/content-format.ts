@@ -81,6 +81,12 @@ function of(name: string): ContentFormat | null {
   }
 }
 
+/** Whether files of both formats are read the same way, so text read as one stands for the other. */
+const same = (a: ContentFormat | null, b: ContentFormat | null) =>
+  a?.reader === b?.reader &&
+  (a && "format" in a ? a.format : null) ===
+    (b && "format" in b ? b.format : null);
+
 /**
  * Order of the first crawl: text first, then office documents, spreadsheets and PDFs, so most
  * files become searchable early and the slow ones come last; smaller first within each.
@@ -93,4 +99,4 @@ export const READER_ORDER: Record<ContentFormat["reader"], number> = {
   pdf: 4,
 };
 
-export const ContentFormat = { of } as const;
+export const ContentFormat = { of, same } as const;

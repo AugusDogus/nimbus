@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
+  chmodSync,
   closeSync,
   mkdirSync,
   mkdtempSync,
@@ -200,6 +201,85 @@ describe("content indexer", () => {
     expect(writer.paths()).toEqual(["Sent/letter.docx"]);
     expect(extracted).toEqual([]);
     expect(find("sam ")).toEqual(["Sent/letter.docx"]);
+  });
+
+  it.each(["watcher", "Nimbus"])(
+    "reads a file again when a rename by %s changes how it is read",
+    async (by) => {
+      put("x.txt", "%PDF-1.7 abc");
+      await start();
+      expect(writer.get("x.txt")).toMatchObject({ state: "text" });
+      renameSync(path.join(root, "x.txt"), path.join(root, "x.pdf"));
+      if (by === "Nimbus") indexer?.relocated("x.txt", "x.pdf");
+      else {
+        indexer?.changed(path.join(root, "x.txt"));
+        indexer?.changed(path.join(root, "x.pdf"));
+      }
+      await until(() => writer.get("x.pdf")?.state === "damaged");
+      expect(extracted).toHaveLength(1);
+      expect(writer.paths()).toEqual(["x.pdf"]);
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    "keeps an unreadable folder's files while applying other changes",
+    async () => {
+      put("b.txt", "gone soon");
+      put("priv/a.txt", "kept words");
+      const failures: unknown[] = [];
+      const crawled = Promise.withResolvers<CrawlReport>();
+      indexer = createContentIndexer({
+        root,
+        writer,
+        extractors,
+        settleMs: 20,
+        flushMs: 10,
+        report: crawled.resolve,
+        failed: (error) => failures.push(error),
+      });
+      indexer.start();
+      await crawled.promise;
+      chmodSync(path.join(root, "priv"), 0);
+      try {
+        rmSync(path.join(root, "b.txt"));
+        put("new.txt", "fresh words");
+        for (const name of ["priv/a.txt", "b.txt", "new.txt"])
+          indexer.changed(path.join(root, name));
+        await until(() => writer.paths().includes("new.txt"));
+        await until(() => !writer.paths().includes("b.txt"));
+        expect(writer.paths()).toEqual(["new.txt", "priv/a.txt"]);
+        expect(failures).toMatchObject([{ code: "EACCES" }]);
+      } finally {
+        chmodSync(path.join(root, "priv"), 0o700);
+      }
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    "keeps the words of an unreadable folder's files at a disk check",
+    async () => {
+      put("b.txt", "gone soon");
+      put("priv/a.txt", "kept words");
+      await start();
+      await indexer?.stop();
+      chmodSync(path.join(root, "priv"), 0);
+      try {
+        rmSync(path.join(root, "b.txt"));
+        expect(await start()).toMatchObject({ removed: 1 });
+        expect(writer.paths()).toEqual(["priv/a.txt"]);
+      } finally {
+        chmodSync(path.join(root, "priv"), 0o700);
+      }
+    },
+  );
+
+  it("follows changes to top-level names that begin with two dots", async () => {
+    put("..draft.txt", "old");
+    await start();
+    put("..draft.txt", "rewritten");
+    indexer?.changed(path.join(root, "..draft.txt"));
+    await until(() => find("rewritten ").length === 1);
+    expect(find("rewritten ")).toEqual(["..draft.txt"]);
   });
 
   it("moves rows for a move Nimbus made, reading nothing", async () => {

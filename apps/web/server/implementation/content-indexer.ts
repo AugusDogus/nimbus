@@ -7,9 +7,10 @@ import {
 } from "@nimbus/api/content-index";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import {
-  type ContentFormat,
+  ContentFormat,
   EXTRACTOR_VERSION,
   READER_ORDER,
   SIZE_CAPS,
@@ -67,6 +68,10 @@ export const make = Effect.fn("ContentIndexer.make")(function* ({
     for (const relative of incoming) changes.set(relative, due);
     incoming.clear();
     control.nudge();
+  }
+  function queue(relative: string) {
+    if (incoming.size === 0) queueMicrotask(settle);
+    incoming.add(relative);
   }
   let crawlWanted = true;
   let batch: ContentWrite[] = [];
@@ -132,6 +137,7 @@ export const make = Effect.fn("ContentIndexer.make")(function* ({
       );
       for (const before of candidates) {
         if (!current(before, stats)) continue;
+        if (!ContentFormat.same(files.format(before.path), format)) continue;
         const named = yield* listed(before.path);
         if (named?.dev === stats.dev && named.ino === stats.ino) continue;
         yield* Loop.operation(() => {
@@ -178,7 +184,12 @@ export const make = Effect.fn("ContentIndexer.make")(function* ({
   const applyChange = Effect.fn("ContentIndexer.applyChange")(function* (
     relative: string,
   ) {
-    const stats = yield* files.stat(relative);
+    const checked = yield* Effect.result(files.stat(relative));
+    if (Result.isFailure(checked)) {
+      failed(checked.failure.cause);
+      return "there";
+    }
+    const stats = checked.success;
     if (stats === null || stats.isSymbolicLink()) return "gone";
     if (stats.isFile()) {
       media?.discover(relative, stats, true);
@@ -247,10 +258,14 @@ export const make = Effect.fn("ContentIndexer.make")(function* ({
     const paths = yield* Loop.operation(writer.paths);
     for (const indexed of paths) {
       if (seen.has(indexed)) continue;
-      const stats = yield* listed(indexed);
-      if (control.stopped()) return;
-      if (!stats?.isFile() || files.format(indexed) === null)
+      if (files.format(indexed) === null) {
         missing.push(indexed);
+        continue;
+      }
+      const checked = yield* Effect.result(files.stat(indexed));
+      if (control.stopped()) return;
+      const unreadable = Result.isFailure(checked);
+      if (!unreadable && !checked.success?.isFile()) missing.push(indexed);
     }
     yield* Loop.operation(() => {
       flush();
@@ -307,11 +322,18 @@ export const make = Effect.fn("ContentIndexer.make")(function* ({
     changed(file: string) {
       const relative = files.relative(file);
       if (relative === null) return;
-      if (incoming.size === 0) queueMicrotask(settle);
-      incoming.add(relative);
+      queue(relative);
     },
     relocated(from: string, to: string) {
       flush();
+      const readAnotherWay =
+        writer.get(from) !== null &&
+        !ContentFormat.same(files.format(from), files.format(to));
+      if (readAnotherWay) {
+        writer.remove([from, to]);
+        queue(to);
+        return;
+      }
       writer.relocate(from, to);
     },
     rescan() {
