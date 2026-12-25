@@ -36,6 +36,8 @@ export type KeyContext = {
   count: number;
   /** Entries per visual row: 1 in list view. */
   columns: number;
+  /** The entry above (-1) or below (1) another in the layout (see `EntryLayout.vertical`). */
+  vertical: (index: number, direction: 1 | -1) => number;
   /** Entries per viewport, for PageUp and PageDown. */
   pageSize: number;
   isMac: boolean;
@@ -69,7 +71,7 @@ const clamp = (value: number, count: number) =>
 
 function target(
   key: string,
-  { index, count, columns, pageSize }: KeyContext,
+  { index, count, columns, vertical, pageSize }: KeyContext,
 ): number | null {
   if (index < 0)
     return ["ArrowDown", "ArrowRight", "Home", "PageDown"].includes(key)
@@ -79,9 +81,9 @@ function target(
         : null;
   switch (key) {
     case "ArrowDown":
-      return clamp(index + columns, count);
+      return vertical(index, 1);
     case "ArrowUp":
-      return clamp(index - columns, count);
+      return vertical(index, -1);
     case "ArrowRight":
       return columns > 1 ? clamp(index + 1, count) : null;
     case "ArrowLeft":

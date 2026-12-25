@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { commandFor, typeaheadMatch, type KeyInput } from "./entry-keys";
+import { EntryLayout } from "./entry-layout";
 
 const key = (value: string, modifiers: Partial<KeyInput> = {}): KeyInput => ({
   key: value,
@@ -11,15 +12,26 @@ const key = (value: string, modifiers: Partial<KeyInput> = {}): KeyInput => ({
   isComposing: false,
   ...modifiers,
 });
+/** The rows of ten entries in one run, `columns` to a row. */
+const rows = (columns: number) => {
+  const layout = EntryLayout.build(
+    [{ title: "", entries: Array.from({ length: 10 }, (_, index) => index) }],
+    "grid",
+    { columns, height: 120 },
+  );
+  return (index: number, direction: 1 | -1) =>
+    EntryLayout.vertical(layout, index, direction);
+};
 const list = {
   index: 4,
   count: 10,
   columns: 1,
+  vertical: rows(1),
   pageSize: 5,
   isMac: false,
   split: "none",
 } as const;
-const grid = { ...list, columns: 3, pageSize: 9 };
+const grid = { ...list, columns: 3, vertical: rows(3), pageSize: 9 };
 
 describe("file browser keys", () => {
   it("moves in a list and by visual rows in a grid", () => {
@@ -68,6 +80,17 @@ describe("file browser keys", () => {
       type: "move",
       index: 0,
       mode: "select",
+    });
+  });
+
+  it("takes the entry above or below from the layout, whose rows can be short", () => {
+    const vertical = (index: number, direction: 1 | -1) =>
+      index + direction * 2;
+    expect(commandFor(key("ArrowDown"), { ...grid, vertical })).toMatchObject({
+      index: 6,
+    });
+    expect(commandFor(key("ArrowUp"), { ...grid, vertical })).toMatchObject({
+      index: 2,
     });
   });
 

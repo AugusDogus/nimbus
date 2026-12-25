@@ -342,6 +342,8 @@ export function EntriesView({
         pageSize: virtual.rowsPerPage() * layout.columns,
         isMac: Device.isMac(),
         split:
+        vertical: (index, direction) =>
+          EntryLayout.vertical(layout, index, direction),
           split.kind === "none"
             ? "none"
             : split.kind === "open" && split.focusOther
