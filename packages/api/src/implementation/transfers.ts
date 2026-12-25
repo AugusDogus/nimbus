@@ -17,7 +17,7 @@ import { replaceContent } from "../file-versions";
 import { Homes } from "../homes";
 import { isWithinPath } from "../safe-path";
 import { authorize } from "./access";
-import { Drive, check, existing, io, list, resolve } from "./drive";
+import { Drive, check, existing, io, list, locate, resolve } from "./drive";
 import {
   TransferFiles,
   basename,
@@ -187,13 +187,14 @@ export const moveUnlocked = Effect.fn("Transfers.moveUnlocked")(function* (
   existingDestination: ExistingDestination,
   trashId: string,
 ) {
-  const source = yield* resolve(sourcePath);
-  const target = yield* resolve(targetPath);
+  const source = yield* locate(sourcePath);
+  const target = yield* locate(targetPath);
   yield* mutable(source.relative);
   yield* mutable(target.relative);
   yield* Homes.requireNotReservedEffect(store, target.relative);
   yield* authorize(access, source.relative, "write");
   yield* authorize(access, target.relative, "write");
+  yield* resolve(target.relative);
   const item = yield* existing(source.relative);
   // external: A moved folder will inherit its destination's sharing for the whole subtree.
   if (item.stats.isDirectory())
@@ -238,8 +239,8 @@ export const move = Effect.fn("Transfers.move")(function* (
   options: TransferOptions = {},
 ) {
   const files = yield* TransferFiles;
-  const source = yield* resolve(sourcePath);
-  const target = yield* resolve(targetPath);
+  const source = yield* locate(sourcePath);
+  const target = yield* locate(targetPath);
   yield* authorize(access, source.relative, "write");
   yield* authorize(access, target.relative, "write");
   const trashId = yield* files.id;

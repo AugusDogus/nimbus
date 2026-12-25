@@ -31,7 +31,7 @@ export const safePath = (requested: string) =>
   runDrive(Drive.resolve(requested));
 
 export const lexicalPath = (requested: string) =>
-  Drive.Drive.use((drive) => drive.locate(requested)).pipe(
+  Drive.locate(requested).pipe(
     Effect.provide(driveLayer),
     Effect.mapError(driveError),
     Effect.runSync,

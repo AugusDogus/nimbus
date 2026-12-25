@@ -19,6 +19,7 @@ export {
   io,
   check,
   existing,
+  locate,
   resolve,
   entry,
 } from "./implementation/drive";

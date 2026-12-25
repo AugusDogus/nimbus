@@ -22,7 +22,7 @@ import { Homes } from "../homes";
 import { LinkTargets } from "../link-targets";
 import { PendingChanges } from "../pending-changes";
 import { authorize } from "./access";
-import { Drive, check, existing, io, resolve } from "./drive";
+import { Drive, check, existing, io, locate, resolve } from "./drive";
 import {
   TransferFiles,
   claim,
@@ -90,7 +90,7 @@ export const trashUnlocked = Effect.fn("Trash.trashUnlocked")(function* (
 ) {
   const drive = yield* Drive;
   const files = yield* TransferFiles;
-  const target = yield* resolve(requested);
+  const target = yield* locate(requested);
   yield* mutable(target.relative);
   yield* authorize(access, target.relative, "write");
   const source = yield* existing(target.relative);
@@ -235,7 +235,7 @@ export const trash = Effect.fn("Trash.trash")(function* (
   lockTokens?: MutationCredentials["lockTokens"],
 ) {
   const files = yield* TransferFiles;
-  const target = yield* resolve(requested);
+  const target = yield* locate(requested);
   yield* authorize(access, target.relative, "write");
   const id = yield* files.id;
   return yield* withMutation(

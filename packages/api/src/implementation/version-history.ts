@@ -9,7 +9,7 @@ import { publishFileEvent } from "../file-events";
 import { withMutation } from "../file-mutations";
 import { FileVersions } from "../file-versions";
 import { authorize } from "./access";
-import { check, Drive, io, resolve } from "./drive";
+import { check, Drive, io, locate } from "./drive";
 import { readableFile, requireFile } from "./versions";
 
 export const history = Effect.fn("VersionHistory.list")(function* (
@@ -79,7 +79,7 @@ export const restore = Effect.fn("VersionHistory.restore")(function* (
   requested: string,
   id: string,
 ) {
-  const { relative } = yield* resolve(requested);
+  const { relative } = yield* locate(requested);
   yield* authorize(access, relative, "write");
   const userId = access.user.id;
   return yield* withMutation(

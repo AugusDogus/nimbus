@@ -63,34 +63,26 @@ it.effect(
     }),
 );
 
-it.effect("resolves both move paths before checking write permission", () =>
+it.effect("refuses an unauthorized move without inspecting either path", () =>
   Effect.gen(function* () {
-    const checked: string[] = [];
-    const refused = yield* prepare(
-      {
-        can: (path, permission) => {
-          checked.push(`${permission} ${path}`);
-          return false;
+    for (const [writable, expected] of [
+      [[], ["write source"]],
+      [["source"], ["write source", "write private"]],
+    ] as const) {
+      const checked: string[] = [];
+      const refused = yield* prepare(
+        {
+          can: (path, permission) => {
+            checked.push(`${permission} ${path}`);
+            return writable.some((allowed) => allowed === path);
+          },
         },
-      },
-      "move",
-      { sourcePath: "./source", destinationPath: "./private" },
-    ).pipe(
-      Effect.provideService(Drive, {
-        ...drive,
-        stat: (path) => {
-          checked.push(path);
-          return Effect.succeed(null);
-        },
-      }),
-      Effect.flip,
-    );
-    expect(refused).toMatchObject({ code: "FORBIDDEN" });
-    expect(checked).toEqual([
-      "/drive/source",
-      "/drive/private",
-      "write source",
-    ]);
+        "move",
+        { sourcePath: "./source", destinationPath: "./private" },
+      ).pipe(Effect.provideService(Drive, drive), Effect.flip);
+      expect(refused).toMatchObject({ code: "FORBIDDEN" });
+      expect(checked).toEqual(expected);
+    }
   }),
 );
 

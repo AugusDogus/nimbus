@@ -1,4 +1,4 @@
-import { resolve, io, DriveRefusal } from "./drive-runtime";
+import { locate, io, DriveRefusal } from "./drive-runtime";
 import * as Effect from "effect/Effect";
 import { z } from "zod";
 
@@ -203,7 +203,7 @@ const listPermissions = defineEffectTool({
   input: z.object({ path: pathInput }),
   output: z.object({ path: z.string(), grants: z.array(grantOutput) }),
   *run({ caller }, input) {
-    const target = yield* resolve(input.path);
+    const target = yield* locate(input.path);
     const grants = yield* io("access.permissions", () =>
       caller.access.permissions({ path: target.relative }),
     );
@@ -265,7 +265,7 @@ const grantPermission = defineEffectTool({
   }),
   output: z.object({ path: z.string(), permission: permissionSchema }),
   *run({ caller }, input) {
-    const target = yield* resolve(input.path);
+    const target = yield* locate(input.path);
     let id: string | undefined;
     if (input.subject.type === "user") {
       const email = input.subject.email.toLowerCase();

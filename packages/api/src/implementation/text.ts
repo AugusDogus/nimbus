@@ -9,7 +9,7 @@ import {
   type TextRead,
 } from "../contracts/drive";
 import { authorize } from "./access";
-import { check, io, resolve } from "./drive";
+import { check, io, locate, resolve } from "./drive";
 
 export const fileTag = (entry: Pick<FileEntry, "mtime" | "size">) =>
   `"${entry.mtime}-${entry.size}"`;
@@ -50,8 +50,9 @@ export const read = Effect.fn("Drive.readText")(function* (
   requested: string,
   range: { offset: number; maxBytes: number },
 ) {
-  const target = yield* resolve(requested);
-  yield* authorize(access, target.relative, "read");
+  const located = yield* locate(requested);
+  yield* authorize(access, located.relative, "read");
+  const target = yield* resolve(located.relative);
   return yield* Effect.acquireUseRelease(
     io("open drive file", () => open(target.absolute)),
     (opened) => readRange(opened, target.relative, range),

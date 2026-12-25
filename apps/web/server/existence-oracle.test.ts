@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, symlink } from "node:fs/promises";
+import { readFileText } from "@nimbus/api/file-content";
 import { copyItem } from "@nimbus/api/file-operations";
 import { lockFile } from "@nimbus/api/file-mutations";
 import { readableFile } from "@nimbus/api/versions-router";
@@ -99,6 +100,48 @@ describe("paths the caller cannot read", () => {
       await refusals((path) => drive.caller("carol").versions.list({ path })),
     ).toHaveLength(1);
     expect(await refusals((path) => readableFile(carol, path))).toHaveLength(1);
+  });
+
+  test("changes, sharing and bookmarks refuse every probe with one message, symbolic links included", async () => {
+    const carol = drive.caller("carol");
+    const attempts: Record<string, (path: string) => Promise<unknown>> = {
+      restoreVersion: (path) =>
+        carol.versions.restore({ path, id: crypto.randomUUID() }),
+      createFolder: (path) => carol.files.createFolder({ path, name: "new" }),
+      delete: (path) => carol.files.delete({ path }),
+      rename: (path) => carol.files.rename({ path, newName: "renamed" }),
+      moveFrom: (sourcePath) =>
+        carol.files.move({ sourcePath, destinationPath: "carol" }),
+      moveInto: (destinationPath) =>
+        carol.files.move({ sourcePath: "carol/own.txt", destinationPath }),
+      grant: (path) =>
+        carol.access.grant({
+          path,
+          subject: { type: "user", id: "bob" },
+          permission: "read",
+        }),
+      bookmark: (path) => carol.catalog.bookmark({ path }),
+      readText: async (path) =>
+        readFileText(await drive.access("carol"), path, {
+          offset: 0,
+          maxBytes: 10,
+        }),
+    };
+    for (const [name, attempt] of Object.entries(attempts)) {
+      const seen = await refusals(attempt);
+      expect({ name, distinct: seen.length }).toEqual({ name, distinct: 1 });
+      expect(seen[0]).toStartWith("FORBIDDEN");
+      expect(seen[0]).not.toContain("symbolic link");
+    }
+    expect(
+      await refusals((path) => carol.access.capabilities({ path })),
+    ).toEqual(["allowed"]);
+    // Someone with access still learns why the path cannot be used.
+    await expect(
+      drive
+        .caller("owner")
+        .files.createFolder({ path: "private/link", name: "new" }),
+    ).rejects.toThrow("symbolic link");
   });
 
   test("version history and version downloads refuse without telling files from folders", async () => {
