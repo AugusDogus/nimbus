@@ -38,9 +38,10 @@ const source = (input: ImageInput) =>
 
 async function answer(request: DecodeRequest): Promise<DecodeReply> {
   if (request.type === "header") {
+    // No pixels are decoded, so an image of any size may say what it is.
     const { width, height, orientation, exif } = await sharp(
       source(request.input),
-      options,
+      { ...options, limitInputPixels: false },
     ).metadata();
     return {
       type: "header",

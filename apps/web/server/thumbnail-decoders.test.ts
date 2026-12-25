@@ -96,6 +96,18 @@ describe.skipIf(!prlimit)("ThumbnailDecoders (requires prlimit)", () => {
     });
   });
 
+  test("reads the header of an image with more pixels than it may decode", async () => {
+    const decoders = pool({ maxInputPixels: 1000 });
+    const input = { type: "path", path: photo } as const;
+    expect(
+      await decoders.decode({ type: "header", input }, signal()),
+    ).toMatchObject({ type: "header", header: { width: 1200, height: 600 } });
+    expect(await decoders.decode(input, signal())).toMatchObject({
+      type: "failed",
+      message: pixelLimit,
+    });
+  });
+
   test("a truncated image fails as a value, and the next job still succeeds", async () => {
     const decoders = pool({ size: 1 });
     const whole = await Bun.file(photo).bytes();
