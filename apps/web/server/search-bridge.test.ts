@@ -288,7 +288,10 @@ describe("unreadable folders", () => {
 });
 
 describe("searches inside files", () => {
-  const query = { words: ["deposit"], prefix: false };
+  const query = {
+    words: [{ folded: "deposit", typed: "deposit" }],
+    prefix: false,
+  };
   const contentRequest = {
     query,
     text: "deposit",
@@ -312,6 +315,7 @@ describe("searches inside files", () => {
       hits: [{ id: 1, path: "a.txt", match: { type: "words" as const } }],
       total: 1,
       complete: true,
+      ranking: "words" as const,
     };
     worker?.answer({ type: "content", id: sent.id, answer });
     expect(await found).toEqual(answer);
@@ -357,7 +361,10 @@ describe("search worker", () => {
       return reply.promise;
     };
     const contentRequest = {
-      query: { words: ["deposit"], prefix: false },
+      query: {
+        words: [{ folded: "deposit", typed: "deposit" }],
+        prefix: false,
+      },
       text: "deposit",
       filter: { root: "", scope: { type: "all" as const } },
       limit: 10,
@@ -381,7 +388,7 @@ describe("search worker", () => {
       ).toEqual({
         type: "content",
         id: 1,
-        answer: { hits: [], total: 0, complete: false },
+        answer: { hits: [], total: 0, complete: false, ranking: "words" },
       });
       const writer = ContentIndex.openWriter(contentIndex);
       writer.write([
@@ -495,7 +502,13 @@ describe.skipIf(extension === null || model === null)(
         worker.postMessage(message);
         return reply.promise;
       };
-      const query = { words: ["dog", "food"], prefix: false };
+      const query = {
+        words: [
+          { folded: "dog", typed: "dog" },
+          { folded: "food", typed: "food" },
+        ],
+        prefix: false,
+      };
       const request = {
         query,
         text: "dog food",
@@ -545,6 +558,7 @@ describe.skipIf(extension === null || model === null)(
           ],
           total: 2,
           complete: true,
+          ranking: "fused",
         });
         expect(
           await ask({

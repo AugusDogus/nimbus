@@ -4,9 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { ContentIndex, type ContentIndexWriter } from "./content-index";
 import {
+  ContentSearch,
   provideContentSearch,
   type ContentSearchService,
 } from "./content-search";
+import { ContentQuery } from "./content-query";
 import { ContentVectors, type ContentVectorsWriter } from "./content-vectors";
 import { SemanticAssets } from "./semantic-assets";
 import { appRouter } from "./routers";
@@ -121,7 +123,13 @@ describe("catalog.searchText", () => {
         query: "deposit ",
         path: "Private",
       }),
-    ).toEqual({ entries: [], total: 0, more: false, complete: true });
+    ).toEqual({
+      entries: [],
+      total: 0,
+      more: false,
+      complete: true,
+      ranking: "words",
+    });
   });
 
   it("pages by offset", async () => {
@@ -141,6 +149,49 @@ describe("catalog.searchText", () => {
       new Set([...first.entries, ...second.entries].map((entry) => entry.path))
         .size,
     ).toBe(3);
+  });
+
+  it("keeps the first page's ranking on later pages when the meaning comes late", async () => {
+    await indexed("Shared/Lease.txt", "Rent is due monthly.");
+    const lease = writer.get("Shared/Lease.txt");
+    const query = ContentQuery.parse("deposit ");
+    const reader = ContentIndex.openReader(database);
+    if (!lease || !query || !reader) throw new Error("No file, query or index");
+    // Found by meaning alone, and first in its list.
+    const meaning = {
+      vector: new Float32Array([1]),
+      vectors: {
+        nearest: () => [
+          { doc: lease.id, path: lease.path, start: 0, end: 4, similarity: 1 },
+        ],
+        close: () => {},
+      },
+    };
+    const request = {
+      query,
+      text: "deposit ",
+      filter: { root: "", scope: { type: "all" as const } },
+      limit: 1,
+    };
+    try {
+      const first = ContentSearch.answer(reader, { ...request, offset: 0 });
+      expect(first.ranking).toBe("words");
+      const later = [1, 2].map((offset) =>
+        ContentSearch.answer(
+          reader,
+          { ...request, offset, ranking: first.ranking },
+          meaning,
+        ),
+      );
+      const found = [first, ...later].flatMap((page) => page.hits);
+      expect(new Set(found.map((hit) => hit.path)).size).toBe(first.total);
+      expect(later.map((page) => page.total)).toEqual([3, 3]);
+      expect(
+        ContentSearch.answer(reader, { ...request, offset: 0 }, meaning),
+      ).toMatchObject({ ranking: "fused", total: 4 });
+    } finally {
+      reader.close();
+    }
   });
 
   it("checks each hit again, and cuts snippets only for those that pass", async () => {

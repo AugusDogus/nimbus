@@ -92,7 +92,9 @@ export type Meaning = { vectors: ContentVectorsReader; vector: Float32Array };
  * search's vector are fused (content-fusion.ts). Enough of the words' ranking is read that the
  * page is exact: a file below `offset + limit` plus the files found by meaning cannot rank on
  * the page. `total` counts files with any of the words, and those found by meaning alone.
- * Without it (no vectors, or no vector in time), files must have every word, as before.
+ * Without it (no vectors, or no vector in time), files must have every word, as before. So they
+ * must on the later pages of a search whose first page was ranked that way, or files would
+ * repeat or never be listed.
  */
 export const ContentSearch = {
   answer(
@@ -100,15 +102,17 @@ export const ContentSearch = {
     request: ContentRequest,
     meaning: Meaning | null = null,
   ): ContentAnswer {
-    if (reader === null) return { hits: [], total: 0, complete: false };
+    if (reader === null)
+      return { hits: [], total: 0, complete: false, ranking: "words" };
     const { query, filter, limit, offset } = request;
     const complete = reader.crawled();
-    if (meaning === null) {
+    if (meaning === null || request.ranking === "words") {
       const found = reader.search(query, filter, limit, offset);
       return {
         hits: found.hits.map((hit) => ({ ...hit, match: { type: "words" } })),
         total: found.total,
         complete,
+        ranking: "words",
       };
     }
     let passages = meaning.vectors.nearest(meaning.vector, filter, PASSAGES);
@@ -147,6 +151,7 @@ export const ContentSearch = {
       hits: fused.slice(offset, offset + limit),
       total: words.total + meaningOnly,
       complete,
+      ranking: "fused",
     };
   },
   /**

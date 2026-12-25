@@ -51,6 +51,13 @@ export type SearchEntry = FileEntry & {
   highlight: SearchHighlight;
 };
 
+/**
+ * How a search inside files is ranked: by its words, all required, or with files having any of
+ * them and files near its meaning fused.
+ */
+export const ContentRanking = Schema.Literals(["words", "fused"]);
+export type ContentRanking = typeof ContentRanking.Type;
+
 /** A search inside files, as the index answers it. */
 export type ContentRequest = {
   query: ContentQuery;
@@ -59,6 +66,8 @@ export type ContentRequest = {
   filter: ContentFilter;
   limit: number;
   offset: number;
+  /** The first page's ranking, for a later page to continue in. */
+  ranking?: ContentRanking;
 };
 
 export type ContentAnswer = {
@@ -67,6 +76,7 @@ export type ContentAnswer = {
   total: number;
   /** False until the first crawl has read every file. */
   complete: boolean;
+  ranking: ContentRanking;
 };
 
 /** A file found by its words, with the line of its text that matched. */
@@ -78,4 +88,6 @@ export type ContentResult = {
   /** More matches follow this page. */
   more: boolean;
   complete: boolean;
+  /** Sent back with later pages, so they continue this one. */
+  ranking: ContentRanking;
 };

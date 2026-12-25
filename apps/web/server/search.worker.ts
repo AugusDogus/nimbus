@@ -113,8 +113,12 @@ function meaningTools() {
   return { vectors: vectorsReader, queryVectors, tokenizer };
 }
 
-/** The tools, for a search whose words the model knows well enough to embed; else null. */
-function meaningFor(text: string) {
+/**
+ * The tools, for a search whose words the model knows well enough to embed and that does not
+ * continue one ranked by words alone; else null.
+ */
+function meaningFor({ text, ranking }: ContentRequest) {
+  if (ranking === "words") return null;
   const tools = meaningTools();
   return tools?.tokenizer.familiar(text) ? tools : null;
 }
@@ -209,7 +213,7 @@ const answer = Effect.fn("SearchWorker.answer")(function* (
     return;
   }
   const tools = yield* check("open semantic search", () =>
-    meaningFor(item.request.text),
+    meaningFor(item.request),
   );
   const vector = tools
     ? yield* tools.queryVectors.vector(item.request.text, item.arrivedAt)
@@ -223,6 +227,34 @@ const answer = Effect.fn("SearchWorker.answer")(function* (
   );
   post({ type: "content", id, answer: result });
 });
+
+/** Lets searches, cancels and index updates that arrived meanwhile be handled. */
+const yieldToMessages = Effect.callback<void>((resume) => {
+  const handle = setImmediate(() => resume(Effect.void));
+  return Effect.sync(() => clearImmediate(handle));
+});
+
+const answerSnippets = Effect.fn("SearchWorker.answerSnippets")(function* ({
+  id,
+  query,
+  hits,
+}: Extract<SearchInbound, { type: "snippets" }>) {
+  const snippets = yield* Effect.forEach(hits, (hit) =>
+    check("load matching passages", () =>
+      ContentSearch.snippets(content(), query, [hit]),
+    ).pipe(Effect.tap(() => yieldToMessages)),
+  );
+  post({ type: "snippets", id, snippets: snippets.flat() });
+});
+
+const answerError = (id: number) => (cause: unknown) =>
+  Effect.sync(() =>
+    post({
+      type: "error",
+      id,
+      message: cause instanceof Error ? cause.message : String(cause),
+    }),
+  );
 
 function runNextSearch() {
   state = { phase: "idle" };
@@ -239,14 +271,7 @@ function runNextSearch() {
   const fiber = Effect.runFork(
     answer(id, item).pipe(
       Effect.catchTags({
-        DriveFailure: ({ cause }) =>
-          Effect.sync(() => {
-            post({
-              type: "error",
-              id,
-              message: cause instanceof Error ? cause.message : String(cause),
-            });
-          }),
+        DriveFailure: ({ cause }) => answerError(id)(cause),
       }),
     ),
   );
@@ -303,9 +328,7 @@ self.onmessage = (event: MessageEvent<SearchInbound>) => {
       return;
     case "content":
       // Its words are embedded while it waits its turn.
-      meaningFor(message.request.text)?.queryVectors.start(
-        message.request.text,
-      );
+      meaningFor(message.request)?.queryVectors.start(message.request.text);
       searches.add(message.id, message.caller, {
         kind: "content",
         request: message.request,
@@ -314,24 +337,14 @@ self.onmessage = (event: MessageEvent<SearchInbound>) => {
       scheduleSearch();
       return;
     case "snippets":
-      // A page's worth of hits, each a small decompression: answered at once.
-      try {
-        post({
-          type: "snippets",
-          id: message.id,
-          snippets: ContentSearch.snippets(
-            content(),
-            message.query,
-            message.hits,
-          ),
-        });
-      } catch (error) {
-        post({
-          type: "error",
-          id: message.id,
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
+      // A long file takes many milliseconds to look through, so other work runs between hits.
+      Effect.runFork(
+        answerSnippets(message).pipe(
+          Effect.catchTags({
+            DriveFailure: ({ cause }) => answerError(message.id)(cause),
+          }),
+        ),
+      );
       return;
     case "cancel":
       searches.remove(message.id);

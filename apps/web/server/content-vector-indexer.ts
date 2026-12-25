@@ -14,9 +14,10 @@ import type { ContentEmbedder } from "./content-embedder";
  * a file moved keeps its vectors, and a file gone loses them.
  *
  * `pause` holds it back while the server is busy, between batches, as it does the content
- * indexer. A batch that fails or runs out of time is tried a file at a time; a file that fails
- * alone is kept as failed until it changes, unless several in a row do, which says the embedder
- * is broken rather than the files: then it waits and tries again later.
+ * indexer. A batch that fails or runs out of time is tried a file at a time. When a file fails
+ * alone, a known text is embedded: if that works, the file is kept as failed until it changes;
+ * if not, the embedder is broken rather than the file, which stays pending, and it waits and
+ * tries again later.
  */
 export type VectorIndexerOptions = {
   content: Pick<ContentIndexWriter, "text">;
@@ -28,9 +29,7 @@ export type VectorIndexerOptions = {
   batchChars?: number;
   /** How long a request may take: a base, and more for each character. */
   timeoutMs?: (chars: number) => number;
-  /** Failures in a row, each of a file alone, after which the embedder is taken as broken. */
-  brokenAfter?: number;
-  /** How long to wait after that before trying again. */
+  /** How long to wait before trying a broken embedder again. */
   retryMs?: number;
   /** Told when the store has caught up, for the server's log. */
   report?: (report: EmbedReport) => void;

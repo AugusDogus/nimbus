@@ -15,6 +15,8 @@ type VectorHost = Omit<VectorIndexerOptions, "embedder"> & {
   error: (cause: unknown) => void;
 };
 
+const KNOWN_TEXT = { id: 0, text: "test" };
+
 type Text = { doc: VectorDoc; text: string };
 
 export const make = Effect.fn("VectorIndexer.make")(function* ({
@@ -24,7 +26,6 @@ export const make = Effect.fn("VectorIndexer.make")(function* ({
   batchDocs = 32,
   batchChars = 64 * 1024,
   timeoutMs = (chars) => 60_000 + chars / 10,
-  brokenAfter = 3,
   retryMs = 10 * 60_000,
   report = () => {},
   failed = () => {},
@@ -33,7 +34,6 @@ export const make = Effect.fn("VectorIndexer.make")(function* ({
   const control = yield* Loop.make();
   let done = 0;
   let since = 0;
-  let streak = 0;
 
   function requests(texts: Text[]) {
     const out: Text[][] = [];
@@ -63,7 +63,6 @@ export const make = Effect.fn("VectorIndexer.make")(function* ({
     );
     if (control.stopped()) return false;
     if (result.type === "done") {
-      streak = 0;
       const writes: VectorWrite[] = request.map((each, index) => ({
         doc: each.doc,
         type: "chunks",
@@ -77,12 +76,15 @@ export const make = Effect.fn("VectorIndexer.make")(function* ({
       for (const each of request) if (!(yield* embed([each]))) return false;
       return true;
     }
-    streak++;
-    if (streak >= brokenAfter) {
+    const probe = yield* embedder.documents(
+      [KNOWN_TEXT],
+      timeoutMs(KNOWN_TEXT.text.length),
+    );
+    if (control.stopped()) return false;
+    if (probe.type !== "done") {
       failed(
-        `${streak} files in a row could not be embedded, the last (${request[0]?.doc.path}) with: ${result.message}. Search by meaning keeps what it has, and words still find every file; embedding tries again in ${Math.round(retryMs / 60_000)} minutes`,
+        `Neither ${request[0]?.doc.path} nor a short test text could be embedded, the test with: ${probe.message}. Search by meaning keeps what it has, and words still find every file; embedding tries again in ${Math.round(retryMs / 60_000)} minutes`,
       );
-      streak = 0;
       yield* control.backoff(retryMs);
       return false;
     }

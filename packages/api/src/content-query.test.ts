@@ -7,14 +7,18 @@ const marked = (snippet: { text: string; ranges: [number, number][] }) =>
 describe("ContentQuery.parse", () => {
   it("folds words, drops repeats and treats the last word as a beginning", () => {
     expect(ContentQuery.parse("Café  BUDGET café budg")).toEqual({
-      words: ["cafe", "budget", "budg"],
+      words: [
+        { folded: "cafe", typed: "café" },
+        { folded: "budget", typed: "budget" },
+        { folded: "budg", typed: "budg" },
+      ],
       prefix: true,
     });
   });
 
   it("matches a finished or short last word whole", () => {
     expect(ContentQuery.parse("budget ")).toEqual({
-      words: ["budget"],
+      words: [{ folded: "budget", typed: "budget" }],
       prefix: false,
     });
     expect(ContentQuery.parse("budget, ")?.prefix).toBe(false);
@@ -40,7 +44,7 @@ describe("ContentQuery.match", () => {
   it("quotes every word so nothing typed is an operator", () => {
     const query = ContentQuery.parse('NEAR OR "deposit" plan');
     expect(query && ContentQuery.match(query)).toBe(
-      '"near" "or" "deposit" "plan"*',
+      '"near" AND "or" AND "deposit" AND "plan"*',
     );
   });
 
@@ -105,6 +109,18 @@ describe("ContentQuery.snippet", () => {
     expect(
       marked(ContentQuery.snippet("Budgets and budget lines", query)),
     ).toEqual(["Budgets", "budget"]);
+  });
+
+  it("chooses the same place in text with accents, curly quotes and far apart words", () => {
+    const query = ContentQuery.parse("cafe rent");
+    if (!query) throw new Error("No query");
+    const filler = "“filler” naïve words ".repeat(40);
+    const text = `Rental first. ${filler}The CAFÉ’s rentals, décafé and cafes, “Café” rent. ${filler}`;
+    const snippet = ContentQuery.snippet(text, query);
+    expect(snippet.text).toContain("The CAFÉ’s rentals, décafé and cafes");
+    expect(marked(snippet)).toEqual(["CAFÉ", "rentals", "Café", "rent"]);
+    const apart = ContentQuery.snippet(`${filler}Café ${filler}rent`, query);
+    expect(marked(apart)).toEqual(["Café"]);
   });
 
   it("squeezes whitespace and shows the beginning when nothing matches", () => {

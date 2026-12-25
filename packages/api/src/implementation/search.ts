@@ -10,6 +10,7 @@ import type {
   Caller,
   ContentAnswer,
   ContentEntry,
+  ContentRanking,
   ContentRequest,
   SearchAnswer,
   SearchEntry,
@@ -135,12 +136,18 @@ export const content = Effect.fn("Search.content")(function* (
   access: Access,
   root: string,
   typed: string,
-  page: { limit: number; offset: number },
+  page: { limit: number; offset: number; ranking?: ContentRanking },
   signal?: AbortSignal,
 ) {
   const query = ContentQuery.parse(typed);
   if (query === null)
-    return { entries: [], total: 0, more: false, complete: true };
+    return {
+      entries: [],
+      total: 0,
+      more: false,
+      complete: true,
+      ranking: "words" as const,
+    };
   const index = yield* Contents;
   const answer = yield* index.search(
     {
@@ -149,6 +156,7 @@ export const content = Effect.fn("Search.content")(function* (
       filter: { root, scope: scope(access, false) },
       limit: page.limit,
       offset: page.offset,
+      ranking: page.ranking,
     },
     { caller: access.user.id, signal },
   );
@@ -176,5 +184,6 @@ export const content = Effect.fn("Search.content")(function* (
     total: answer.total,
     more: page.offset + answer.hits.length < answer.total,
     complete: answer.complete,
+    ranking: answer.ranking,
   };
 });

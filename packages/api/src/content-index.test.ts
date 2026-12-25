@@ -106,6 +106,71 @@ describe("ContentIndex", () => {
     }
   });
 
+  it("finds the word typed in any script, stored composed or decomposed", () => {
+    const words = [
+      "한국어",
+      "がくせい",
+      "データ",
+      "हिन्दी",
+      "தமிழ்",
+      "ਪੰਜਾਬੀ",
+      "новый",
+      "ёлка",
+      "ελληνικά",
+      "résumé",
+      "việt",
+      "москва",
+    ];
+    writer.write(
+      words.flatMap((word, index) => [
+        doc(`${index}-nfc.txt`, word.normalize("NFC")),
+        doc(`${index}-nfd.txt`, word.normalize("NFD")),
+      ]),
+    );
+    const found = words.map((word) => [word, search(`${word} `).paths.sort()]);
+    expect(found).toEqual(
+      words.map((word, index) => [
+        word,
+        [`${index}-nfc.txt`, `${index}-nfd.txt`],
+      ]),
+    );
+    expect(search("한국").paths.sort()).toEqual(["0-nfc.txt", "0-nfd.txt"]);
+    expect(search("новый résumé ").paths).toEqual([]);
+  });
+
+  it("finds words typed in another width or without their usual accents", () => {
+    writer.write([
+      doc("plain.txt", "ABC finance"),
+      doc("wide.txt", "ＡＢＣ"),
+      doc("tree.txt", "елка"),
+    ]);
+    expect(search("ＡＢＣ ").paths.sort()).toEqual(["plain.txt", "wide.txt"]);
+    expect(search("ﬁnance ").paths).toEqual(["plain.txt"]);
+    expect(search("ёлка ").paths).toEqual(["tree.txt"]);
+  });
+
+  it("requires words that differ only by their voicing marks", () => {
+    writer.write([doc("bus.txt", "バス"), doc("both.txt", "バス パス")]);
+    expect(search("バス パス ").paths).toEqual(["both.txt"]);
+  });
+
+  it("leaves out common words stored with their accents", () => {
+    writer.write([
+      doc("a.txt", "новый договор"),
+      doc("b.txt", "новый дом"),
+      doc("c.txt", "ничего"),
+    ]);
+    const query = ContentQuery.parse("новый договор ");
+    const reader = ContentIndex.openReader(file);
+    if (!query || !reader) throw new Error("No query or index");
+    try {
+      const found = reader.search(query, everywhere, 10, 0, "any");
+      expect(found.hits.map((hit) => hit.path)).toEqual(["a.txt"]);
+    } finally {
+      reader.close();
+    }
+  });
+
   it("matches words the last typed word begins", () => {
     writer.write([doc("a.txt", "deposited on Friday")]);
     expect(search("depos").paths).toEqual(["a.txt"]);

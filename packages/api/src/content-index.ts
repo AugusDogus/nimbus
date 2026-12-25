@@ -360,7 +360,7 @@ function openReader(file: string) {
       .get()?.n === tables.length;
   const statement = <Row>(sql: string): Statement<Row, string[]> =>
     db.query<Row, string[]>(sql);
-  /** The query's words that more than `COMMON_SHARE` of the files with text have. */
+  /** The query's words, as typed, that more than `COMMON_SHARE` of the files with text have. */
   const common = (query: ContentQuery) => {
     // The word index's terms with how many files have each, in the connection's own temporary
     // schema, as it cannot write the file.
@@ -376,10 +376,13 @@ function openReader(file: string) {
     const lookup = db.query<{ doc: number }, [string]>(
       "SELECT doc FROM temp.content_vocab WHERE term = ?",
     );
+    const isCommon = (term: string) =>
+      (lookup.get(term)?.doc ?? 0) > files * COMMON_SHARE;
+    // The index drops the accents of some scripts and keeps those of others.
     return new Set(
-      query.words.filter(
-        (word) => (lookup.get(word)?.doc ?? 0) > files * COMMON_SHARE,
-      ),
+      query.words
+        .filter(({ folded, typed }) => isCommon(folded) || isCommon(typed))
+        .map(({ typed }) => typed),
     );
   };
   const any = (query: ContentQuery) =>
