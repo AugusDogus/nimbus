@@ -288,7 +288,10 @@ describe("unreadable folders", () => {
 });
 
 describe("searches inside files", () => {
-  const query = { words: ["deposit"], prefix: false };
+  const query = {
+    words: [{ folded: "deposit", typed: "deposit" }],
+    prefix: false,
+  };
   const contentRequest = {
     query,
     text: "deposit",
@@ -357,7 +360,10 @@ describe("search worker", () => {
       return reply.promise;
     };
     const contentRequest = {
-      query: { words: ["deposit"], prefix: false },
+      query: {
+        words: [{ folded: "deposit", typed: "deposit" }],
+        prefix: false,
+      },
       text: "deposit",
       filter: { root: "", scope: { type: "all" as const } },
       limit: 10,
@@ -495,7 +501,13 @@ describe.skipIf(extension === null || model === null)(
         worker.postMessage(message);
         return reply.promise;
       };
-      const query = { words: ["dog", "food"], prefix: false };
+      const query = {
+        words: [
+          { folded: "dog", typed: "dog" },
+          { folded: "food", typed: "food" },
+        ],
+        prefix: false,
+      };
       const request = {
         query,
         text: "dog food",
