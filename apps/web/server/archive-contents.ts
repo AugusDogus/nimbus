@@ -458,9 +458,15 @@ const compressedInfo = Effect.fn("Archive.compressedInfo")(function* (
   if (signature === "gzip") {
     const trailer = yield* readAt(file, file.stats.size - 4, 4);
     // The size is kept modulo 4 GiB; a file whose compressed size passes that cannot say.
-    const size =
+    const last =
       trailer.length === 4 && file.stats.size < 2 ** 32
         ? new DataView(trailer.buffer, trailer.byteOffset, 4).getUint32(0, true)
+        : null;
+    // It covers only the last of the members a file may join, as bgzip's does. Compression
+    // adds a header and a few bytes per block, so a larger file holds more than that one.
+    const size =
+      last !== null && last + last / 1000 + 1024 >= file.stats.size
+        ? last
         : null;
     return { type: "compressed", name: gzipName(head) ?? inner, size };
   }

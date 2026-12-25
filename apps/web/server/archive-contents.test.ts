@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdir, mkdtemp, open, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import type { ArchiveListing } from "@/lib/file-inspection";
 import { ArchiveContents, ArchiveEntryRefused } from "./archive-contents";
 
@@ -190,6 +191,19 @@ describe.skipIf(!installed)(
         name: "Budget.csv",
         size: null,
       });
+    });
+
+    it("gives no size for gzip members whose last one cannot be the whole file", async () => {
+      const noise = crypto.getRandomValues(new Uint8Array(20_000));
+      const nothing = gzipSync(new Uint8Array());
+      for (const [name, bytes, size] of [
+        ["blocks.vcf.gz", Buffer.concat([gzipSync(noise), nothing]), null],
+        ["noise.bin.gz", gzipSync(noise), noise.length],
+        ["empty.txt.gz", nothing, 0],
+      ] as const) {
+        await writeFile(at(name), bytes);
+        expect(await listing(name, "gzip")).toMatchObject({ size });
+      }
     });
 
     it("marks a listing cut short by a damaged archive as incomplete", async () => {
