@@ -124,6 +124,14 @@ describe("content indexer", () => {
     expect(writer.meta(CRAWLED_KEY)).toBe("1");
   });
 
+  it("reads a changed file in a folder whose name starts with two dots", async () => {
+    await start();
+    put("..notes/plan.md", "Deposit due Friday");
+    indexer?.changed(path.join(root, "..notes/plan.md"));
+    await until(() => find("deposit ").length > 0);
+    expect(find("deposit ")).toEqual(["..notes/plan.md"]);
+  });
+
   it("retries unchanged files after an extractor could not start", async () => {
     put("report.docx", "Quarterly deposit");
     const failures: unknown[] = [];

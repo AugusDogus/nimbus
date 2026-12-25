@@ -140,6 +140,36 @@ it.effect(
     }),
 );
 
+it.effect(
+  "reports a change under a folder whose name starts with two dots, and none outside the drive",
+  () =>
+    Effect.gen(function* () {
+      const admin = {
+        ...store,
+        getUser: async () => ({ ...reader.user, role: "admin" as const }),
+      };
+      const events = Stream.fromIterable<QueuedFileEvent>([
+        change("../outside"),
+        change("..photos"),
+      ]);
+      const updates = yield* makeFileUpdates()(
+        admin,
+        reader.user.id,
+        "",
+        Effect.succeed(true),
+        events,
+      ).pipe(
+        Stream.runCollect,
+        Effect.provideService(Drive, {
+          ...drive,
+          stat: () => Effect.succeed(null),
+        }),
+        Effect.provide(Path.layer),
+      );
+      expect(updates).toMatchObject([{ kind: "delta", path: "..photos" }]);
+    }),
+);
+
 const afterSessionInterval = (event: QueuedFileEvent) =>
   Stream.fromEffect(
     TestClock.testClockWith((clock) =>

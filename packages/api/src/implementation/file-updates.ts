@@ -32,7 +32,8 @@ function within(
   if (
     relative === "" ||
     relative === "." ||
-    relative.startsWith("..") ||
+    relative === ".." ||
+    relative.startsWith(`..${paths.sep}`) ||
     paths.isAbsolute(relative) ||
     (direct && relative.includes(paths.sep)) ||
     relative.split(paths.sep).includes(".nimbus")
