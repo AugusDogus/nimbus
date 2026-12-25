@@ -646,8 +646,8 @@ function fileResponse(
   const rangeMatches =
     !ifRange ||
     ifRange === etag ||
-    (Number.isFinite(Date.parse(ifRange)) &&
-      stats.mtimeMs < Date.parse(ifRange) + 1000);
+    // A date must match exactly (RFC 9110, section 13.1.5): a replacement can be older.
+    Date.parse(ifRange) === Math.floor(stats.mtimeMs / 1000) * 1000;
   const range =
     rangeHeader && rangeMatches ? byteRange(rangeHeader, stats.size) : null;
   if (range === "unsatisfiable")
