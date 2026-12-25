@@ -114,6 +114,21 @@ describe("undoing moves and copies", () => {
     ]);
   });
 
+  it("says the original folder is gone when it was deleted or replaced by a file since", async () => {
+    const moved = await move("docs/sub/inner.txt", "archive");
+    await caller().files.delete({ path: "docs/sub" });
+    const folderGone = {
+      kind: "kept",
+      reason: "refused",
+      message:
+        "“inner.txt” stayed in “archive”. The folder “sub” it came from no longer exists. Restore or recreate that folder, then move it back yourself.",
+    };
+    expect(await undo([moved.receipt])).toMatchObject([folderGone]);
+    await writeFile(path.join(root, "docs/sub"), "now a file");
+    expect(await undo([moved.receipt])).toMatchObject([folderGone]);
+    expect(await exists("archive/inner.txt")).toBe(true);
+  });
+
   it("leaves an item that was edited since", async () => {
     const moved = await move("docs/report.txt", "archive");
     await Bun.sleep(5);
