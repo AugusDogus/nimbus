@@ -397,6 +397,19 @@ it.effect(
     }),
 );
 
+it.effect("refuses a partial PUT before staging any content", () =>
+  Effect.gen(function* () {
+    const response = yield* handle(
+      new Request(url, {
+        method: "PUT",
+        headers: { authorization, "content-range": "bytes 50-99/100" },
+        body: "tail",
+      }),
+    ).pipe(Effect.provide(writeLayer(fileLayer({}))));
+    expect(response.status).toBe(400);
+  }),
+);
+
 it.effect("reads the lock table once for a whole folder listing", () =>
   Effect.gen(function* () {
     const folder = NodeFS.statSync(import.meta.dirname);

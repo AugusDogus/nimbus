@@ -47,6 +47,12 @@ const putFile = Effect.fn("WebDav.putFile")(function* (
   target: string,
   credentials: MutationCredentials,
 ) {
+  // external: Storing a fragment as the whole file would lose the rest (RFC 9110 section 14.5).
+  if (request.headers.has("content-range"))
+    return textResponse(
+      400,
+      "This server does not support partial uploads with Content-Range. Nothing was changed. Send the whole file.",
+    );
   const files = yield* WebDavFiles;
   const drive = yield* Drive;
   const mtime = requestedMtime(request);
