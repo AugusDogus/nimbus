@@ -262,7 +262,7 @@ export type DriveStore = {
    * Delete a trash record and reattach its detached records at the item's original path.
    * "restore", the item coming back from trash, never returns it to a link: link records kept
    * with it, by earlier releases too, are discarded. "undo", for a trash that never moved the
-   * item, also returns what `addTrash` took from links.
+   * item or was reversed within the same change, also returns what `addTrash` took from links.
    */
   restoreTrash(id: string, kind: TrashReturn): Promise<void>;
   /** Permanently delete a trash record together with its detached records. */

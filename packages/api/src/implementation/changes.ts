@@ -4,6 +4,7 @@ import type {
   LinkRemoval,
   PendingChange,
   TrashItem,
+  TrashReturn,
 } from "../drive-store";
 import { DriveFailure } from "../contracts/drive";
 import type { Recovery } from "../pending-changes";
@@ -12,7 +13,7 @@ import { io } from "./drive";
 type Change = { id: string; source: string; destination: string } & (
   | { kind: "move"; from: string; to: string }
   | { kind: "trash"; item: TrashItem }
-  | { kind: "restore"; trashId: string }
+  | { kind: "restore"; trashId: string; returning: TrashReturn }
 );
 
 type Journal = Pick<
@@ -104,7 +105,7 @@ const trash = Effect.fn("Changes.trash")(function* (
 
 const restore = Effect.fn("Changes.restore")(function* (
   store: Journal,
-  { trashId }: Extract<Change, { kind: "restore" }>,
+  { trashId, returning }: Extract<Change, { kind: "restore" }>,
   files: RelocationFiles,
   { rename, reverse, settle }: Steps,
 ) {
@@ -119,10 +120,22 @@ const restore = Effect.fn("Changes.restore")(function* (
     Effect.tapError(() => settle),
   );
   yield* io("restore sharing", () =>
-    store.restoreTrash(trashId, "restore"),
+    store.restoreTrash(trashId, returning),
   ).pipe(Effect.tapError(() => reverse.pipe(Effect.andThen(settle))));
   yield* settle;
 });
+
+function recordOf(change: Change) {
+  if (change.kind === "move")
+    return { kind: change.kind, from: change.from, to: change.to };
+  if (change.kind === "trash")
+    return { kind: change.kind, trashId: change.item.id };
+  // external: Recovery undoes an interrupted trash, links included, so undoing one is journaled as one.
+  return {
+    kind: change.returning === "undo" ? ("trash" as const) : change.kind,
+    trashId: change.trashId,
+  };
+}
 
 export const relocate = Effect.fn("Changes.relocate")(function* (
   store: Journal,
@@ -131,15 +144,8 @@ export const relocate = Effect.fn("Changes.relocate")(function* (
 ) {
   const { source, id } = change;
   const identity = yield* io("identify source", () => files.identity(source));
-  const record =
-    change.kind === "move"
-      ? { kind: change.kind, from: change.from, to: change.to }
-      : {
-          kind: change.kind,
-          trashId: change.kind === "trash" ? change.item.id : change.trashId,
-        };
   yield* io("journal relocation", () =>
-    store.addPendingChange({ id, identity, ...record }),
+    store.addPendingChange({ id, identity, ...recordOf(change) }),
   );
   const actions = steps(store, change, files);
   const none: readonly LinkRemoval[] = [];

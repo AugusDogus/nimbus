@@ -145,7 +145,7 @@ const publish = Effect.fn("Transfers.publish")(function* (
   }
   yield* trashUnlocked(store, access, target.relative, trashId);
   yield* publishVacant(store, transfer).pipe(
-    Effect.tapError(() => restoreUnlocked(store, access, trashId)),
+    Effect.tapError(() => restoreUnlocked(store, access, trashId, "undo")),
   );
   return "trashed" as const;
 });

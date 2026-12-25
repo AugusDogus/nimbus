@@ -9,6 +9,7 @@ import type {
   DriveUser,
   LinkRemoval,
   TrashItem,
+  TrashReturn,
 } from "../drive-store";
 import { ActivityActor, FileActivityQueue } from "../file-activity";
 import { publishFileEvent } from "../file-events";
@@ -149,6 +150,7 @@ export const restoreUnlocked = Effect.fn("Trash.restoreUnlocked")(function* (
   store: DriveStore,
   access: Access,
   id: string,
+  returning: TrashReturn = "restore",
 ) {
   const drive = yield* Drive;
   const files = yield* TransferFiles;
@@ -180,9 +182,13 @@ export const restoreUnlocked = Effect.fn("Trash.restoreUnlocked")(function* (
   yield* unused(target.absolute);
   yield* claim(store, target);
   yield* files.relocate(store, {
-    id: PendingChanges.restoreMarker(id),
+    id:
+      returning === "undo"
+        ? PendingChanges.trashMarker(id)
+        : PendingChanges.restoreMarker(id),
     kind: "restore",
     trashId: id,
+    returning,
     source: drive.join(drive.root(), FileVersions.trashLocation(item.id)),
     destination: target.absolute,
   });

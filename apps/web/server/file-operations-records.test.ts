@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, link, mkdir, readFile } from "node:fs/promises";
-import { moveItem } from "@nimbus/api/file-operations";
+import { moveItem, restoreItem, trashItem } from "@nimbus/api/file-operations";
 import { openTestDrive, type TestDrive } from "./drive-testing";
 
 /** Sharing records through moves, trash and restore, on the real SQLite store. */
@@ -39,6 +39,38 @@ describe("sharing records through file operations", () => {
     expect(await readFile(drive.absolute("dst.txt"), "utf8")).toBe("previous");
     expect((await drive.access("carol")).can("src.txt", "read")).toBe(true);
     expect(await drive.store.getShare(link)).not.toBeNull();
+  });
+
+  test("a move over a folder that fails gives the folder back with its links and grants", async () => {
+    await drive.write("src/new.txt", "incoming");
+    await drive.write("dst/old.txt", "previous");
+    await drive.grant("dst", "carol", "read");
+    const link = await drive.share("dst");
+    const failing = {
+      ...drive.store,
+      movePath: async () => {
+        throw new Error("disk I/O error");
+      },
+    };
+    const owner = await drive.access("owner");
+    await expect(
+      moveItem(failing, owner, "src", "dst", { existing: "replace" }),
+    ).rejects.toThrow("disk I/O error");
+    expect(await readFile(drive.absolute("src/new.txt"), "utf8")).toBe(
+      "incoming",
+    );
+    expect(await readFile(drive.absolute("dst/old.txt"), "utf8")).toBe(
+      "previous",
+    );
+    expect((await drive.access("carol")).can("dst", "read")).toBe(true);
+    expect(await drive.store.getShare(link)).not.toBeNull();
+    expect(await drive.store.wasShareRevoked(link)).toBe(false);
+    expect(await drive.store.listTrash(null)).toEqual([]);
+    expect(await drive.store.listPendingChanges()).toEqual([]);
+    // Trash that someone restores later still never returns to its links.
+    const { trashId } = await trashItem(drive.store, owner, "dst");
+    await restoreItem(drive.store, owner, trashId);
+    expect(await drive.store.getShare(link)).toBeNull();
   });
 
   test("someone who deleted an item shared directly with them can restore it", async () => {
