@@ -63,20 +63,14 @@ const limit = Effect.fn("RequestUploads.limit")(function* (
   request: Request,
   id: string,
 ) {
-  const decisions = yield* check("apply upload limits", () => {
-    const client = uploaderAddress(request);
-    return [
-      FileRequestLimits.uploadsPerClientAndLink.consume(`${client} ${id}`),
-      FileRequestLimits.uploadsPerClient.consume(client),
-      FileRequestLimits.uploadsPerLink.consume(id),
-    ];
-  });
-  for (const decision of decisions)
-    if (!decision.allowed)
-      return yield* fail(
-        429,
-        `Too many uploads right now. Try again in ${RateLimiter.seconds(decision.retryAfterSeconds)}.`,
-      );
+  const decision = yield* check("apply upload limits", () =>
+    FileRequestLimits.admit(uploaderAddress(request), id),
+  );
+  if (!decision.allowed)
+    return yield* fail(
+      429,
+      `Too many uploads right now. Try again in ${RateLimiter.seconds(decision.retryAfterSeconds)}.`,
+    );
 });
 const requests = Layer.succeed(Sessions.RequestUploads, {
   read: (id) =>
