@@ -192,12 +192,18 @@ export function SignupForm({
                   Create account
                 </Button>
                 {error ? (
-                  <FieldDescription className="text-pretty text-center text-red-600 dark:text-red-400">
+                  <FieldDescription
+                    role="alert"
+                    className="text-pretty text-center text-red-600 dark:text-red-400"
+                  >
                     {error}
                   </FieldDescription>
                 ) : null}
                 {success ? (
-                  <FieldDescription className="text-pretty text-center text-emerald-600 dark:text-emerald-400">
+                  <FieldDescription
+                    role="status"
+                    className="text-pretty text-center text-emerald-600 dark:text-emerald-400"
+                  >
                     {success}
                   </FieldDescription>
                 ) : null}
