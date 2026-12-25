@@ -117,9 +117,6 @@ export function plainWithPositions(text: string) {
   return { plain: out, from, to };
 }
 
-/** Whether `value` reads the same without its accents. */
-export const isPlain = (folded: string) => plain(folded) === folded;
-
 /**
  * The words a query word joins with case changes, hyphens, underscores or
  * dots (`backupPhotos`, `user-profile-card`), folded; empty when it joins
@@ -258,7 +255,6 @@ export const SearchText = {
   foldQuery,
   plain,
   plainWithPositions,
-  isPlain,
   joinedWords,
   datesIn,
   queryDates,

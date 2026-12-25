@@ -1,7 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import * as Effect from "effect/Effect";
 import { DriveFailure } from "./contracts/drive";
-import { runDrive } from "./drive-runtime";
 import * as Trash from "./implementation/trash";
 import { transferLayer } from "./transfer-host";
 
@@ -20,6 +19,3 @@ export const emptyTrashEffect = (...args: Parameters<typeof Trash.empty>) =>
         }),
     }),
   );
-
-export const emptyTrash = (...args: Parameters<typeof Trash.empty>) =>
-  runDrive(emptyTrashEffect(...args));

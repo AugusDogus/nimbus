@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
-import { driveError, driveLayer, check, io, type Drive } from "./drive-runtime";
+import { driveError, driveLayer, check, type Drive } from "./drive-runtime";
 import {
   type DriveRefusal,
   type DriveFailure,
@@ -10,7 +10,7 @@ import {
 import type { VersionConflict } from "./contracts/versions";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { lookupAccess, getAccess } from "./access";
+import { lookupAccess } from "./access";
 import type { PreferencesStore } from "./context";
 import type { DriveStore } from "./drive-store";
 import type { McpScope } from "./mcp-scope";
@@ -83,7 +83,11 @@ export type McpToolDefinition<I extends Shape, O extends Shape> = {
   run: (
     tool: McpToolRun,
     input: z.output<z.ZodObject<I>>,
-  ) => Promise<z.input<z.ZodObject<O>>>;
+  ) => Effect.fn.Return<
+    z.input<z.ZodObject<O>>,
+    DriveFailure | DriveRefusal | PathError | VersionConflict,
+    Drive
+  >;
 };
 
 /** A tool as served: input arrives unvalidated from the client. */
@@ -106,7 +110,7 @@ export type McpToolResult =
 export type McpToolRun = {
   context: McpToolContext;
   caller: ReturnType<typeof createCaller>;
-  access: () => ReturnType<typeof getAccess>;
+  access: () => ReturnType<typeof lookupAccess>;
 };
 
 const scopeDenied = (scope: McpScope, context: McpToolContext) =>
@@ -149,24 +153,8 @@ function failureMessage(thrown: unknown, toolName: string): string {
   return `Nimbus could not complete ${toolName} because of an unexpected server error. The drive may or may not have changed; check the item's current state before retrying. If this continues, ask the administrator to check the Nimbus server logs.`;
 }
 
-type EffectToolDefinition<I extends Shape, O extends Shape> = Omit<
-  McpToolDefinition<I, O>,
-  "run"
-> & {
-  run: (
-    tool: Omit<McpToolRun, "access"> & {
-      access: () => ReturnType<typeof lookupAccess>;
-    },
-    input: z.output<z.ZodObject<I>>,
-  ) => Effect.fn.Return<
-    z.input<z.ZodObject<O>>,
-    DriveFailure | DriveRefusal | PathError | VersionConflict,
-    Drive
-  >;
-};
-
 export function defineEffectTool<I extends Shape, O extends Shape>(
-  definition: EffectToolDefinition<I, O>,
+  definition: McpToolDefinition<I, O>,
 ): McpTool {
   const run = Effect.fn(`McpTool.${definition.name}`)(function* (
     context: McpToolContext,
@@ -223,32 +211,6 @@ export function defineEffectTool<I extends Shape, O extends Shape>(
     },
   };
 }
-
-export function defineTool<I extends Shape, O extends Shape>(
-  definition: McpToolDefinition<I, O>,
-): McpTool {
-  return defineEffectTool({
-    ...definition,
-    *run({ context, caller }, input) {
-      return yield* io(definition.name, () =>
-        definition.run(
-          {
-            context,
-            caller,
-            access: () => getAccess(context.drive, context.userId),
-          },
-          input,
-        ),
-      );
-    },
-  });
-}
-
-/** Raise an expected failure with a message the agent can act on. */
-export const toolFailure = (
-  code: "BAD_REQUEST" | "CONFLICT" | "NOT_FOUND" | "FORBIDDEN",
-  message: string,
-) => new TRPCError({ code, message });
 
 const cursorSchema = z
   .string()

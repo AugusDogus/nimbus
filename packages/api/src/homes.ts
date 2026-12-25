@@ -114,28 +114,8 @@ export const Homes = {
       Effect.mapError(driveError),
       Effect.runPromise,
     ),
-  containers: (store: DriveStore) =>
-    containersEffect(store).pipe(
-      Effect.mapError(driveError),
-      Effect.runPromise,
-    ),
-  exposedBy: (store: DriveStore, path: string) =>
-    exposedByEffect(store, path).pipe(
-      Effect.mapError(driveError),
-      Effect.runPromise,
-    ),
-  sharingOverContainers: (store: DriveStore) =>
-    sharingOverContainersEffect(store).pipe(
-      Effect.mapError(driveError),
-      Effect.runPromise,
-    ),
   requireNotHome: (store: DriveStore, path: string) =>
     Paths.requireNotHome(store, path).pipe(
-      Effect.mapError(driveError),
-      Effect.runPromise,
-    ),
-  requireNotReserved: (store: DriveStore, path: string) =>
-    Paths.requireNotReserved(store, path).pipe(
       Effect.mapError(driveError),
       Effect.runPromise,
     ),

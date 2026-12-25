@@ -129,9 +129,6 @@ function keysOf(raw: string): string[] {
   return [...keys];
 }
 
-/** The words of a raw name a correction can be, without fragments. */
-const wordsOf = (raw: string) => keysOf(raw).filter(isWord);
-
 /** Rows reused by `distance`; words are short, so these rarely grow. */
 let rows = [new Int32Array(64), new Int32Array(64), new Int32Array(64)];
 
@@ -676,4 +673,4 @@ function create() {
 
 export type SearchWords = ReturnType<typeof create>;
 
-export const SearchWords = { create, keysOf, wordsOf, distance } as const;
+export const SearchWords = { create, keysOf, distance } as const;

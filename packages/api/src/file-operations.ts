@@ -1,4 +1,4 @@
-import { runDrive, driveError } from "./drive-runtime";
+import { runDrive, type driveError } from "./drive-runtime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { TRPCError } from "@trpc/server";
@@ -9,7 +9,6 @@ import {
   PartwayFailure,
   TransferCancelled,
 } from "./contracts/transfers";
-import { driveLayer } from "./safe-path";
 import { TransferCancelledError } from "./transfer-cancel";
 import { transferLayer } from "./transfer-host";
 import * as Drive from "./implementation/drive";
@@ -30,13 +29,6 @@ export type {
 export const safePath = (requested: string) =>
   runDrive(Drive.resolve(requested));
 
-export const lexicalPath = (requested: string) =>
-  Drive.Drive.use((drive) => drive.locate(requested)).pipe(
-    Effect.provide(driveLayer),
-    Effect.mapError(driveError),
-    Effect.runSync,
-  );
-
 export const requireExisting = (requested: string) =>
   runDrive(Drive.existing(requested));
 
@@ -51,11 +43,6 @@ export class NameTakenError extends TRPCError {
 }
 
 export const requireMutableEffect = TransferFiles.mutable;
-export const requireMutable = (relative: string) =>
-  requireMutableEffect(relative).pipe(
-    Effect.mapError(driveError),
-    Effect.runSync,
-  );
 
 export class PartwayError extends Error {
   constructor(cause: unknown) {
@@ -93,11 +80,6 @@ export function transferError(
   return error;
 }
 
-export const requireUnusedEffect = (absolute: string) =>
-  TransferFiles.unused(absolute).pipe(Effect.provide(transferLayer));
-export const requireUnused = (absolute: string) =>
-  runDrive(requireUnusedEffect(absolute).pipe(Effect.mapError(transferError)));
-
 export const moveItemEffect = (...args: Parameters<typeof Transfers.move>) =>
   Transfers.move(...args).pipe(Effect.provide(transferLayer));
 export const moveItem = (...args: Parameters<typeof Transfers.move>) =>
@@ -115,8 +97,6 @@ export const undoTransfer = (...args: Parameters<typeof Undo.undoTransfer>) =>
   runDrive(undoTransferEffect(...args));
 
 export const getOwnedTrashEffect = Trash.owned;
-export const getOwnedTrash = (...args: Parameters<typeof Trash.owned>) =>
-  runDrive(getOwnedTrashEffect(...args));
 
 export const trashItemEffect = (...args: Parameters<typeof Trash.trash>) =>
   Trash.trash(...args).pipe(Effect.provide(transferLayer));
