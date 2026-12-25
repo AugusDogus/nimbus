@@ -78,6 +78,33 @@ describe("Workbook.read", () => {
     }
   });
 
+  it("keeps cells at their own row and column when a sheet does not start at A1", () => {
+    for (const bookType of ["xlsx", "ods", "xls"] as const) {
+      const workbook = utils.book_new();
+      const sheet = utils.sheet_add_aoa(
+        utils.aoa_to_sheet([]),
+        [
+          ["Item", "Cost"],
+          ["Tea", 3],
+        ],
+        { origin: "C5" },
+      );
+      sheet["!ref"] = "C5:D6";
+      utils.book_append_sheet(workbook, sheet, "Costs");
+      const bytes: unknown = write(workbook, { type: "array", bookType });
+      if (!(bytes instanceof ArrayBuffer)) throw new Error("expected bytes");
+      const result = Workbook.read(new Uint8Array(bytes));
+      if (result.type !== "ready")
+        throw new Error(`${bookType}: ${result.type}`);
+      const rows = result.sheets[0]?.rows ?? [];
+      expect(rows.slice(0, 4).flat().join("")).toBe("");
+      expect(rows.slice(4)).toEqual([
+        ["", "", "Item", "Cost"],
+        ["", "", "Tea", "3"],
+      ]);
+    }
+  });
+
   it("cuts long and wide sheets and says so", () => {
     const rows = Array.from({ length: SHEET_LIMITS.rows + 5 }, (_, index) => [
       index,
