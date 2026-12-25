@@ -26,18 +26,7 @@ export function ThemeToggleButton(props: ComponentProps<typeof Button>) {
   );
 }
 
-let loading: Promise<typeof import("./theme-menu")> | null = null;
-
-/** The menu's code: one load for pointing, focusing and pressing. After a failure, a new one. */
-function loadMenu() {
-  loading ??= CodeLoad.load(() => import("./theme-menu")).catch(
-    (error: unknown) => {
-      loading = null;
-      throw error;
-    },
-  );
-  return loading;
-}
+const loadMenu = () => CodeLoad.load(() => import("./theme-menu"));
 
 /**
  * The light, dark and system choice on the public share and upload pages. Its menu draws with
