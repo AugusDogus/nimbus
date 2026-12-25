@@ -18,10 +18,9 @@ import * as Uploads from "./implementation/uploads";
 import * as Finisher from "./implementation/upload-finisher";
 import { UploadStore } from "./upload-store";
 
-export const uploadStagingLifetimeMs = 24 * 60 * 60 * 1000;
+const uploadStagingLifetimeMs = 24 * 60 * 60 * 1000;
 
 const staging = UploadStore.stage(uploadStagingLifetimeMs);
-export const uploadStaging = () => runDrive(staging);
 
 export function uploadHandler(make: (store: UploadStore) => Server) {
   let server: Server | undefined;
@@ -55,9 +54,6 @@ export const publishedLocationEffect = Effect.fn("Uploads.publishedLocation")(
     } as const;
   },
 );
-
-export const publishedLocation = (store: UploadStore, uploadId: string) =>
-  runDrive(publishedLocationEffect(store, uploadId));
 
 // external: A crash after publishing and before recording leaves the marker for a resuming HEAD.
 export const recordPublishedUploadEffect = Effect.fn(

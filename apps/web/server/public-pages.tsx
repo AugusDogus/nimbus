@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { io, driveError } from "@nimbus/api/drive-runtime";
+import { io } from "@nimbus/api/drive-runtime";
 import type { ReactNode } from "react";
 import { renderToReadableStream } from "react-dom/server";
 import { FileRequestUpload } from "@/app/file-request/file-request-upload";
@@ -188,8 +188,4 @@ const pageEffect = Effect.fn("PublicPages.page")(function* (
 export const PublicPages = {
   renderEffect,
   pageEffect,
-  render: (...args: Parameters<typeof renderEffect>) =>
-    renderEffect(...args).pipe(Effect.mapError(driveError), Effect.runPromise),
-  page: (...args: Parameters<typeof pageEffect>) =>
-    pageEffect(...args).pipe(Effect.mapError(driveError), Effect.runPromise),
 } as const;

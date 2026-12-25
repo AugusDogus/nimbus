@@ -19,10 +19,6 @@ export {
   type ConsentView,
   type Validation,
 } from "../../implementation/mcp-authorization";
-export const validateAuthorization = (
-  ctx: OAuthContext,
-  params: URLSearchParams,
-) => runOAuth(ctx, Authorization.validateAuthorization(params));
 export const loadConsent = (
   ctx: OAuthContext,
   params: URLSearchParams,

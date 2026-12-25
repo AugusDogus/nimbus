@@ -85,9 +85,3 @@ export async function ensureFileWatcher() {
   );
   scope = owner;
 }
-
-export async function stopFileWatcher() {
-  const owner = scope;
-  scope = undefined;
-  if (owner) await Effect.runPromise(Scope.close(owner, Exit.void));
-}

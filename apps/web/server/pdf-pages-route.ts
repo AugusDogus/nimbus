@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import type { DriveFailure } from "@nimbus/api/drive-runtime";
 import { view, type Authorization } from "./implementation/preview-views";
 import { previewRoute } from "./preview-route";
-export type { Authorized } from "./implementation/preview-views";
 import { FileKind } from "@/lib/file-kind";
 import { PdfPages } from "@/lib/pdf-pages";
 import { DeadShareMessage } from "@/server/dead-share-message";

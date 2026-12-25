@@ -91,8 +91,6 @@ export const readBodyEffect = Effect.fn("McpOAuth.readBody")(function* (
     };
   return { ok: true, value: Buffer.from(body.bytes).toString("utf8") };
 });
-export const readBody = (request: Request) =>
-  Effect.runPromise(readBodyEffect(request));
 
 const mediaType = (request: Request) =>
   (request.headers.get("content-type") ?? "")

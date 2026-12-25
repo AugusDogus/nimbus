@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { createContextEffect } from "@nimbus/api/context";
-import { driveError, io } from "@nimbus/api/drive-runtime";
+import { io } from "@nimbus/api/drive-runtime";
 import { sessionReader } from "@/lib/auth";
 import { fileListInput } from "@/lib/file-list-request";
 import { parseSignedIn } from "@/lib/session-query";
@@ -50,15 +50,5 @@ const loadEffect = (request: Request, kind: PageKind | null) =>
 
 export const PageBootstrap = {
   forRequestEffect,
-  forRequest: (request: Request) =>
-    forRequestEffect(request).pipe(
-      Effect.mapError(driveError),
-      Effect.runPromise,
-    ),
   loadEffect,
-  load: (request: Request, kind: PageKind | null) =>
-    loadEffect(request, kind).pipe(
-      Effect.mapError(driveError),
-      Effect.runPromise,
-    ),
 } as const;

@@ -6,8 +6,6 @@ import { UnlockCookie } from "./unlock-cookie";
 
 export { sharedTarget, sharedTargetEffect } from "./shared-target";
 
-export { getPublicShare } from "./link-access";
-
 const unlockScope = (
   share: Share & { passwordHash: string },
   path = `/api/share/${share.token}`,

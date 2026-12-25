@@ -263,11 +263,7 @@ const server = createContentIndexBridge({
 });
 
 /** Start indexing the words inside files, after a delay. */
-export const ensureContentIndex = () => server.start();
 export const startContentIndex = server.startScoped;
-
-/** End indexing for good, as a draining server does. */
-export const stopContentIndex = () => server.stop();
 
 /** Forward a watcher event, by absolute path. */
 export const notifyContentChange = (absolute: string) =>
