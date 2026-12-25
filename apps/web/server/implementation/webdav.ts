@@ -20,6 +20,7 @@ import {
 } from "@nimbus/api/file-mutations";
 import {
   allowedMethods,
+  entityTagsHold,
   hasQueryOrFragment,
   textResponse,
 } from "../webdav-http";
@@ -66,6 +67,8 @@ export const ifHeaderHolds = Effect.fn("WebDav.ifHeaderHolds")(
       }),
     ),
 );
+
+const entityTagMethods = ["DELETE", "MOVE", "COPY", "PROPPATCH"];
 
 const read = Effect.fn("WebDav.read")(function* (
   request: Request,
@@ -139,14 +142,24 @@ export const handle = Effect.fn("WebDav.handle")(function* (request: Request) {
     userId: access.user.id,
     lockTokens: submittedLockTokens(conditions.value),
   });
-  if (!conditions.value.length) return yield* change;
-  const holds = ifHeaderHolds(conditions.value, url, target, access);
+  const checksEntityTags =
+    entityTagMethods.includes(method) &&
+    (request.headers.has("if-match") || request.headers.has("if-none-match"));
+  if (!conditions.value.length && !checksEntityTags) return yield* change;
+  const holds = Effect.gen(function* () {
+    if (!(yield* ifHeaderHolds(conditions.value, url, target, access)))
+      return false;
+    if (!checksEntityTags) return true;
+    const entry = yield* entryOrNull(target);
+    // external: A missing item answers 404 whatever the conditions (RFC 9110 section 13.2.1).
+    return entry === null || entityTagsHold(request, fileTag(entry));
+  });
   if (!(yield* holds))
     return textResponse(
       412,
-      "A condition in the If header does not hold. The item was not changed.",
+      "A condition in the If, If-Match or If-None-Match header does not hold. The item was not changed.",
     );
-  // external: RFC 4918 If conditions must still hold when the mutation acquires its paths.
+  // external: Request conditions must still hold when the mutation acquires its paths.
   const drive = yield* Drive;
   const verify = holds.pipe(
     Effect.provideService(Drive, drive),
@@ -165,7 +178,7 @@ export const handle = Effect.fn("WebDav.handle")(function* (request: Request) {
             cause: new TRPCError({
               code: "PRECONDITION_FAILED",
               message:
-                "A condition in the If header no longer holds because another change landed first. The item was not changed.",
+                "A condition in the If, If-Match or If-None-Match header no longer holds because another change landed first. The item was not changed.",
             }),
           }),
     ),

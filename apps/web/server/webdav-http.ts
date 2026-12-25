@@ -107,6 +107,22 @@ export function requestedMtime(request: Request) {
   return new Date(Number(header.trim()) * 1000);
 }
 
+function matchesETag(header: string, tag: string) {
+  return (
+    header === "*" || header.split(",").some((value) => value.trim() === tag)
+  );
+}
+
+/** Whether If-Match and If-None-Match allow a write to an item with `tag`, null when missing. */
+export function entityTagsHold(request: Request, tag: string | null) {
+  const noneMatch = request.headers.get("if-none-match");
+  const match = request.headers.get("if-match");
+  return !(
+    (noneMatch && tag !== null && matchesETag(noneMatch, tag)) ||
+    (match && (tag === null || !matchesETag(match, tag)))
+  );
+}
+
 export function parseLock(info: XmlElement, request: Request) {
   if (info.namespace !== DAV || info.local !== "lockinfo")
     return textResponse(400, "A LOCK body must be a DAV:lockinfo element.");
