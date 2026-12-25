@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { UploadPlan } from "@/lib/upload-plan";
-import type { ClashPrompt } from "@/lib/use-upload-queue";
+import type { ClashPrompt } from "@/lib/clash-prompts";
 
 /** Asks what to do with an upload whose name is taken: replace, keep both, or skip. */
 export function UploadConflictDialog({
