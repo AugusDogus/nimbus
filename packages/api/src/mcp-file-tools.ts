@@ -241,7 +241,8 @@ const readText = defineEffectTool({
     maxBytes: z
       .number()
       .int()
-      .min(1)
+      // The longest UTF-8 character, so every read advances.
+      .min(4)
       .max(MAX_TEXT_READ_BYTES)
       .default(64 * 1024),
   }),

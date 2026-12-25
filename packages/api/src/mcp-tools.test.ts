@@ -208,6 +208,23 @@ describe("MCP tools", () => {
     });
   });
 
+  it("always advances through text, whatever its characters' length", async () => {
+    await writeFile(path.join(root, "docs", "emoji.txt"), "😀hello");
+    expect(
+      await failure("read_text", { path: "docs/emoji.txt", maxBytes: 3 }),
+    ).toContain("input schema");
+    expect(
+      await value("read_text", { path: "docs/emoji.txt", maxBytes: 4 }),
+    ).toMatchObject({ content: { text: "😀", nextOffset: 4 } });
+    expect(
+      await value("read_text", {
+        path: "docs/emoji.txt",
+        offset: 4,
+        maxBytes: 5,
+      }),
+    ).toMatchObject({ content: { text: "hello", nextOffset: null } });
+  });
+
   it("creates files but replaces them only when asked, checking the etag", async () => {
     expect(
       await value("write_text", { path: "docs/notes.md", content: "# Notes" }),
