@@ -200,7 +200,8 @@ serves, so an older image pulled later keeps the floor a newer one set. Once a r
 installed, whether it is still newer is decided in the same queued write that reserves its
 sequence, against what ran by the time that write's turn comes, and that write is durable (fsync
 of the file and its folder) before the handover starts, so no failure after that lets an older
-build be offered again. State writes are made one at a time, each through a temporary file of its
+build be offered again. A build whose handover failed before it ran can be installed again until
+the supervisor restarts. State writes are made one at a time, each through a temporary file of its
 own, and a write that fails fails the step that needed it. If the state file is damaged or cannot
 be read, the supervisor starts the built-in release and installs and rolls back nothing, since it
 can no longer tell an update from a downgrade; it says so, and leaves the file for an

@@ -39,7 +39,7 @@ const inspect = Effect.fn("Updater.inspect")(function* (
   source: Extract<UpdateSource, { kind: "url" }>,
   trust: TrustRoot,
   identity: ReleaseIdentity,
-  watermark: () => number,
+  highestNotReinstallable: () => number,
 ) {
   const files = yield* fetchManifest(source);
   if (
@@ -59,7 +59,7 @@ const inspect = Effect.fn("Updater.inspect")(function* (
   const offer = UpdateOffer.decide({
     manifest,
     identity,
-    highestRun: watermark(),
+    highestRun: highestNotReinstallable(),
     image: abi,
   });
   return { offer, files };
@@ -219,7 +219,7 @@ export const updater = Effect.fn("Updater.make")(function* (
       source,
       trust.value,
       identity,
-      state.watermark,
+      state.highestNotReinstallable,
     ).pipe(Effect.tapError(({ message }) => record(message)));
     const message = UpdateOffer.describe(offer);
     const { manifest } = offer;
@@ -267,6 +267,7 @@ export const updater = Effect.fn("Updater.make")(function* (
   const ran = Effect.fn("Updater.ran")(function* (name: string | null) {
     const sequence =
       name === null ? builtInSequence : (known.get(name)?.build.sequence ?? 0);
+    state.started(sequence);
     const caughtUp =
       offered &&
       name !== null &&

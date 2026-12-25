@@ -35,11 +35,17 @@ export const makeUpdateState = Effect.fn("UpdateState.make")(function* ({
   if (Result.isFailure(read)) log(read.failure.message);
   let state = Result.isSuccess(read) ? read.success : ReleaseFiles.empty();
   let unrecorded: string | null = null;
+  let reservedButNeverRan: number | null = null;
   const writes = yield* Semaphore.make(1);
   const sequence = builtIn.build?.sequence ?? 0;
   const key = builtIn.build && ReleaseFiles.watermarkKey(builtIn.build);
   const watermark = () =>
     Math.max(sequence, key ? (state.watermarks[key] ?? 0) : 0);
+
+  const highestNotReinstallable = () => {
+    const highest = watermark();
+    return reservedButNeverRan === highest ? highest - 1 : highest;
+  };
 
   const raised = (current: ReleaseState, build: number) =>
     key
@@ -93,7 +99,11 @@ export const makeUpdateState = Effect.fn("UpdateState.make")(function* ({
     problem,
     blocked: () => problem ?? unrecorded,
     watermark,
+    highestNotReinstallable,
     raised,
+    started: (build: number) => {
+      if (reservedButNeverRan === build) reservedButNeverRan = null;
+    },
     save,
     record,
     rollbackTarget,
@@ -106,11 +116,17 @@ export const makeUpdateState = Effect.fn("UpdateState.make")(function* ({
     ),
     reserve: Effect.fn("UpdateState.reserve")((build: number) =>
       save((current) =>
-        build <= watermark()
+        build <= highestNotReinstallable()
           ? new UpdateRefusal({
               message: `Build ${build} was installed but is no longer newer than what ran here meanwhile (build ${watermark()}), so it was not started.`,
             })
           : raised(current, build),
+      ).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            reservedButNeverRan = build;
+          }),
+        ),
       ),
     ),
   };

@@ -1,8 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { brotliCompressSync, constants, gzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { brotliCompress, constants, gzip } from "node:zlib";
 import type { CompiledIconTheme } from "./icon-theme-compiler";
+
+const gzipAsync = promisify(gzip);
+const brotliAsync = promisify(brotliCompress);
 
 /**
  * One installed icon theme on disk: a directory holding its manifest, its icons and its licence,
@@ -48,11 +52,11 @@ async function write(
     await writeFile(path.join(staging, manifest), manifestJson);
     await writeFile(
       path.join(staging, `${manifest}.gz`),
-      gzipSync(manifestJson, { level: 9 }),
+      await gzipAsync(manifestJson, { level: 9 }),
     );
     await writeFile(
       path.join(staging, `${manifest}.br`),
-      brotliCompressSync(manifestJson, {
+      await brotliAsync(manifestJson, {
         params: { [constants.BROTLI_PARAM_QUALITY]: 11 },
       }),
     );
