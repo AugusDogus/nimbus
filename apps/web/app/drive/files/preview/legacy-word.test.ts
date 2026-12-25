@@ -13,6 +13,25 @@ describe("LegacyWord.read", () => {
     );
   });
 
+  it("joins text stored in several pieces, keeping endnotes apart from the main text", () => {
+    expect(
+      LegacyWord.read(
+        word97("Hello wo", {
+          rest: [
+            { text: "rld ☕\rLast", compressed: false },
+            { text: " line", compressed: true },
+            { text: "End", compressed: true },
+            { text: "note\r", compressed: false },
+          ],
+          endnotes: "Endnote\r".length,
+        }),
+      ),
+    ).toEqual({
+      type: "ready",
+      paragraphs: ["Hello world ☕", "Last line", "Endnote"],
+    });
+  });
+
   it("says an encrypted document is encrypted, and a broken one damaged", () => {
     expect(LegacyWord.read(word97("Hidden\r", { encrypted: true }))).toEqual({
       type: "encrypted",

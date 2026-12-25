@@ -31,7 +31,8 @@ const utf16 = new TextDecoder("utf-16le");
 
 /**
  * The characters in each of `ranges`, through the piece table in the table stream's CLX: each
- * piece is UTF-16, or "compressed" to one Windows-1252 byte per character.
+ * piece is UTF-16, or "compressed" to one Windows-1252 byte per character. A piece can end
+ * within a word, so only the ranges are kept apart, by a paragraph mark.
  */
 function pieces(
   document: Uint8Array,
@@ -63,8 +64,8 @@ function pieces(
   const plc = viewOf(table.subarray(fcClx + at + 5, fcClx + at + 5 + size));
   check(plc.byteLength === size && size >= 4 && (size - 4) % 12 === 0);
   const pieceCount = (size - 4) / 12;
-  const parts: string[] = [];
-  for (const [from, to] of ranges)
+  const texts = ranges.map(([from, to]) => {
+    const parts: string[] = [];
     for (let index = 0; index < pieceCount; index++) {
       const pieceStart = plc.getUint32(index * 4, true);
       const pieceEnd = plc.getUint32(index * 4 + 4, true);
@@ -86,7 +87,9 @@ function pieces(
         );
       }
     }
-  return parts.join("\r");
+    return parts.join("");
+  });
+  return texts.join("\r");
 }
 
 /**
