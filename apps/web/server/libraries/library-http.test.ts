@@ -295,10 +295,7 @@ describe("library", () => {
     expect((await call("library", { token })).status).toBe(200);
     t.advance(60_000);
     await t.drive.write("library/kitchen/Guides/02_Shaping a loaf.mp4");
-    LibraryCatalog.noteChange(
-      t.ctx,
-      t.drive.absolute("library/kitchen/Guides"),
-    );
+    LibraryCatalog.invalidate(t.drive.absolute("library/kitchen/Guides"));
     const response = await call("library", { token });
     expect(response.headers.get("cache-control")).toBe("private, no-cache");
     const etag = response.headers.get("etag");

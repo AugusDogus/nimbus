@@ -2,7 +2,6 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { check, io, type DriveFailure } from "@nimbus/api/drive-runtime";
 import { refused } from "../implementation/appearance";
-import { runLibrary } from "./runtime";
 import path from "node:path";
 import { and, asc, eq } from "drizzle-orm";
 import type { IconChoice } from "@/lib/icon-choice";
@@ -263,24 +262,10 @@ const chooseEffect = Effect.fn("Appearance.choose")(function* (
   return resolved;
 });
 
-const read = <A>(effect: Effect.Effect<A, DriveFailure>) =>
-  effect.pipe(
-    Effect.mapError((error) => error.cause),
-    Effect.runPromise,
-  );
-
 export const IconThemeLibrary = {
   directoryEffect,
   currentEffect,
   listEffect,
   chooseEffect,
   removeEffect,
-  directory: (userId: string, theme: string) =>
-    read(directoryEffect(userId, theme)),
-  current: (userId: string) => read(currentEffect(userId)),
-  list: (userId: string) => read(listEffect(userId)),
-  choose: (userId: string, theme: string) =>
-    runLibrary(chooseEffect(userId, theme)),
-  remove: (userId: string, theme: string) =>
-    runLibrary(removeEffect(userId, theme)),
 } as const;

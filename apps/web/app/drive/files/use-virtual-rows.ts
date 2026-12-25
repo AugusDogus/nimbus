@@ -258,28 +258,11 @@ export function useVirtualRows<T>({
     );
   }, [geometry]);
 
-  /** Layout coordinates of a viewport point, for hit-testing pointer gestures. */
-  const toLayout = useCallback(
-    (clientX: number, clientY: number) => {
-      const container = containerRef.current;
-      if (!container) return null;
-      const rect = container.getBoundingClientRect();
-      return {
-        x: clientX - rect.left,
-        y: clientY - rect.top,
-        width: rect.width,
-      };
-    },
-    [containerRef],
-  );
-
   return {
     range,
     room,
     revealRow,
     showRow,
     rowsPerPage,
-    toLayout,
-    scrollerRef,
   };
 }

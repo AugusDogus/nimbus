@@ -181,10 +181,6 @@ export const Rank = {
 const holdsAsTyped = (name: string, term: string) =>
   term.length === 1 ? name.startsWith(term) : name.includes(term);
 
-/** Whether folded `name` holds folded `term`, as typed or without accents. */
-export const nameHolds = (name: string, term: string) =>
-  holdsAsTyped(name, term) || holdsAsTyped(plain(name), plain(term));
-
 /** Word bits of `terms` held by folded `name`, as typed or without accents. */
 export function termBits(name: string, terms: readonly string[]) {
   let bits = 0;

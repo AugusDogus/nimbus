@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { refused } from "../implementation/appearance";
-import { runLibrary } from "./runtime";
 import * as OpenVsx from "../implementation/open-vsx";
 
 /**
@@ -165,8 +164,4 @@ export type DownloadedExtension = Effect.Success<
 export const OpenVsxClient = {
   searchEffect,
   downloadEffect,
-  search: (...args: Parameters<typeof searchEffect>) =>
-    runLibrary(searchEffect(...args)),
-  download: (...args: Parameters<typeof downloadEffect>) =>
-    runLibrary(downloadEffect(...args)),
 } as const;

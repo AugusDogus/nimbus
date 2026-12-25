@@ -3,7 +3,6 @@ import * as Layer from "effect/Layer";
 import { check, io } from "@nimbus/api/drive-runtime";
 import { makeCatalog, CatalogStore } from "../implementation/library-catalog";
 import { runLibrary } from "./library-run";
-import { EventLoopStalls } from "../event-loop-stalls";
 import { createHmac, hkdfSync } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
@@ -518,12 +517,6 @@ type CatalogContext = Pick<LibraryContext, "db" | "now" | "drive" | "secret">;
 // A scan is shared only for the same ordered folders. Changes during a pass mark it dirty
 // and a different scope at completion discards it before the synchronous transaction.
 const catalog = makeCatalog();
-let settleTimer: ReturnType<typeof setTimeout> | null = null;
-
-function stopUpdates() {
-  if (settleTimer) clearTimeout(settleTimer);
-  settleTimer = null;
-}
 
 const catalogLayer = (ctx: CatalogContext) =>
   Layer.succeed(CatalogStore, {
@@ -546,6 +539,10 @@ const readItems = (ctx: CatalogContext, id: string, target: CatalogTarget) =>
 const refresh = (ctx: CatalogContext, id: string) =>
   catalog.refreshLibrary(id).pipe(Effect.provide(catalogLayer(ctx)));
 
+/**
+ * A file or folder at `changed` (absolute, or relative to the data root) changed: libraries
+ * whose folders hold it, or lie inside it, are reconciled at their next read or update.
+ */
 function invalidate(changed: string) {
   const relative = path
     .relative(getDataRoot(), path.resolve(getDataRoot(), changed))
@@ -586,36 +583,11 @@ export const LibraryCatalog = {
   refresh,
   items: (ctx: CatalogContext, id: string, target: CatalogTarget) =>
     runLibrary(readItems(ctx, id, target)),
-
-  /**
-   * A file or folder at `changed` (absolute, or relative to the data root) changed: libraries
-   * whose folders hold it, or lie inside it, are reconciled shortly.
-   */
-  noteChange(
-    ctx: Pick<LibraryContext, "db" | "now" | "drive" | "secret">,
-    changed: string,
-  ) {
-    if (!invalidate(changed) || settleTimer) return;
-    settleTimer = setTimeout(() => {
-      settleTimer = null;
-      void EventLoopStalls.track("library catalog update", () =>
-        LibraryCatalog.reconcileDirty(ctx),
-      ).catch((error: unknown) =>
-        console.error(
-          `Nimbus could not update a library catalog: ${error instanceof Error ? error.name : typeof error}. Paired devices see the change at their next library request.`,
-        ),
-      );
-    }, settleMs);
-    settleTimer.unref?.();
-  },
-
   refreshLibrary: (ctx: CatalogContext, id: string) =>
     runLibrary(refresh(ctx, id)),
   forget(id: string) {
     catalog.forget(id);
   },
-  reconcileDirty: (ctx: CatalogContext) => runLibrary(dirty(ctx)),
-  reconcileAll: (ctx: CatalogContext) => runLibrary(all(ctx)),
   whenIdle: () => runLibrary(catalog.whenIdle()),
 
   /** Tests only: run `hooks` in every scan until the returned function restores the defaults. */
@@ -630,6 +602,5 @@ export const LibraryCatalog = {
   /** Forget every cached scan, as a restart would. */
   resetForTest() {
     catalog.reset();
-    stopUpdates();
   },
 } as const;

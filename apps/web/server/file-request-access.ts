@@ -6,8 +6,6 @@ import { LinkPasswordAttempts } from "./link-password-attempts";
 import { RateLimiter } from "./rate-limit";
 import { UnlockCookie } from "./unlock-cookie";
 
-export { activeFileRequest } from "./link-access";
-
 const unlockScope = (
   request: FileRequest & { passwordHash: string },
   // Sent to the request's details endpoint and to the upload endpoint.

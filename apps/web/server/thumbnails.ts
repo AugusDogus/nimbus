@@ -6,9 +6,8 @@ import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import { previewPromise } from "./preview-runtime";
 import * as ManagedRuntime from "effect/ManagedRuntime";
-import { driveError, io } from "@nimbus/api/drive-runtime";
+import { io } from "@nimbus/api/drive-runtime";
 import { ThumbnailRenderFailure } from "./contracts/thumbnail";
-import { makeLimiter } from "./implementation/preview-jobs";
 import { layer, Thumbnails } from "./implementation/thumbnails";
 import { isFsError } from "@nimbus/api/safe-path";
 import type { FileKind } from "@/lib/file-kind";
@@ -24,8 +23,6 @@ export type ThumbnailSource = {
   mtimeMs: number;
   kind: FileKind;
 };
-
-export type { ThumbnailResult } from "./contracts/thumbnail";
 
 /** Produces a WebP thumbnail. Abort means every requester left: stop work. */
 export type ThumbnailRenderer = (
@@ -125,16 +122,6 @@ export function decodeError(reply: DecodeReply) {
 
 export const imageRenderer: ThumbnailRenderer = (absolute, signal) =>
   finishThumbnail(absolute, signal);
-
-/** Promise boundary for callers that still submit native tasks. */
-export function createLimiter(limit: number, maxQueued: number, busy: string) {
-  const admit = makeLimiter(limit, maxQueued, busy);
-  return <T>(task: () => Promise<T>, signal: AbortSignal) =>
-    admit(io("run limited task", task), signal).pipe(
-      Effect.mapError(driveError),
-      Effect.runPromise,
-    );
-}
 
 const renderer = (render: ThumbnailRenderer) => (absolute: string) =>
   Effect.tryPromise({

@@ -275,9 +275,7 @@ function describe({ change, outcome }: Recovery) {
 export const PendingChanges = {
   identityAt,
   blocksRestoreEffect,
-  blocksRestore: adapter(blocksRestoreEffect),
   forgetTrashItemEffect,
-  forgetTrashItem: adapter(forgetTrashItemEffect),
   trashMarker,
   restoreMarker,
   recoverEffect,
@@ -285,6 +283,5 @@ export const PendingChanges = {
   recoverOwnedEffect,
   recoverOwned: adapter(recoverOwnedEffect),
   pathOfEffect,
-  pathOf: adapter(pathOfEffect),
   describe,
 } as const;

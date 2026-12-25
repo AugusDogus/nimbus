@@ -439,9 +439,6 @@ export function createDriveStore(database: Database): DriveStore {
     async getShare(token) {
       return ShareRecords.byToken(database, token);
     },
-    async shareById(id) {
-      return ShareRecords.byId(database, id);
-    },
     async listShares(userId) {
       return ShareRecords.byCreator(database, userId);
     },
@@ -859,19 +856,6 @@ export function createDriveStore(database: Database): DriveStore {
     async listHomes() {
       return database.select().from(homes);
     },
-    async hasHomeWithin(path) {
-      if (!path)
-        return (await database.select().from(homes).limit(1)).length > 0;
-      return (
-        (
-          await database
-            .select()
-            .from(homes)
-            .where(atOrUnder(homes.path, path))
-            .limit(1)
-        ).length > 0
-      );
-    },
     async createHome(home, grant) {
       database.transaction((tx) => {
         tx.insert(homes).values(home).run();
@@ -901,11 +885,6 @@ export function createDriveStore(database: Database): DriveStore {
       await database
         .insert(homeContainers)
         .values({ path, createdAt: Date.now() });
-    },
-    async removeHomeContainer(path) {
-      await database
-        .delete(homeContainers)
-        .where(eq(homeContainers.path, path));
     },
     async sharingAt(paths) {
       if (!paths.length) return { grants: [], links: [], fileRequests: [] };

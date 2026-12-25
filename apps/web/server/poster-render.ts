@@ -358,5 +358,4 @@ export const PosterRender = {
   sourceOf,
   available,
   master: previewPromise(master),
-  scaled: previewPromise(scaled),
 } as const;

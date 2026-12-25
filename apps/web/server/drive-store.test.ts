@@ -288,14 +288,12 @@ test("a refunded claim frees one download, and claims racing refunds never excee
 
 test("a live link is found by its id whoever made it, and not once turned off", async () => {
   await store.createShare(share("found", "docs"));
-  expect(await store.shareById("found")).toMatchObject({
-    id: "found",
-    targets: ["docs"],
-    createdBy: "owner",
+  expect(await store.shareSnapshot("found")).toMatchObject({
+    share: { id: "found", targets: ["docs"], createdBy: "owner" },
   });
-  expect(await store.shareById("missing")).toBeNull();
+  expect(await store.shareSnapshot("missing")).toBeNull();
   await store.revokeShare({ kind: "any", id: "found" });
-  expect(await store.shareById("found")).toBeNull();
+  expect(await store.shareSnapshot("found")).toBeNull();
 });
 
 test("a link changes only as it was checked: same creator, same members", async () => {
@@ -738,7 +736,7 @@ test("shared paths list each live path with sharing once, by kind, without trash
   });
 });
 
-test("home containers are recorded once and can be forgotten", async () => {
+test("home containers are recorded once", async () => {
   expect(await store.listHomeContainers()).toEqual([]);
   await store.addHomeContainer("users");
   await expect(store.addHomeContainer("users")).rejects.toThrow();
@@ -747,8 +745,6 @@ test("home containers are recorded once and can be forgotten", async () => {
     "team/people",
     "users",
   ]);
-  await store.removeHomeContainer("users");
-  expect(await store.listHomeContainers()).toEqual(["team/people"]);
 });
 
 test("records opens and stars of a bookmark in one statement each", async () => {

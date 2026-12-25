@@ -506,7 +506,7 @@ describe("paired devices", () => {
     expect(!refused.ok && refused.error.code).toBe("token_invalid");
     // The OAuth revocation endpoint leaves device tokens alone.
     await handleRevoke(
-      { ...t.ctx, origin: testOrigin, secret: t.ctx.secret },
+      { ...t.ctx, origin: testOrigin, getSession: async () => null },
       new Request(`${testOrigin}/oauth/revoke`, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },

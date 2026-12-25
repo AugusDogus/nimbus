@@ -81,5 +81,3 @@ export function createVectorIndexer({
 
 export const describe = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
-
-export type VectorIndexer = ReturnType<typeof createVectorIndexer>;

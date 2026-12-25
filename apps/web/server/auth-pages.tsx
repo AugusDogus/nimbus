@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { io, driveError, type DriveFailure } from "@nimbus/api/drive-runtime";
+import { io, type DriveFailure } from "@nimbus/api/drive-runtime";
 import { AuthPageData } from "@/app/auth/auth-page-data";
 import { AuthScreen } from "@/app/auth/auth-screen";
 import { CallbackUrl } from "@/lib/callback-url";
@@ -75,6 +75,4 @@ const renderEffect = Effect.fn("AuthPages.render")(function* (
 
 export const AuthPages = {
   renderEffect,
-  render: (...args: Parameters<typeof renderEffect>) =>
-    renderEffect(...args).pipe(Effect.mapError(driveError), Effect.runPromise),
 } as const;

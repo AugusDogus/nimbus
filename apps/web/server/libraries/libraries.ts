@@ -3,7 +3,7 @@ import * as Layer from "effect/Layer";
 import { check, resolve, io, DriveFailure } from "@nimbus/api/drive-runtime";
 import { LibraryDenied } from "../contracts/library";
 import * as Settings from "../implementation/library-settings";
-import { ownerResult, runLibrary } from "./library-run";
+import { ownerResult } from "./library-run";
 import { lstat } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { and, asc, eq, inArray } from "drizzle-orm";
@@ -116,15 +116,6 @@ const folder = Effect.fn("LibrarySettings.folder")(function* (
     });
   return path;
 });
-
-const folderRefusal = (...args: Parameters<typeof folder>) =>
-  folder(...args).pipe(
-    Effect.map((path) => ({ path })),
-    Effect.catchTags({
-      LibraryDenied: ({ error }) => Effect.succeed({ refusal: error }),
-    }),
-    runLibrary,
-  );
 
 const libraryTarget = (id: string, title: string) => ({
   type: "library" as const,
@@ -285,8 +276,6 @@ const updateEffect = (
 ) => Settings.update(...args).pipe(Effect.provide(settingsLayer(ctx)));
 
 export const Libraries = {
-  folderRefusal,
-
   /** The libraries of `ownerId`, oldest first. */
   list(ctx: Pick<LibraryContext, "db" | "now">, ownerId: string): Library[] {
     const owned = ctx.db

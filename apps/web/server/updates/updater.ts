@@ -58,12 +58,6 @@ export const fetchManifestHereEffect: FetchManifestEffect = Effect.fn(
   };
 });
 
-export const fetchManifestHere: FetchManifest = (source) =>
-  answer(
-    fetchManifestHereEffect(source),
-    (files) => ({ ok: true, ...files }) as const,
-  );
-
 const storage = ({ releases, log }: UpdateSettings) =>
   Layer.succeed(
     UpdateStorage,
@@ -178,5 +172,3 @@ export async function createUpdater({
     prune: (running: readonly string[]) => runPrune(service.prune(running)),
   };
 }
-
-export type Updater = Awaited<ReturnType<typeof createUpdater>>;

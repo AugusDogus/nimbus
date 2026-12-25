@@ -20,17 +20,6 @@ function canMove(entry: FileEntry) {
   );
 }
 
-function canMoveInto(source: FileEntry, destination: FileEntry) {
-  return (
-    canMove(source) &&
-    destination.type === "dir" &&
-    destination.permission !== "read" &&
-    destination.path !== source.path &&
-    !destination.path.startsWith(`${source.path}/`) &&
-    destination.path !== source.path.split("/").slice(0, -1).join("/")
-  );
-}
-
 function canTrash(entry: FileEntry) {
   return entry.permission !== "read" && !entry.fixed;
 }
@@ -58,7 +47,6 @@ function outermost<T extends Pick<FileEntry, "path" | "type">>(
 
 export const FileEntry = {
   canMove,
-  canMoveInto,
   canTrash,
   outermost,
 } as const;

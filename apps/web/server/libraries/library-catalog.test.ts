@@ -660,7 +660,7 @@ test("a change during a scan is not lost when the scan finishes", async () => {
       if (relative !== "library/kitchen/Guides") return;
       // The top folder was already read: this file arrives behind the scan.
       await file("library/kitchen/Late.md", "late");
-      LibraryCatalog.noteChange(t.ctx, "library/kitchen/Late.md");
+      LibraryCatalog.invalidate("library/kitchen/Late.md");
     },
   });
   try {

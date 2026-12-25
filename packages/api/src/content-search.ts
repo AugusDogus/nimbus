@@ -1,6 +1,4 @@
-import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { Access } from "./access";
 import { ContentFusion, MEANING_FLOOR, type FusedHit } from "./content-fusion";
 import type { ContentIndexReader } from "./content-index";
 import type { ContentQuery, ContentSnippet } from "./content-query";
@@ -9,12 +7,10 @@ import {
   SearchFailure,
   type ContentAnswer,
   type ContentRequest,
-  type ContentResult,
   type Caller,
 } from "./contracts/search";
-import { io, runDrive } from "./drive-runtime";
+import { io } from "./drive-runtime";
 import * as Search from "./implementation/search";
-import { adaptSearchError } from "./search-service";
 
 export type {
   ContentAnswer,
@@ -60,20 +56,6 @@ export const provideContentSearch = (service: ContentSearchService) =>
     snippets: (query, hits) =>
       io("load matching passages", () => service.snippets(query, hits)),
   });
-
-export const searchContent = (
-  access: Access,
-  root: string,
-  typed: string,
-  page: { limit: number; offset: number },
-  signal?: AbortSignal,
-): Promise<ContentResult> =>
-  runDrive(
-    Search.content(access, root, typed, page, signal).pipe(
-      Effect.provide(contentsLayer),
-      adaptSearchError,
-    ),
-  );
 
 /** Passages compared with a search's vector: enough for some fifty files in most drives. */
 const PASSAGES = 100;

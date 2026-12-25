@@ -4,10 +4,7 @@ import type { ContentDrive } from "@nimbus/api/file-versions";
 import type { UploadMetadata } from "@/server/contracts/uploads";
 import type { UploadStore } from "@/server/upload-store";
 import { uploads, type PublishResult } from "@/server/upload-publish";
-export { UploadConflict, UploadMetadata } from "@/server/contracts/uploads";
-
-export const ensureFolders = (...args: Parameters<typeof uploads.folders>) =>
-  runDrive(uploads.folders(...args));
+export { UploadMetadata } from "@/server/contracts/uploads";
 
 export const commitUpload = (
   store: UploadStore,

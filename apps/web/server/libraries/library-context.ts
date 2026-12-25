@@ -15,7 +15,7 @@ export type PairingOrigin =
 
 /**
  * What the library API depends on. `library-runtime.ts` builds it from the environment; tests
- * pass a migrated temporary database, a fixed clock and a fake session.
+ * pass a migrated temporary database and a fixed clock.
  */
 export type LibraryContext = {
   db: Database;
@@ -26,7 +26,6 @@ export type LibraryContext = {
   now: () => number;
   /** This run of the server (see ServerRun); media addresses end with it. */
   run: () => string;
-  getSession: (headers: Headers) => Promise<BrowserSession | null>;
 };
 
 const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);

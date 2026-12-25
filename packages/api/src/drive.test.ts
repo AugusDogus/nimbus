@@ -852,9 +852,8 @@ describe("drive workflows", () => {
       await expect(moved.shares.removeItems({ id })).rejects.toMatchObject(
         changed,
       );
-      expect(await memory.store.shareById(id)).toMatchObject({
-        maxDownloads: null,
-        targets: ["docs", "private.txt"],
+      expect(await memory.store.shareSnapshot(id)).toMatchObject({
+        share: { maxDownloads: null, targets: ["docs", "private.txt"] },
       });
     });
     it("trashing an item removes it from every link for good, and the link goes with its last item", async () => {

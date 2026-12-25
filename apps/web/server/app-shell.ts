@@ -1,6 +1,6 @@
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
-import { check, io, driveError, DriveFailure } from "@nimbus/api/drive-runtime";
+import { check, io, DriveFailure } from "@nimbus/api/drive-runtime";
 import { access, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants } from "node:zlib";
@@ -284,6 +284,11 @@ const development = Effect.fn("AppShell.development")(function* (
 const viteOrigin = Config.String("NIMBUS_VITE_ORIGIN").pipe(
   Config.withDefault(""),
 );
+/**
+ * The shell for this process: the built client, or Vite at `NIMBUS_VITE_ORIGIN` in development.
+ * A built client also serves the hashed assets of `earlierBuilds`, the built clients of the
+ * releases an update replaced (see StaticFiles.withEarlierAssets).
+ */
 const startEffect = Effect.fn("AppShell.start")(function* (
   mode: { development: boolean },
   earlierBuilds: string[] = [],
@@ -306,13 +311,6 @@ const startEffect = Effect.fn("AppShell.start")(function* (
 
 export const AppShell = {
   startEffect,
-  /**
-   * The shell for this process: the built client, or Vite at `NIMBUS_VITE_ORIGIN` in development.
-   * A built client also serves the hashed assets of `earlierBuilds`, the built clients of the
-   * releases an update replaced (see StaticFiles.withEarlierAssets).
-   */
-  start: (...args: Parameters<typeof startEffect>) =>
-    startEffect(...args).pipe(Effect.mapError(driveError), Effect.runPromise),
 
   /**
    * Whether a GET request asks for a page rather than a file. Browsers mark navigations with

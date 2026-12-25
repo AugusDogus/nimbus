@@ -260,8 +260,6 @@ export const PdfRender = {
   available: () => installed() !== null,
   /** The page count and the sizes of the first pages. */
   info: previewPromise(info),
-  /** The title, page count and first page's size in points. */
-  summary: previewPromise(summary),
   /** Page `number` (from 1) as a JPEG image `width` pixels wide. */
   page: previewPromise(page),
 } as const;

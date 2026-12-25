@@ -355,11 +355,6 @@ describe.skipIf(!built)("handover with real servers", () => {
       secret,
       now: () => now++,
       run: () => "setup",
-      getSession: async () => ({
-        userId,
-        sessionId: "setup",
-        impersonatedBy: null,
-      }),
     };
     const library = await Libraries.create(
       ctx,

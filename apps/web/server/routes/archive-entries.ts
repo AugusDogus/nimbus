@@ -123,9 +123,6 @@ export const folderRootEffect = Effect.fn("Archive.folderRoot")(function* (
   return [{ relative, name: "", isDirectory: true }];
 });
 
-export const folderRoot = (relative: string) =>
-  runDrive(folderRootEffect(relative));
-
 /**
  * Walk the requested items breadth first, yielding readable entries. A root
  * named "" contributes its contents at the top level. Removed entries are skipped. Access is

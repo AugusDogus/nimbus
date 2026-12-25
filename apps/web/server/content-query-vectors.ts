@@ -99,5 +99,3 @@ export function createQueryVectors({ embed, ...options }: QueryVectorsOptions) {
       Effect.runPromise(queries.vector(typed, arrivedAt)),
   };
 }
-
-export type QueryVectors = ReturnType<typeof createQueryVectors>;

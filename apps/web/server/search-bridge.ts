@@ -273,7 +273,6 @@ export const ensureSearchIndex = (
 
 /** Resolves once the drive index has been built for the first time since startup. */
 export const searchIndexedEffect = server.indexedEffect;
-export const searchIndexed = () => server.indexed;
 
 /** End the drive index for good, as a draining server does. */
 export const stopSearchIndex = () => server.stop();

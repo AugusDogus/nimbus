@@ -281,13 +281,9 @@ function holdScopes<T>(
 const acquireScopes = (scopes: readonly [HeldScope, ...HeldScope[]]) =>
   state().scopes.acquire(scopes);
 
-const holdSharingPolicy = <T>(operation: () => Promise<T>) =>
-  holdScopes([sharingScope("")], operation);
-
 export const FileMutations = {
   driveScope,
   trashScope,
-  holdSharingPolicy,
   holdScopes,
   acquireScopes,
 } as const;
