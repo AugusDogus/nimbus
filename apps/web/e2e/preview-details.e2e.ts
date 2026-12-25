@@ -5,7 +5,7 @@ import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import sharp from "sharp";
 import { z } from "zod";
-import { asMember, client, port, test } from "./helpers";
+import { action, asMember, client, port, test } from "./helpers";
 
 async function dataRoot() {
   const manifest: unknown = JSON.parse(
@@ -367,4 +367,47 @@ test("restoring a version from the details shows the restored content's SHA-256"
   await page.keyboard.press("Escape");
   await expect(versions).toBeHidden();
   await expect(details.getByTitle(sha256("first"))).toBeVisible();
+});
+
+test("a link turned off from the file's menu is gone from its details when previewed again", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const rpc = await client(context);
+  const folder = `revoked-${randomUUID()}`;
+  await rpc.files.createFolder.mutate({ name: folder });
+  await writeFile(path.join(await dataRoot(), folder, "plan.txt"), "plan");
+  await rpc.shares.create.mutate({
+    path: `${folder}/plan.txt`,
+    expiresAt: null,
+    mode: "view",
+  });
+  await page.goto(`/browse/${folder}`);
+  const { preview, details } = await openDetails(page, "plan.txt", isMobile);
+  const sharing = details.getByRole("region", { name: "Sharing" });
+  await expect(sharing.getByText("View-only link")).toBeVisible();
+  // On a phone the open sheet covers the preview's bar; it folds first.
+  if (isMobile)
+    await preview.getByRole("button", { name: "Fewer details" }).click();
+  await preview.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(preview).toBeHidden();
+
+  await action(page, "plan.txt", "Share", isMobile);
+  const dialog = page.getByRole("dialog", {
+    name: "Share plan.txt",
+    exact: true,
+  });
+  await dialog
+    .getByRole("button", { name: "Options for View only link", exact: true })
+    .click();
+  await page.getByRole("menuitem", { name: "Turn off", exact: true }).click();
+  await dialog.getByRole("button", { name: "Turn off", exact: true }).click();
+  await expect(dialog.getByText("No links yet.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  await openDetails(page, "plan.txt", isMobile);
+  await expect(sharing.getByText("Not shared")).toBeVisible();
+  await expect(sharing.getByText("View-only link")).toHaveCount(0);
 });

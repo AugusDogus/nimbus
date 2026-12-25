@@ -35,6 +35,7 @@ import {
 } from "./link-editor";
 import { LinkKind } from "./link-kind";
 import { ShareSection } from "./share-section";
+import { refreshPublicLinks } from "./refresh-public-links";
 
 /** A public link to the item, whoever made it (see `shares.forItem`). */
 type ItemShareLink = inferRouterOutputs<WebRouter>["shares"]["forItem"][number];
@@ -375,9 +376,8 @@ export function ShareLinks({
       else if (action === "removeItem")
         await trpcClient.shares.removeItems.mutate({ id: row.link.id });
       else await trpcClient.shares.revoke.mutate({ id: row.link.id });
-      await queryClient.invalidateQueries({
-        queryKey: [row.kind === "share" ? "shares" : "file-requests"],
-      });
+      if (row.kind === "share") await refreshPublicLinks();
+      else await queryClient.invalidateQueries({ queryKey: ["file-requests"] });
       close("new");
       toast.success(
         row.kind === "upload"

@@ -9,12 +9,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { queryClient, trpcClient } from "@/lib/trpc";
+import { trpcClient } from "@/lib/trpc";
 import { toast } from "@/lib/toast";
 import type { FileEntry } from "../files/types";
 import { LinkKindToggle } from "./link-kind";
 import { PasswordDraft, PasswordFields } from "./link-password";
 import { LinkSettingsDraft, LinkSettingsFields } from "./link-settings";
+import { refreshPublicLinks } from "./refresh-public-links";
 
 /** Why an item cannot go into a link, or null when it can. */
 const refusal = (entry: Pick<FileEntry, "permission">) =>
@@ -72,10 +73,7 @@ export default function ShareItemsDialog({
     setError(null);
     try {
       const token = await createLink([first, ...rest], settings, password);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["shares"] }),
-        queryClient.invalidateQueries({ queryKey: ["details", "sharing"] }),
-      ]);
+      await refreshPublicLinks();
       const url = `${window.location.origin}/s/${token}`;
       await navigator.clipboard.writeText(url).then(
         () => toast.success("Link created and copied"),
