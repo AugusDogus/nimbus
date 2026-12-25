@@ -693,6 +693,34 @@ test("a folder moved out of the library while it is read contributes nothing", a
   ).toEqual([]);
 });
 
+test("a folder holding more files than the cap is refused, unless it moved away while it was read", async () => {
+  for (let index = 0; index < 40; index++)
+    await file(`library/garage/${index}.md`, "x");
+  const options = { secret: t.ctx.secret, cap: 3 };
+  expect(await LibraryCatalog.scan(["library/garage"], options)).toEqual({
+    kind: "too_large",
+  });
+  const moved = await LibraryCatalog.scan(["library/garage"], {
+    ...options,
+    afterOpen: () =>
+      rename(t.drive.absolute("library/garage"), t.drive.absolute("elsewhere")),
+  });
+  expect(moved.kind === "ok" && moved.files).toEqual([]);
+});
+
+test("a change in a library folder whose name starts with two dots is listed at the next request", async () => {
+  await file("..photos/a.jpg", "a");
+  await create(["..photos"]);
+  expect(await listed()).toEqual(["..photos/a.jpg"]);
+  await file("..photos/b.jpg", "b");
+  expect(LibraryCatalog.invalidate(t.drive.absolute("..photos/b.jpg"))).toBe(
+    true,
+  );
+  expect(await listed()).toEqual(["..photos/a.jpg", "..photos/b.jpg"]);
+  expect(LibraryCatalog.invalidate(t.drive.absolute("../b.jpg"))).toBe(false);
+  expect(LibraryCatalog.invalidate(t.drive.absolute(".."))).toBe(false);
+});
+
 test("renaming a library does not make its folders count as never scanned", async () => {
   await create();
   await Libraries.update(t.ctx, await t.drive.access("owner"), false, {
