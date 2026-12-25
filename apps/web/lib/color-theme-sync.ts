@@ -79,16 +79,15 @@ async function reconcile(userId: string) {
   reconciled = userId;
   // Changes a previous page sent without hearing back go first, in order. One the server
   // refuses is dropped: the server's copy then shows what it kept. When the server cannot be
-  // reached they stay for the next load.
-  if (owner() === userId)
-    for (const pending of ThemeOutbox.pending()) {
-      try {
-        await trpcClient.appearance.changeColorThemes.mutate(pending.change);
-      } catch (error) {
-        if (!(error instanceof TRPCClientError && error.data)) throw error;
-      }
-      ThemeOutbox.settle(pending.id);
+  // reached they stay for the next load. Another account's stay until it signs in here again.
+  for (const pending of ThemeOutbox.pending(userId)) {
+    try {
+      await trpcClient.appearance.changeColorThemes.mutate(pending.change);
+    } catch (error) {
+      if (!(error instanceof TRPCClientError && error.data)) throw error;
     }
+    ThemeOutbox.settle(pending.id);
+  }
   const server = parse(await trpcClient.appearance.colorThemes.query());
   const local = ThemeStore.current();
   const legacy =

@@ -11,6 +11,8 @@ import type { ThemeResult } from "./vscode-theme";
 const outboxKey = "nimbus-themes-outbox";
 export type StagedChange = {
   id: string;
+  /** The account it was made in; browsers are shared, and it is sent only for that account. */
+  userId: string;
   change: ThemeChange;
   /** This browser's copy before the change, to restore if the server refuses it. */
   previous: ThemePreferences | null;
@@ -27,6 +29,7 @@ function read(): StagedChange[] {
         typeof item === "object" &&
         item !== null &&
         typeof Reflect.get(item, "id") === "string" &&
+        typeof Reflect.get(item, "userId") === "string" &&
         kinds.has(
           String(Reflect.get(Reflect.get(item, "change") ?? {}, "kind")),
         ),
@@ -45,8 +48,8 @@ function write(pending: StagedChange[]) {
   }
 }
 
-/** Applies `change` to this browser's copy and queues it for the server, synchronously. */
-function stage(change: ThemeChange): ThemeResult<StagedChange> {
+/** Applies `change` to this browser's copy and queues it for `userId`'s account, synchronously. */
+function stage(change: ThemeChange, userId: string): ThemeResult<StagedChange> {
   const previous = ThemeStore.current();
   // An unreadable copy can still be reset: the server's answer replaces it.
   if (!previous.ok && change.kind !== "reset") return previous;
@@ -58,6 +61,7 @@ function stage(change: ThemeChange): ThemeResult<StagedChange> {
   ThemeStore.replace(next.value);
   const staged = {
     id: crypto.randomUUID(),
+    userId,
     change,
     previous: previous.ok ? previous.value : null,
   };
@@ -68,6 +72,8 @@ function stage(change: ThemeChange): ThemeResult<StagedChange> {
 
 export const ThemeOutbox = {
   stage,
-  pending: read,
+  /** What `userId` changed that the server has not answered, oldest first. */
+  pending: (userId: string) =>
+    read().filter((pending) => pending.userId === userId),
   settle: (id: string) => write(read().filter((pending) => pending.id !== id)),
 } as const;
