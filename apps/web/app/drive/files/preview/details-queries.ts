@@ -11,6 +11,16 @@ const media = (entry: FileEntry) =>
     retry: false,
   });
 
+/** A file's SHA-256. Its size and time are part of the key, so a replaced file is read again. */
+const hash = (entry: FileEntry) =>
+  queryOptions({
+    queryKey: ["details", "hash", entry.path, entry.mtime, entry.size],
+    queryFn: ({ signal }) =>
+      trpcClient.details.hash.query({ path: entry.path }, { signal }),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+  });
+
 const info = (path: string) =>
   queryOptions({
     queryKey: ["details", "info", path],
@@ -47,5 +57,6 @@ export const DetailsQueries = {
   sharing,
   activity,
   media,
+  hash,
   prefetch,
 } as const;

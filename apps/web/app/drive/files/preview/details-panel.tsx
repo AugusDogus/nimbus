@@ -186,15 +186,8 @@ function PlaceRow({ path }: { path: string }) {
   );
 }
 
-function HashRow({ path, enabled }: { path: string; enabled: boolean }) {
-  const hash = useQuery({
-    queryKey: ["details", "hash", path],
-    queryFn: ({ signal }) =>
-      trpcClient.details.hash.query({ path }, { signal }),
-    enabled,
-    staleTime: Number.POSITIVE_INFINITY,
-    retry: false,
-  });
+function HashRow({ entry, enabled }: { entry: FileEntry; enabled: boolean }) {
+  const hash = useQuery({ ...DetailsQueries.hash(entry), enabled });
   if (hash.isPending)
     return (
       <span
@@ -326,7 +319,7 @@ function kindRows(
       row("Author", media?.kind === "book" ? media.author : null),
       {
         label: "SHA-256",
-        value: <HashRow path={entry.path} enabled={hashEnabled} />,
+        value: <HashRow entry={entry} enabled={hashEnabled} />,
       },
     );
   else if (
@@ -348,7 +341,7 @@ function kindRows(
   )
     rows.push({
       label: "SHA-256",
-      value: <HashRow path={entry.path} enabled={hashEnabled} />,
+      value: <HashRow entry={entry} enabled={hashEnabled} />,
     });
   return rows.filter((entry) => entry !== null);
 }

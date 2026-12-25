@@ -1,11 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import sharp from "sharp";
 import { z } from "zod";
-import { asMember, client, port, test } from "./helpers";
+import { action, asMember, client, port, test } from "./helpers";
 
 async function dataRoot() {
   const manifest: unknown = JSON.parse(
@@ -323,4 +323,91 @@ test("a file without an extension is named by the kind its bytes show, text once
   await expect(preview.getByText("File · 13 B", { exact: true })).toHaveCount(
     0,
   );
+});
+
+test("restoring a version from the details shows the restored content's SHA-256", async ({
+  account,
+  page,
+  context,
+  request,
+  isMobile,
+}) => {
+  const rpc = await client(context);
+  const folder = `hash-${randomUUID()}`;
+  await rpc.files.createFolder.mutate({ name: folder });
+  const { token } = await rpc.appPasswords.create.mutate({
+    name: `Hash ${randomUUID()}`,
+  });
+  const headers = {
+    Authorization: `Basic ${Buffer.from(`${account.email}:${token}`).toString("base64")}`,
+  };
+  const sha256 = (data: string) =>
+    createHash("sha256").update(data).digest("hex");
+  for (const [data, status] of [
+    ["first", 201],
+    ["second", 204],
+  ] as const)
+    expect(
+      (
+        await request.put(`/dav/${folder}/backup.zip`, { headers, data })
+      ).status(),
+    ).toBe(status);
+  await page.goto(`/browse/${folder}`);
+  const { details } = await openDetails(page, "backup.zip", isMobile);
+  await expect(details.getByTitle(sha256("second"))).toBeVisible();
+  await details.getByRole("button", { name: "1 earlier" }).click();
+  const versions = page.getByRole("dialog", {
+    name: "Versions of backup.zip",
+  });
+  await versions.getByRole("button", { name: "Restore", exact: true }).click();
+  await versions
+    .getByRole("button", { name: "Confirm restore", exact: true })
+    .click();
+  await expect(versions.getByRole("listitem")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(versions).toBeHidden();
+  await expect(details.getByTitle(sha256("first"))).toBeVisible();
+});
+
+test("a link turned off from the file's menu is gone from its details when previewed again", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const rpc = await client(context);
+  const folder = `revoked-${randomUUID()}`;
+  await rpc.files.createFolder.mutate({ name: folder });
+  await writeFile(path.join(await dataRoot(), folder, "plan.txt"), "plan");
+  await rpc.shares.create.mutate({
+    path: `${folder}/plan.txt`,
+    expiresAt: null,
+    mode: "view",
+  });
+  await page.goto(`/browse/${folder}`);
+  const { preview, details } = await openDetails(page, "plan.txt", isMobile);
+  const sharing = details.getByRole("region", { name: "Sharing" });
+  await expect(sharing.getByText("View-only link")).toBeVisible();
+  // On a phone the open sheet covers the preview's bar; it folds first.
+  if (isMobile)
+    await preview.getByRole("button", { name: "Fewer details" }).click();
+  await preview.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(preview).toBeHidden();
+
+  await action(page, "plan.txt", "Share", isMobile);
+  const dialog = page.getByRole("dialog", {
+    name: "Share plan.txt",
+    exact: true,
+  });
+  await dialog
+    .getByRole("button", { name: "Options for View only link", exact: true })
+    .click();
+  await page.getByRole("menuitem", { name: "Turn off", exact: true }).click();
+  await dialog.getByRole("button", { name: "Turn off", exact: true }).click();
+  await expect(dialog.getByText("No links yet.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+
+  await openDetails(page, "plan.txt", isMobile);
+  await expect(sharing.getByText("Not shared")).toBeVisible();
+  await expect(sharing.getByText("View-only link")).toHaveCount(0);
 });

@@ -9,6 +9,7 @@ import { LinkKind, LinkKindToggle } from "./link-kind";
 import { PasswordDraft, PasswordFields } from "./link-password";
 import { LinkSettingsDraft, LinkSettingsFields } from "./link-settings";
 import { UploadLinkDraft, UploadLinkFields } from "./upload-link-settings";
+import { refreshPublicLinks } from "./refresh-public-links";
 
 type Outputs = inferRouterOutputs<WebRouter>;
 /** A link whose every item the editor's user manages, the only kind they may change. */
@@ -119,7 +120,7 @@ export function LinkEditor({
           ...PasswordDraft.toCreate(password),
           ...HomesExposureGate.input(exposure, acknowledged),
         });
-        await queryClient.invalidateQueries({ queryKey: ["shares"] });
+        await refreshPublicLinks();
         onCreated({ kind, url: `${window.location.origin}/s/${token}` });
       } else if (editing.kind === "share" && kind !== "upload") {
         await trpcClient.shares.update.mutate({
@@ -127,7 +128,7 @@ export function LinkEditor({
           ...LinkSettingsDraft.toSettings({ ...settings, mode: kind }, now),
           password: PasswordDraft.toUpdate(password),
         });
-        await queryClient.invalidateQueries({ queryKey: ["shares"] });
+        await refreshPublicLinks();
         onClose();
       } else if (editing.kind === "upload") {
         await trpcClient.fileRequests.update.mutate({

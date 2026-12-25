@@ -1,7 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { trpcClient } from "@/lib/trpc";
 
+/** Each book's save on its way, which opening that book again waits for. */
+const saving = new Map<string, Promise<void>>();
 const api = trpcClient.details;
 type Saved = Awaited<ReturnType<typeof api.reading.query>>;
 
@@ -33,7 +35,22 @@ export type Reading =
       flush: () => void;
     };
 
-const queryKey = (path: string) => ["details", "reading", path] as const;
+/** The place saved for the book at `path`. */
+export const readingQuery = (path: string) =>
+  queryOptions({
+    queryKey: ["details", "reading", path],
+    queryFn: async () => {
+      await saving.get(path);
+      return api.reading.query({ path });
+    },
+    // Each open asks again, and waits for the answer: the place moved on since the last one,
+    // here or on another device.
+    staleTime: 0,
+    gcTime: 0,
+    // A refetch while a save is on its way would start the next one from an older revision.
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
 
 const placeOf = (saved: Saved): ReadingPlace | null =>
   saved.location === null
@@ -45,7 +62,7 @@ const placeOf = (saved: Saved): ReadingPlace | null =>
       };
 
 /** One writer per open book: saves in order, and stops at a conflict with another device. */
-function writer(
+export function writer(
   path: string,
   initial: Saved,
   notify: (message: string) => void,
@@ -93,7 +110,10 @@ function writer(
     queued = next;
     if (writing) return;
     writing = true;
-    void drain();
+    const work = drain().then(() => {
+      if (saving.get(path) === work) saving.delete(path);
+    });
+    saving.set(path, work);
   };
 }
 
@@ -104,14 +124,8 @@ const SAVE_DELAY_MS = 1500;
 export function useReading(store: PlaceStore): Reading {
   const path = store.kind === "account" ? store.path : null;
   const saved = useQuery({
-    queryKey: queryKey(path ?? ""),
-    queryFn: () => api.reading.query({ path: path ?? "" }),
+    ...readingQuery(path ?? ""),
     enabled: path !== null,
-    // Each open asks again: another device may have moved on since.
-    staleTime: 0,
-    // A refetch while a save is on its way would start the next one from an older revision.
-    refetchOnWindowFocus: false,
-    retry: false,
   });
   const [latest, setLatest] = useState<ReadingPlace | null | undefined>();
   const [message, setMessage] = useState("");

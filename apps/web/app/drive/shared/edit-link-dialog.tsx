@@ -11,11 +11,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { LinkReach } from "@/lib/link-reach";
-import { queryClient, trpcClient, trpc } from "@/lib/trpc";
+import { trpcClient, trpc } from "@/lib/trpc";
 import { LinkSettingsDraft, LinkSettingsFields } from "./link-settings";
 import { LinkKindToggle } from "./link-kind";
 import { PasswordDraft, PasswordFields } from "./link-password";
 import { BreadcrumbTrail } from "../files/breadcrumb-trail";
+import { refreshPublicLinks } from "./refresh-public-links";
 
 export type EditableLink = {
   id: string;
@@ -49,7 +50,7 @@ export default function EditLinkDialog({
         ...LinkSettingsDraft.toSettings(settings, Date.now()),
         password: PasswordDraft.toUpdate(password),
       });
-      await queryClient.invalidateQueries({ queryKey: ["shares"] });
+      await refreshPublicLinks();
       onClose();
     } catch (error) {
       setError(

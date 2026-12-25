@@ -32,6 +32,8 @@ const sort = (nodes: ArchiveNode[]) => {
 function build(items: readonly ArchiveItem[]): ArchiveNode[] {
   const root: ArchiveNode[] = [];
   const byPath = new Map<string, ArchiveNode>();
+  /** Where each file is among its siblings, by path. */
+  const fileAt = new Map<string, number>();
   const folder = (path: string): ArchiveNode[] => {
     if (path === "") return root;
     const existing = byPath.get(path);
@@ -68,11 +70,9 @@ function build(items: readonly ArchiveItem[]): ArchiveNode[] {
       mtime: item.mtime,
       children: [],
     };
-    const index = siblings.findIndex(
-      (sibling) => sibling.name === node.name && sibling.type !== "dir",
-    );
-    if (index >= 0) siblings[index] = node;
-    else siblings.push(node);
+    const index = fileAt.get(path);
+    if (index === undefined) fileAt.set(path, siblings.push(node) - 1);
+    else siblings[index] = node;
   }
   return sort(root);
 }

@@ -3,7 +3,7 @@ import { PublicLinksIntro, PublicLinksLoading } from "./shared-pending";
 import { useState } from "react";
 import { lazyComponent } from "@/components/lazy-component";
 import { useQuery } from "@tanstack/react-query";
-import { queryClient, trpcClient, trpc } from "@/lib/trpc";
+import { trpcClient, trpc } from "@/lib/trpc";
 import { LinkReach } from "@/lib/link-reach";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import {
 } from "@/components/alert-dialog";
 import type { EditableLink } from "./edit-link-dialog";
 import { BreadcrumbTrail } from "../files/breadcrumb-trail";
+import { refreshPublicLinks } from "./refresh-public-links";
 
 type Link = Awaited<ReturnType<typeof trpcClient.shares.list.query>>[number];
 
@@ -59,7 +60,7 @@ export function PublicLinks() {
         await trpcClient.shares.removeItems.mutate({ id: pending.id });
       else await trpcClient.shares.revoke.mutate({ id: pending.id });
       setPending(null);
-      await queryClient.invalidateQueries({ queryKey: ["shares"] });
+      await refreshPublicLinks();
     } catch (error) {
       setError(
         error instanceof Error

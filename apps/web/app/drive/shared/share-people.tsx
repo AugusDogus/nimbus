@@ -198,7 +198,11 @@ export function SharePeople({
     setError(null);
     try {
       await action();
-      await queryClient.invalidateQueries({ queryKey: ["permissions", path] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["permissions", path] }),
+        // Every file's: items inside a shared folder show its people too.
+        queryClient.invalidateQueries({ queryKey: ["details", "sharing"] }),
+      ]);
       return true;
     } catch (error) {
       setError(
