@@ -7,6 +7,7 @@ import {
 } from "react";
 
 import { Button } from "@/components/ui/button";
+import { CodeLoad } from "@/lib/code-load";
 import type { ThemeMenuProps } from "./theme-menu";
 
 type ThemeToggleProps = { side?: ThemeMenuProps["side"] };
@@ -25,7 +26,18 @@ export function ThemeToggleButton(props: ComponentProps<typeof Button>) {
   );
 }
 
-const loadMenu = () => import("./theme-menu");
+let loading: Promise<typeof import("./theme-menu")> | null = null;
+
+/** The menu's code: one load for pointing, focusing and pressing. After a failure, a new one. */
+function loadMenu() {
+  loading ??= CodeLoad.load(() => import("./theme-menu")).catch(
+    (error: unknown) => {
+      loading = null;
+      throw error;
+    },
+  );
+  return loading;
+}
 
 /**
  * The light, dark and system choice on the public share and upload pages. Its menu draws with
@@ -42,15 +54,22 @@ export function ThemeToggle({ side = "bottom" }: ThemeToggleProps) {
   const wantsOpen = useRef(false);
   const load = (open: boolean) => {
     wantsOpen.current ||= open;
-    void loadMenu().then(({ ThemeMenu }) =>
-      setMenu(
-        (shown) =>
-          shown ?? {
-            Menu: ThemeMenu,
-            open: wantsOpen.current,
-            focused: document.activeElement === button.current,
-          },
-      ),
+    loadMenu().then(
+      ({ ThemeMenu }) =>
+        setMenu(
+          (shown) =>
+            shown ?? {
+              Menu: ThemeMenu,
+              open: wantsOpen.current,
+              focused: document.activeElement === button.current,
+            },
+        ),
+      (error: unknown) => {
+        // Only a press asked for the menu; pointing at the button or focusing it did not.
+        if (!wantsOpen.current) return;
+        wantsOpen.current = false;
+        CodeLoad.failed(error);
+      },
     );
   };
   if (menu) {
