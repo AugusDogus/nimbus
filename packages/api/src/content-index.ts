@@ -360,7 +360,7 @@ function openReader(file: string) {
       .get()?.n === tables.length;
   const statement = <Row>(sql: string): Statement<Row, string[]> =>
     db.query<Row, string[]>(sql);
-  /** The query's words, folded, that more than `COMMON_SHARE` of the files with text have. */
+  /** The query's words, as typed, that more than `COMMON_SHARE` of the files with text have. */
   const common = (query: ContentQuery) => {
     // The word index's terms with how many files have each, in the connection's own temporary
     // schema, as it cannot write the file.
@@ -382,7 +382,7 @@ function openReader(file: string) {
     return new Set(
       query.words
         .filter(({ folded, typed }) => isCommon(folded) || isCommon(typed))
-        .map(({ folded }) => folded),
+        .map(({ typed }) => typed),
     );
   };
   const any = (query: ContentQuery) =>

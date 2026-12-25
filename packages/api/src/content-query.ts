@@ -19,8 +19,8 @@ export type ContentQuery = {
 };
 
 /**
- * A typed word: `folded` is compared with the words of a snippet and of the query itself, and
- * `typed` (lowercase, composed) is what the index is asked for. The index keeps marks that
+ * A typed word: `folded` is compared with the words of a snippet, and `typed` (lowercase,
+ * composed) is what the index is asked for. The index keeps marks that
  * folding drops, such as those of kana and Indic scripts, and never takes Hangul apart.
  */
 export type ContentWord = { folded: string; typed: string };
@@ -56,8 +56,10 @@ function parse(typed: string): ContentQuery | null {
   const words: ContentWord[] = [];
   for (const match of typed.matchAll(wordPattern())) {
     const folded = fold(match[0]);
-    if (folded !== "" && !words.some((word) => word.folded === folded))
-      words.push({ folded, typed: match[0].toLowerCase().normalize("NFC") });
+    const typed = match[0].toLowerCase().normalize("NFC");
+    // Compared as typed: folding makes one word of different ones, such as バス and パス.
+    if (folded !== "" && !words.some((word) => word.typed === typed))
+      words.push({ folded, typed });
   }
   if (words.length === 0) return null;
   const kept = words.slice(0, MAX_WORDS);
@@ -99,7 +101,7 @@ function match(query: ContentQuery) {
  * The query in FTS5's syntax with any of its words enough, for ranking files by words beside
  * their meaning (content-fusion.ts): BM25 weighs each word by how rare it is, so a file with
  * the telling words ranks first even without the others. Words in `common` (in most files, so
- * telling nothing), given folded, are left out, unless every word is one; a word being typed
+ * telling nothing), given as typed, are left out, unless every word is one; a word being typed
  * never is.
  */
 function matchAny(
@@ -109,7 +111,7 @@ function matchAny(
   const all = terms(query);
   const telling = all.filter(
     (_, index) =>
-      !common.has(query.words[index]?.folded ?? "") ||
+      !common.has(query.words[index]?.typed ?? "") ||
       (query.prefix && index === all.length - 1),
   );
   return (telling.length > 0 ? telling : all).join(" OR ");

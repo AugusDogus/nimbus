@@ -149,6 +149,11 @@ describe("ContentIndex", () => {
     expect(search("ёлка ").paths).toEqual(["tree.txt"]);
   });
 
+  it("requires words that differ only by their voicing marks", () => {
+    writer.write([doc("bus.txt", "バス"), doc("both.txt", "バス パス")]);
+    expect(search("バス パス ").paths).toEqual(["both.txt"]);
+  });
+
   it("leaves out common words stored with their accents", () => {
     writer.write([
       doc("a.txt", "новый договор"),

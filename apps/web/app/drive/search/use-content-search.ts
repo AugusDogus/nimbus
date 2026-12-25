@@ -32,8 +32,8 @@ const retryable = (failures: number, error: unknown) =>
 
 /**
  * A search inside files, started once `enabled` (after the names answer, so typing stays as
- * fast as it was). Later pages continue the first
- * one's ranking by offset; a refetched first page drops them.
+ * fast as it was). Later pages continue the first one's ranking by offset; a refetched first
+ * page drops them.
  */
 export function useContentSearch(
   query: string,
