@@ -109,6 +109,36 @@ test("New folder off a folder creates it in Files and goes there to show it", as
   expect(await names(context, "")).toContain(name);
 });
 
+test("New on a folder that does not exist creates in Files, with files ungrouped too", async ({
+  page,
+  context,
+  isMobile,
+}) => {
+  const name = `from-missing-${randomUUID().slice(0, 8)}`;
+  // Ungrouped, a folder's listing loads with sizes and dates even when sorted by name.
+  await (
+    await client(context)
+  ).prefs.set.mutate({
+    view: "list",
+    sortField: "name",
+    sortDirection: "asc",
+    groupLists: true,
+    listGrouping: { files: "none" },
+  });
+  await page.goto(`/browse/missing-${randomUUID()}`);
+  await expect(
+    page.getByRole("heading", { name: "Folder not found", exact: true }),
+  ).toBeVisible();
+  await whenCanCreate(page);
+  await newButton(page, isMobile).click();
+  await newItem(page, isMobile, "New folder").click();
+  const dialog = page.getByRole("dialog", { name: "New folder", exact: true });
+  await dialog.getByRole("textbox").fill(name);
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page).toHaveURL(`${origin}/`);
+  expect(await names(context, "")).toContain(name);
+});
+
 test("Upload file off a folder uploads to Files with its progress, and goes there to show it", async ({
   page,
   context,
