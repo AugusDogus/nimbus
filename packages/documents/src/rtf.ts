@@ -48,6 +48,17 @@ const skipped = new Set([
   "footnote",
 ]);
 
+/** Control words that stand for one character. */
+const characters = new Map([
+  ["lquote", "\u2018"],
+  ["rquote", "\u2019"],
+  ["ldblquote", "\u201c"],
+  ["rdblquote", "\u201d"],
+  ["endash", "\u2013"],
+  ["emdash", "\u2014"],
+  ["bullet", "\u2022"],
+]);
+
 type State = {
   skip: boolean;
   /** Characters to skip after a `\u` character: its fallback in the code page. */
@@ -56,6 +67,14 @@ type State = {
 };
 
 const windows1252 = new TextDecoder("windows-1252");
+
+/** Decoders for the single-byte code pages `\ansicpg` names; others read as Windows-1252. */
+const codePages = new Map([
+  ...[874, 1250, 1251, 1252, 1253, 1254, 1255, 1256, 1257, 1258].map(
+    (page) => [page, new TextDecoder(`windows-${page}`)] as const,
+  ),
+  [10_000, new TextDecoder("macintosh")] as const,
+]);
 
 function hexBytes(hex: string) {
   const digits = hex.replace(/[^0-9a-f]/gi, "");
@@ -84,6 +103,7 @@ function read(bytes: Uint8Array, limit = Number.POSITIVE_INFINITY): RtfRead {
   let state: State = { skip: false, uc: 1, picture: null };
   let paragraph = "";
   let skipFallback = 0;
+  let codePage = windows1252;
   const flush = () => {
     const trimmed = paragraph.replace(/[ \t]+\n/g, "\n").trim();
     if (trimmed !== "") add({ type: "paragraph", text: trimmed });
@@ -126,7 +146,7 @@ function read(bytes: Uint8Array, limit = Number.POSITIVE_INFINITY): RtfRead {
     } else if (char === "\\") {
       const next = text.charAt(index + 1);
       if (next === "'") {
-        emit(windows1252.decode(hexBytes(text.slice(index + 2, index + 4))));
+        emit(codePage.decode(hexBytes(text.slice(index + 2, index + 4))));
         index += 4;
       } else if (/[a-z]/i.test(next)) {
         const match = /^([a-z]+)(-?\d+)? ?/i.exec(
@@ -153,11 +173,24 @@ function read(bytes: Uint8Array, limit = Number.POSITIVE_INFINITY): RtfRead {
         else if (word === "tab") emit("\t");
         else if (word === "cell") emit("\t");
         else if (word === "row") flush();
+        else if (word === "ansicpg")
+          codePage = codePages.get(Number(parameter)) ?? windows1252;
+        else {
+          const character = characters.get(word);
+          if (character !== undefined) emit(character);
+        }
       } else {
         // Control symbols: escaped braces and backslash, non-breaking space and hyphens.
         if (next === "{" || next === "}" || next === "\\") emit(next);
         else if (next === "~") emit(" ");
         else if (next === "_") emit("-");
+        // Before a line break, a backslash ends the paragraph as \par does.
+        else if (
+          (next === "\r" || next === "\n") &&
+          !state.skip &&
+          state.picture === null
+        )
+          flush();
         index += 2;
       }
     } else if (state.picture !== null) {
