@@ -22,11 +22,11 @@ import {
 } from "@nimbus/api/drive-store";
 import { FileVersions } from "@nimbus/api/file-versions";
 import { ServerRun } from "@nimbus/api/server-run";
-import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { Database } from "./db";
 import { InstallationLock } from "./installation-lock";
 import { getConfigRoot } from "./storage-paths";
 import { GroupCommit } from "./db/group-commit";
+import { insertChunked } from "./db/insert-chunked";
 import {
   createFileRequestStore,
   FileRequestRecords,
@@ -74,18 +74,6 @@ const toGrant = (row: typeof grants.$inferSelect): Grant => ({
  * `.get()` and nothing is awaited, so SQLite commits exactly the work the callback did.
  */
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
-
-/** Insert rows in batches that stay below SQLite's bound-parameter limit. */
-function insertChunked<T extends SQLiteTable>(
-  tx: Transaction,
-  table: T,
-  rows: readonly T["$inferInsert"][],
-) {
-  for (let start = 0; start < rows.length; start += 500)
-    tx.insert(table)
-      .values(rows.slice(start, start + 500))
-      .run();
-}
 
 /** Records detached from a trashed item's path, persisted as JSON on its trash row. */
 const detachedAccessSchema = z.object({
