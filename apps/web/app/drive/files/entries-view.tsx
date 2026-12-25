@@ -177,7 +177,10 @@ export function EntriesView({
   const [helpWanted, setHelpWanted] = useState(false);
   if (helpOpen && !helpWanted) setHelpWanted(true);
   // Entries can leave the folder through live updates, moves, and other clients.
-  const retained = Selection.retain(selection, order);
+  const retained = useMemo(
+    () => Selection.retain(selection, order),
+    [selection, order],
+  );
   if (retained !== selection) setSelection(retained);
   if (focusPath !== null && !order.index.has(focusPath)) setFocusPath(null);
   if (touchSelecting && selection.paths.size === 0) setTouchSelecting(false);
@@ -339,11 +342,11 @@ export function EntriesView({
         index: focusIndex,
         count: layout.entries.length,
         columns: layout.columns,
+        vertical: (index, direction) =>
+          EntryLayout.vertical(layout, index, direction),
         pageSize: virtual.rowsPerPage() * layout.columns,
         isMac: Device.isMac(),
         split:
-        vertical: (index, direction) =>
-          EntryLayout.vertical(layout, index, direction),
           split.kind === "none"
             ? "none"
             : split.kind === "open" && split.focusOther
@@ -459,11 +462,11 @@ export function EntriesView({
     index: number,
   ) => {
     pressedWith.current = event.pointerType;
+    // A long-press that became a scroll ended without the click it was to suppress.
+    suppressClick.current = false;
     if (event.pointerType !== "touch") return;
     cancelLongPress();
     longPress.current = {
-    // A long-press that became a scroll ended without the click it was to suppress.
-    suppressClick.current = false;
       x: event.clientX,
       y: event.clientY,
       timer: setTimeout(() => {
@@ -495,8 +498,12 @@ export function EntriesView({
     setSelection(Selection.empty);
   };
 
-  const headerRows = layout.rows.flatMap((row, index) =>
-    row.kind === "header" ? [index] : [],
+  const headerRows = useMemo(
+    () =>
+      layout.rows.flatMap((row, index) =>
+        row.kind === "header" ? [index] : [],
+      ),
+    [layout],
   );
   const headersBefore = (rowIndex: number) =>
     headerRows.filter((header) => header < rowIndex).length;

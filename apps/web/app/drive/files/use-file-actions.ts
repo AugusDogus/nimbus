@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { LeaveGuard } from "@/lib/leave-guard";
 import { toast } from "@/lib/toast";
 
@@ -431,21 +431,39 @@ export function useFileActions({
     [includeStats],
   );
 
-  return {
-    /** Holds the page while work runs that leaving would lose (see `LeaveGuard`). */
-    holdPage: LeaveGuard.hold,
-    createFolder,
-    renameEntry,
-    transferEntries,
-    reportTransfer,
-    moveEntries,
-    copyEntries,
-    trashEntries,
-    setStarred,
-    downloadEntries,
-    deleteEntry,
-    downloadFile,
-    recordVisit,
-    prefetchFolder,
-  };
+  // One object until an action changes, so memoized rows do not render again with their page.
+  return useMemo(
+    () => ({
+      /** Holds the page while work runs that leaving would lose (see `LeaveGuard`). */
+      holdPage: LeaveGuard.hold,
+      createFolder,
+      renameEntry,
+      transferEntries,
+      reportTransfer,
+      moveEntries,
+      copyEntries,
+      trashEntries,
+      setStarred,
+      downloadEntries,
+      deleteEntry,
+      downloadFile,
+      recordVisit,
+      prefetchFolder,
+    }),
+    [
+      createFolder,
+      renameEntry,
+      transferEntries,
+      reportTransfer,
+      moveEntries,
+      copyEntries,
+      trashEntries,
+      setStarred,
+      downloadEntries,
+      deleteEntry,
+      downloadFile,
+      recordVisit,
+      prefetchFolder,
+    ],
+  );
 }
