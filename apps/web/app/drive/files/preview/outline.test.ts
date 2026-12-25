@@ -3,6 +3,20 @@ import { strToU8, zipSync } from "fflate";
 import { doc, odp, odt, ppt, pptx } from "@/e2e/office-files";
 import { OUTLINE_LIMITS, Outline } from "@nimbus/documents/outline";
 
+/** A presentation of one slide holding `body`. */
+const slide = (body: string) =>
+  zipSync({
+    "ppt/presentation.xml": strToU8(
+      `<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>`,
+    ),
+    "ppt/_rels/presentation.xml.rels": strToU8(
+      `<Relationships><Relationship Id="rId1" Type="slide" Target="slides/slide1.xml"/></Relationships>`,
+    ),
+    "ppt/slides/slide1.xml": strToU8(
+      `<p:sld><p:cSld><p:spTree>${body}</p:spTree></p:cSld></p:sld>`,
+    ),
+  });
+
 /** A presentation of `count` slides of one bullet each; slide `damaged`, if any, is not XML. */
 function slides(count: number, damaged?: number) {
   const files: Record<string, Uint8Array> = {};
@@ -105,6 +119,39 @@ describe("Outline.read", () => {
           { type: "image", path: "Pictures/picture.png" },
         ],
       },
+    ]);
+  });
+
+  it("keeps the words around line breaks and tabs apart", () => {
+    const broken = (before: string, after: string) =>
+      `<p:txBody><a:p><a:r><a:t>${before}</a:t></a:r><a:br/><a:r><a:t>${after}</a:t></a:r></a:p></p:txBody>`;
+    expect(
+      ready(
+        Outline.read(
+          slide(
+            `<p:sp><p:nvPr><p:ph type="title"/></p:nvPr>${broken("Annual", "Report")}</p:sp><p:sp>${broken("Under", "plan")}</p:sp>`,
+          ),
+          "pptx",
+        ),
+      ).sections,
+    ).toEqual([
+      {
+        title: "Annual Report",
+        blocks: [{ type: "item", level: 0, text: "Under plan" }],
+      },
+    ]);
+    expect(
+      ready(
+        Outline.read(
+          text(
+            "<text:p>Name<text:tab/>Value<text:line-break/>Next<text:s/>one</text:p><table:table><table:table-row><table:table-cell><text:p>Design</text:p><text:p>team</text:p></table:table-cell></table:table-row></table:table>",
+          ),
+          "odt",
+        ),
+      ).sections[0]?.blocks,
+    ).toEqual([
+      { type: "paragraph", text: "Name Value Next one" },
+      { type: "table", rows: [["Design team"]] },
     ]);
   });
 

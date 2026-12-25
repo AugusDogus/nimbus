@@ -73,6 +73,15 @@ function wordRuns(node: XmlElement, out: string[]) {
       case "w:cr":
         out.push("\n");
         break;
+      case "w:txbxContent":
+        // A text box, whose paragraphs are inside the one it is anchored to.
+        out.push("\n");
+        wordRuns(child, out);
+        break;
+      case "w:p":
+        wordRuns(child, out);
+        out.push("\n");
+        break;
       case "w:instrText":
       case "w:delText":
         break;

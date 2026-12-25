@@ -132,6 +132,27 @@ function relationships(files: Record<string, Uint8Array>, part: string) {
   return targets;
 }
 
+/** The text inside `element`, with breaks, tabs and the ends of paragraphs in it as spaces. */
+function textOf(element: XmlElement): string {
+  return element.children
+    .map((child) => {
+      if (typeof child === "string") return child;
+      switch (child.name) {
+        case "a:br":
+        case "text:line-break":
+        case "text:tab":
+        case "text:s":
+          return " ";
+        case "text:p":
+        case "text:h":
+          return `${textOf(child)} `;
+        default:
+          return textOf(child);
+      }
+    })
+    .join("");
+}
+
 const clean = (text: string) => text.replace(/\s+/g, " ").trim();
 
 function pptxTable(budget: Budget, element: XmlElement) {
@@ -140,7 +161,7 @@ function pptxTable(budget: Budget, element: XmlElement) {
     XmlTree.findAll(element, "a:tr").map((row) => XmlTree.findAll(row, "a:tc")),
     (cell) =>
       XmlTree.findAll(cell, "a:p")
-        .map((paragraph) => clean(XmlTree.textOf(paragraph)))
+        .map((paragraph) => clean(textOf(paragraph)))
         .join("\n"),
   );
 }
@@ -163,11 +184,11 @@ function pptxSlide(
         const paragraphs = XmlTree.findAll(child, "a:p");
         const isTitle = placeholder === "title" || placeholder === "ctrTitle";
         if (isTitle && title === null) {
-          title = paragraphs.map((p) => clean(XmlTree.textOf(p))).join(" ");
+          title = paragraphs.map((p) => clean(textOf(p))).join(" ");
           continue;
         }
         for (const paragraph of paragraphs) {
-          const text = clean(XmlTree.textOf(paragraph));
+          const text = clean(textOf(paragraph));
           if (text === "") continue;
           const level = Number(
             XmlTree.find(paragraph, "a:pPr")?.attributes.lvl ?? 0,
@@ -225,7 +246,7 @@ function odfBlocks(
     if (typeof child === "string") continue;
     switch (child.name) {
       case "text:h": {
-        const text = clean(XmlTree.textOf(child));
+        const text = clean(textOf(child));
         const outline = Number(child.attributes["text:outline-level"] ?? 1);
         if (text !== "")
           add(budget, blocks, {
@@ -246,7 +267,7 @@ function odfBlocks(
               path: path.replace(/^\.\//, ""),
             });
         }
-        const text = clean(XmlTree.textOf(child));
+        const text = clean(textOf(child));
         if (text !== "")
           add(
             budget,
@@ -268,7 +289,7 @@ function odfBlocks(
           XmlTree.findAll(child, "table:table-row").map((row) =>
             XmlTree.findAll(row, "table:table-cell"),
           ),
-          (cell) => clean(XmlTree.textOf(cell)),
+          (cell) => clean(textOf(cell)),
         );
         if (found) blocks.push(found);
         break;
@@ -307,7 +328,7 @@ function odp(files: Record<string, Uint8Array>, budget: Budget): Section[] {
         frame.attributes["presentation:class"] === "title" &&
         title === null
       ) {
-        title = clean(XmlTree.textOf(frame));
+        title = clean(textOf(frame));
         continue;
       }
       odfBlocks(frame, budget, blocks);

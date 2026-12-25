@@ -38,6 +38,16 @@ describe("DocumentText docx", () => {
     });
   });
 
+  it("keeps a text box's paragraphs apart from each other and from the text around them", () => {
+    const box = `<w:pict><w:txbxContent>${paragraph("<w:t>Heading</w:t>")}${paragraph("<w:t>Body</w:t>")}</w:txbxContent></w:pict>`;
+    expect(
+      DocumentText.read(
+        word(paragraph("<w:t>Before</w:t>", box, "<w:t>After</w:t>")),
+        "docx",
+      ),
+    ).toMatchObject({ text: "Before\nHeading\nBody\nAfter" });
+  });
+
   it("adds footnotes and endnotes after the main text", () => {
     const notes = (tag: string, text: string) =>
       strToU8(
