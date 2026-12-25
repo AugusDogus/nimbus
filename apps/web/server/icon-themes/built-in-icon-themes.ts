@@ -230,10 +230,5 @@ const directoryEffect = Effect.fn("Appearance.builtInDirectory")(function* (
 
 export const BuiltInIconThemeSources = {
   directoryEffect,
-  directory: (...args: Parameters<typeof directoryEffect>) =>
-    directoryEffect(...args).pipe(
-      Effect.mapError((error) => error.cause),
-      Effect.runPromise,
-    ),
   buildBundled,
 } as const;

@@ -7,7 +7,6 @@ import {
   requireValue,
   makeImportGate,
 } from "../implementation/appearance";
-import { runLibrary } from "./runtime";
 import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
@@ -150,6 +149,4 @@ const importEffect = (userId: string, namespace: string, name: string) =>
 
 export const IconThemeImport = {
   importEffect,
-  importExtension: (...args: Parameters<typeof importEffect>) =>
-    runLibrary(importEffect(...args)),
 } as const;
