@@ -295,7 +295,7 @@ const emptyConfirmed = Effect.fn("Trash.emptyConfirmed")(function* (
   const items = visible.filter((item) => confirmed.has(item.id));
   let deleted = 0;
   const failures: { path: string; cause: unknown }[] = [];
-  // external: Already started database commits must finish before the whole-trash grant is released.
+  // external: Already started database commits must finish before the grant on these items is released.
   yield* Effect.forEach(
     items,
     (item) =>
@@ -337,12 +337,14 @@ export const empty = (
   access: Access,
   ids: readonly string[],
 ) =>
-  withMutation(
-    [],
-    { userId: access.user.id },
-    emptyConfirmed(store, access.user.id, ids),
-    { trash: "all" },
-  );
+  ids.length === 0
+    ? emptyConfirmed(store, access.user.id, ids)
+    : withMutation(
+        [],
+        { userId: access.user.id },
+        emptyConfirmed(store, access.user.id, ids),
+        { trash: ids },
+      );
 
 export type ListedTrashItem = TrashItem & { type: "dir" | "file" };
 

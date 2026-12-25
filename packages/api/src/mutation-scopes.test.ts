@@ -12,6 +12,7 @@ import { createPathLocks } from "./path-locks";
 import { HomeContainerSharing } from "./home-container-sharing";
 import { moveItem, purgeItem, restoreItem, trashItem } from "./file-operations";
 import { createTestDriveStore } from "./testing";
+import { emptyTrash } from "./trash-empty";
 
 let root: string;
 let previousRoot: string | undefined;
@@ -77,6 +78,31 @@ test("a long purge holds only its trash item: other changes proceed, its restore
   expect(events).toEqual(["unrelated done", "purged", "restore NOT_FOUND"]);
   expect(await readdir(root)).not.toContain("old");
   expect((await stat(path.join(root, "papers"))).isDirectory()).toBe(true);
+});
+
+test("emptying trash holds only the items it deletes: other changes proceed, their restore waits", async () => {
+  const owner = await getAccess(memory.store, "user-1");
+  const { trashId } = await trashItem(memory.store, owner, "old");
+  const { store, finish } = slowPurges();
+  const events: string[] = [];
+  const emptying = emptyTrash(store, owner, [trashId]).then(({ deleted }) =>
+    events.push(`emptied ${deleted}`),
+  );
+  const restore = restoreItem(memory.store, owner, trashId).then(
+    () => events.push("restored"),
+    (error: unknown) =>
+      events.push(
+        `restore ${error instanceof Error && "code" in error ? String(error.code) : "failed"}`,
+      ),
+  );
+  await writeFile(path.join(root, "b.txt"), "b");
+  const unrelated = moveItem(memory.store, owner, "docs", "papers")
+    .then(() => trashItem(memory.store, owner, "b.txt"))
+    .then(() => events.push("unrelated done"));
+  await Promise.race([unrelated, Bun.sleep(1000)]);
+  finish();
+  await Promise.all([emptying, restore, unrelated]);
+  expect(events).toEqual(["unrelated done", "emptied 1", "restore NOT_FOUND"]);
 });
 
 test("overlapping changes run one at a time in arrival order", async () => {

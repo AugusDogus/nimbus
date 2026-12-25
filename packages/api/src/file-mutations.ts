@@ -298,8 +298,8 @@ export type MutationScope = {
   within?: readonly string[];
   /** Creating a grant or link holds its items first, then their sharing scopes. */
   sharing?: readonly [string, ...string[]];
-  /** Trash items held by id, or "all" for the whole trash. */
-  trash?: readonly string[] | "all";
+  /** Trash items held by id. */
+  trash?: readonly string[];
 };
 
 /**
@@ -336,9 +336,7 @@ export function withMutation<A, E, R>(
   const held: HeldScope[] = [
     ...[...paths, ...(scope.within ?? [])].map(driveScope),
     ...(scope.sharing ?? []).map(driveScope),
-    ...(scope.trash === "all"
-      ? [trashScope("")]
-      : (scope.trash ?? []).map(trashScope)),
+    ...(scope.trash ?? []).map(trashScope),
   ];
   const [first, ...rest] = held;
   if (!first)
