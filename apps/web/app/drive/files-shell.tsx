@@ -60,7 +60,7 @@ import { cn } from "@/lib/utils";
 import { HeaderToolsSlot } from "./files/header-tools";
 import { HiddenFileInput, NewFolderDialog } from "./files/new-content-ui";
 import { useFileActions } from "./files/use-file-actions";
-import { useFilePreferences } from "./files/use-file-preferences";
+import { needsStats, useFilePreferences } from "./files/use-file-preferences";
 import { useFileStorage } from "./files/use-file-storage";
 import { useFileSubscription } from "./files/use-file-subscription";
 import { useNewContent } from "./files/use-new-content";
@@ -88,8 +88,7 @@ export function FilesShell({ session, children }: FilesShellProps) {
   const isAuthed = Boolean(session);
 
   const { prefs } = useFilePreferences(isAuthed);
-  const includeStats =
-    prefs.sortField === "modified" || prefs.sortField === "size";
+  const includeStats = needsStats(prefs);
 
   // Only a folder page has a folder to create in. Trash, Recent, Starred, Shared and search are
   // not one; a folder that does not exist, or that the account may not open, is not either. New

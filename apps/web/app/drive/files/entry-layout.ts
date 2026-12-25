@@ -119,6 +119,26 @@ function rowOf<T>(layout: EntryLayout<T>, entryIndex: number) {
   return layout.rowByEntry[entryIndex] ?? -1;
 }
 
+/**
+ * The entry in the next row of entries below (1) or above (-1) the one at `index`, in its column
+ * or the row's last. Past the last row it is the last entry, and past the first row the first.
+ */
+function vertical<T>(layout: EntryLayout<T>, index: number, direction: 1 | -1) {
+  const from = rowOf(layout, index);
+  const current = layout.rows[from];
+  const column = current?.kind === "entries" ? index - current.start : 0;
+  for (
+    let next = from + direction;
+    next >= 0 && next < layout.rows.length;
+    next += direction
+  ) {
+    const row = layout.rows[next];
+    if (row?.kind === "entries")
+      return row.start + Math.min(column, row.count - 1);
+  }
+  return direction === 1 ? layout.entries.length - 1 : 0;
+}
+
 /** First row whose bottom is below `y`. */
 function firstEndingAfter(rows: readonly LayoutRow[], y: number) {
   let low = 0;
@@ -147,6 +167,7 @@ function rangeAt<T>(layout: EntryLayout<T>, top: number, bottom: number) {
 export const EntryLayout = {
   build,
   rowOf,
+  vertical,
   rangeAt,
   listTrack,
   gridTrack,

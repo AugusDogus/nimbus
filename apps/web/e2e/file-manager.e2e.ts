@@ -420,6 +420,30 @@ test("long-press starts selection mode on touch, and taps then toggle items", as
   await expect(bar(page)).toHaveCount(0);
 });
 
+test("after a long-press that turns into a scroll, the next tap still selects", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "Touch selection applies to touch screens.");
+  const { folder } = await folderWithFiles(["one.txt", "two.txt"]);
+  await page.goto(`/browse/${folder}`);
+  const target = entry(page, "one.txt");
+  await expect(target).toHaveAttribute("draggable", "false");
+  const point = {
+    clientX: 100,
+    clientY: 100,
+    pointerType: "touch",
+    isPrimary: true,
+    button: 0,
+  };
+  await target.dispatchEvent("pointerdown", point);
+  await expect(bar(page)).toContainText("1 selected");
+  // The browser takes the press over to scroll: it is cancelled, and no click follows.
+  await target.dispatchEvent("pointercancel", point);
+  await entry(page, "two.txt").tap();
+  await expect(bar(page)).toContainText("2 selected");
+});
+
 test("rows keep their elements through hydration and across the breakpoint, so a press on the first one shown selects", async ({
   page,
   isMobile,
@@ -1085,6 +1109,43 @@ test("star controls say whether they add or remove stars, and do exactly that", 
   await expect(remove).toBeVisible();
   await remove.click();
   await expect(star).toBeVisible();
+});
+
+test("the selection bar knows an item was starred or unstarred from its menu", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(isMobile, "Selecting with modifier keys is a desktop interaction.");
+  const { folder } = await folderWithFiles(["one.txt"]);
+  await page.goto(`/browse/${folder}`);
+  const choose = async (name: string) => {
+    await page
+      .getByRole("button", { name: "Actions for one.txt", exact: true })
+      .click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  const toggle = () =>
+    entry(page, "one.txt")
+      .filter({ visible: true })
+      .click({ modifiers: ["ControlOrMeta"] });
+  const control = (name: string) =>
+    bar(page).getByRole("button", { name, exact: true });
+
+  await choose("Star");
+  await expect(
+    page.getByText("Added to Starred", { exact: true }),
+  ).toBeVisible();
+  await toggle();
+  await expect(control("Remove star")).toBeVisible();
+  await toggle();
+  await expect(bar(page)).toHaveCount(0);
+
+  await choose("Remove star");
+  await expect(
+    page.getByText("Removed from Starred", { exact: true }),
+  ).toBeVisible();
+  await toggle();
+  await expect(control("Star")).toBeVisible();
 });
 
 test("uploads to the drive root from the file picker, the folder picker and a drop", async ({

@@ -5,8 +5,9 @@ import { toast } from "@/lib/toast";
 import { coalesce } from "@/lib/coalesce";
 import { LeaveGuard } from "@/lib/leave-guard";
 import { queryClient, trpcClient } from "@/lib/trpc";
+import { ClashPrompts, type ClashPrompt } from "./clash-prompts";
 import { fetchFileList } from "./file-list";
-import type { ClashChoice, EntryKind, UploadClash } from "./upload-plan";
+import type { ClashChoice, EntryKind } from "./upload-plan";
 import {
   createUploadQueue,
   type UploadRequest,
@@ -114,14 +115,6 @@ function announce(summary: UploadSummary) {
     toast.success(`Uploaded ${plural(summary.done, "file")}`);
 }
 
-/** A clash waiting for the user's decision. Resolving with `all` applies the choice to every remaining clash. */
-export type ClashPrompt = {
-  clash: UploadClash;
-  remaining: number;
-  resolve: (choice: ClashChoice, all: boolean) => void;
-  cancel: () => void;
-};
-
 async function existingNames(path: string) {
   const entries = await fetchFileList(path, false);
   return new Map<string, EntryKind>(
@@ -201,43 +194,8 @@ export function useUploadQueue() {
     return created;
   });
   const [prompt, setPrompt] = useState<ClashPrompt | null>(null);
+  const [decide] = useState(() => ClashPrompts.decider(setPrompt));
   useEffect(() => () => queue.dispose(), [queue]);
-
-  /** Ask about each clash in turn, unless the user applies one choice to the rest. */
-  const decide = useCallback(async (clashes: readonly UploadClash[]) => {
-    const choices = new Map<string, ClashChoice>();
-    for (let index = 0; index < clashes.length; index++) {
-      const clash = clashes[index];
-      if (!clash) continue;
-      const answer = await new Promise<{
-        choice: ClashChoice;
-        all: boolean;
-      } | null>((resolve) =>
-        setPrompt({
-          clash,
-          remaining: clashes.length - index - 1,
-          resolve: (choice, all) => resolve({ choice, all }),
-          cancel: () => resolve(null),
-        }),
-      );
-      if (!answer) {
-        setPrompt(null);
-        return null;
-      }
-      choices.set(clash.name, answer.choice);
-      if (answer.all)
-        for (const rest of clashes.slice(index + 1))
-          choices.set(
-            rest.name,
-            answer.choice === "replace" && rest.kind !== rest.existing
-              ? "keep-both"
-              : answer.choice,
-          );
-      if (answer.all) break;
-    }
-    setPrompt(null);
-    return choices;
-  }, []);
 
   const uploadFiles = useCallback(
     async (

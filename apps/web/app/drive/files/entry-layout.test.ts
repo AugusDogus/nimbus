@@ -75,6 +75,33 @@ describe("entry layout", () => {
     expect(EntryLayout.rowOf(layout, 6)).toBe(2);
   });
 
+  it("moves up and down by visual rows across sections, keeping the column where the row has it", () => {
+    const layout = EntryLayout.build(
+      [
+        { title: "Folders", entries: entries("d", 5) },
+        { title: "Files", entries: entries("f", 8) },
+      ],
+      "grid",
+      { columns: 4, height: 120 },
+    );
+    const move = (path: string, direction: 1 | -1) => {
+      const from = layout.entries.findIndex((entry) => entry.path === path);
+      return layout.entries[EntryLayout.vertical(layout, from, direction)]
+        ?.path;
+    };
+    expect(move("d0", 1)).toBe("d4");
+    expect(move("d1", 1)).toBe("d4");
+    expect(move("d4", 1)).toBe("f0");
+    expect(move("f1", 1)).toBe("f5");
+    expect(move("f5", -1)).toBe("f1");
+    expect(move("f0", -1)).toBe("d4");
+    expect(move("f3", -1)).toBe("d4");
+    expect(move("d4", -1)).toBe("d0");
+    // Past the first and last rows, the first and last entries.
+    expect(move("d2", -1)).toBe("d0");
+    expect(move("f5", 1)).toBe("f7");
+  });
+
   it("finds rows intersecting a window with binary search", () => {
     const layout = EntryLayout.build(
       [{ title: "", entries: entries("f", 50_000) }],
