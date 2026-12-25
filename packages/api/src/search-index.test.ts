@@ -47,6 +47,15 @@ describe("search index", () => {
     ).toEqual([]);
   });
 
+  it("finds one-character names when the last accented name is shorter than the character", () => {
+    const index = createSearchIndex(4);
+    index.add("文書.txt", "file");
+    index.add("É", "dir");
+    index.compact();
+    expect(paths(index, "文")).toEqual(["文書.txt"]);
+    expect(paths(index, "é")).toEqual(["É"]);
+  });
+
   it("reports types and truncation at the limit", () => {
     const index = sample();
     expect(

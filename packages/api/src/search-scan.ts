@@ -362,6 +362,8 @@ function scanPlain(
     if (!plainLead[entry]) continue;
     // The pattern starts with the separator before the name.
     const at = plainStarts[entry] ?? 0;
+    // A pattern longer than the name cannot match, and could end past the last one.
+    if (at - 1 + pattern.length > (plainStarts[entry + 1] ?? 0) - 1) continue;
     if (pattern.compare(plain, at - 1, at - 1 + pattern.length) === 0)
       visit(plainSlot[entry] ?? 0, at, entry);
   }
