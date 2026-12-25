@@ -119,26 +119,28 @@ function updateChannel(send: (message: WorkerMessage) => void) {
       const resolve = asked.get(id);
       asked.delete(id);
       resolve?.(answer);
-      // An install or rollback refused at once is answered, not streamed.
+      // An install or rollback refused at once is answered, not streamed: nothing was tried.
       const waiting = acting.get(id);
       if (waiting && !answer.ok) {
         acting.delete(id);
-        waiting.settle({
-          kind: "done",
-          ok: false,
-          error: { kind: "update-failed", message: answer.message },
-        });
+        const refused = {
+          kind: "done" as const,
+          ok: false as const,
+          error: { kind: "busy" as const, message: answer.message },
+        };
+        waiting.settle(refused);
+        waiting.onEvent(refused);
       }
     },
     event(id: number, value: unknown) {
       const waiting = acting.get(id);
       const event = HandoverStream.parseEvent(value);
       if (!waiting || !event) return;
-      waiting.onEvent(event);
       if (event.kind === "done") {
         acting.delete(id);
         waiting.settle(event);
       }
+      waiting.onEvent(event);
     },
     audit: (entry: UpdateAudit) => audit(entry),
     /** The supervisor went away: nothing more will be answered. */
@@ -268,4 +270,8 @@ function fromProcess(
   };
 }
 
-export const Supervision = { fromProcess, remoteScopes } as const;
+export const Supervision = {
+  fromProcess,
+  remoteScopes,
+  updateChannel,
+} as const;

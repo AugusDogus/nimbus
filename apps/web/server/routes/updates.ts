@@ -1,19 +1,13 @@
-import {
-  auditUser,
-  recordAudit,
-  type AuditActor,
-  type AuditAction,
-} from "@nimbus/api/audit";
+import { auditUser, recordAudit } from "@nimbus/api/audit";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import { io } from "@nimbus/api/drive-runtime";
 import { decodeUpdateAction } from "../contracts/updates";
-import type { UpdateChannel } from "../supervisor/supervision";
 import { allowedOrigins } from "@/lib/auth";
 import { requestAdminEffect, serveHttp } from "@/server/http-files";
 import { RequestOrigin } from "@/server/request-origin";
 import { UpdateRequests } from "@/server/updates/update-requests";
-import type { HandoverEvent } from "@/server/supervisor/handover-stream";
+import { UpdateHandover } from "./update-handover";
 
 const noStore = { "Cache-Control": "no-store" };
 
@@ -83,63 +77,8 @@ const post = Effect.fn("UpdateRequests.post")(function* (request: Request) {
           { status: 409, headers: noStore },
         );
   }
-  return handover(channel, asked.action, actor);
+  return UpdateHandover.respond(channel, asked.action, actor);
 });
-
-function handover(
-  channel: UpdateChannel,
-  kind: "install" | "rollback",
-  actor: AuditActor,
-) {
-  const encoder = new TextEncoder();
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      let open = true;
-      const line = (event: HandoverEvent) => {
-        if (open)
-          controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
-      };
-      const done = await channel.act({ kind }, line);
-      const outcome: HandoverEvent = done ?? {
-        kind: "done",
-        ok: false,
-        error: {
-          kind: "update-failed",
-          message:
-            "The supervisor went away before it said how this ended. Reload the page to see what runs now.",
-        },
-      };
-      if (!done) line(outcome);
-      if (outcome.kind === "done") {
-        const action: AuditAction =
-          kind === "install"
-            ? outcome.ok
-              ? "update.installed"
-              : "update.install_failed"
-            : outcome.ok
-              ? "update.rolled_back"
-              : "update.rollback_failed";
-        if (outcome.ok || outcome.error.kind !== "busy")
-          recordAudit({
-            action,
-            actor,
-            target: {
-              type: "release",
-              id: outcome.ok ? outcome.report.to : "unchanged",
-            },
-            details: outcome.ok
-              ? { from: outcome.report.from, to: outcome.report.to }
-              : { message: outcome.error.message.slice(0, 500) },
-          });
-      }
-      open = false;
-      controller.close();
-    },
-  });
-  return new Response(stream, {
-    headers: { "Content-Type": "application/x-ndjson", ...noStore },
-  });
-}
 
 export const GET = (request: Request) => serveHttp(get(request));
 export const POST = (request: Request) => serveHttp(post(request));

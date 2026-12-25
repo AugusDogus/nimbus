@@ -193,7 +193,13 @@ function serverHost(
         supervision.send({ kind: "drained", forced: true });
       client.close();
     }).pipe(Effect.ensuring(Effect.sync(() => process.exit(1)))),
-    flush: Effect.andThen(flushAuditEffect, flushActivityEffect),
+    // An update that replaced this server ends shortly after it takes over, and only this server
+    // records it. A full restart ends only after this server exits, so the wait is short.
+    flush: Effect.promise(UpdateRequests.settled).pipe(
+      Effect.timeoutOption("5 seconds"),
+      Effect.andThen(flushAuditEffect),
+      Effect.andThen(flushActivityEffect),
+    ),
   });
 }
 
