@@ -315,6 +315,37 @@ describe("password reset email", () => {
     expect(sent[0]).not.toContain("attacker.example");
   });
 
+  test("the HTML link opens the reset form", async () => {
+    const sent: string[] = [];
+    await t.close();
+    t = await createTestAuth({
+      sendMail: async (message) => {
+        sent.push(message.html);
+      },
+    });
+    await t.createUser("first@example.test");
+    await t.auth.handler(
+      new Request(`${testOrigin}/api/auth/request-password-reset`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: testOrigin },
+        body: JSON.stringify({
+          email: "first@example.test",
+          redirectTo: "/reset-password",
+        }),
+      }),
+    );
+    await Bun.sleep(10);
+    expect(sent).toHaveLength(1);
+    const href = /href="([^"]*)"/.exec(sent[0] ?? "")?.[1] ?? "";
+    const response = await t.auth.handler(
+      new Request(href.replaceAll("&amp;", "&")),
+    );
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toStartWith(
+      `${testOrigin}/reset-password?token=`,
+    );
+  });
+
   test("email is refused without BETTER_AUTH_URL, so links never come from the Host header", () => {
     const { sqlite, db } = createTestDatabase();
     expect(() =>

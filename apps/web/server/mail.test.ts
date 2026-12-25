@@ -32,6 +32,22 @@ describe("MailConfig.parse", () => {
     ).toMatchObject({ port: 465, auth: { user: "u", pass: " p " } });
   });
   it.each([
+    ["", 587, "starttls"],
+    ["tls", 465, "tls"],
+  ] as const)(
+    "treats a blank port as unset with security %p",
+    (setting, port, security) => {
+      expect(
+        MailConfig.parse({
+          NIMBUS_SMTP_HOST: "mail.local",
+          NIMBUS_SMTP_FROM: "a@b.test",
+          NIMBUS_SMTP_PORT: "",
+          NIMBUS_SMTP_SECURITY: setting,
+        }),
+      ).toMatchObject({ port, security });
+    },
+  );
+  it.each([
     [{ NIMBUS_SMTP_HOST: "smtp.example.com" }, "NIMBUS_SMTP_FROM must be set"],
     [
       { NIMBUS_SMTP_PASSWORD: "secret" },
