@@ -462,6 +462,8 @@ export function EntriesView({
     if (event.pointerType !== "touch") return;
     cancelLongPress();
     longPress.current = {
+    // A long-press that became a scroll ended without the click it was to suppress.
+    suppressClick.current = false;
       x: event.clientX,
       y: event.clientY,
       timer: setTimeout(() => {

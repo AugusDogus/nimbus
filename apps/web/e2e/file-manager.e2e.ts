@@ -420,6 +420,30 @@ test("long-press starts selection mode on touch, and taps then toggle items", as
   await expect(bar(page)).toHaveCount(0);
 });
 
+test("after a long-press that turns into a scroll, the next tap still selects", async ({
+  page,
+  isMobile,
+}) => {
+  test.skip(!isMobile, "Touch selection applies to touch screens.");
+  const { folder } = await folderWithFiles(["one.txt", "two.txt"]);
+  await page.goto(`/browse/${folder}`);
+  const target = entry(page, "one.txt");
+  await expect(target).toHaveAttribute("draggable", "false");
+  const point = {
+    clientX: 100,
+    clientY: 100,
+    pointerType: "touch",
+    isPrimary: true,
+    button: 0,
+  };
+  await target.dispatchEvent("pointerdown", point);
+  await expect(bar(page)).toContainText("1 selected");
+  // The browser takes the press over to scroll: it is cancelled, and no click follows.
+  await target.dispatchEvent("pointercancel", point);
+  await entry(page, "two.txt").tap();
+  await expect(bar(page)).toContainText("2 selected");
+});
+
 test("rows keep their elements through hydration and across the breakpoint, so a press on the first one shown selects", async ({
   page,
   isMobile,
