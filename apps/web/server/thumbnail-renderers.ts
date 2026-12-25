@@ -110,6 +110,7 @@ export const pdfRenderer =
           "-l",
           "1",
           "-singlefile",
+          "-cropbox",
           "-scale-to",
           String(THUMBNAIL_SIZE),
           "-hide-annotations",

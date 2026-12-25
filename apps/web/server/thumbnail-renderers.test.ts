@@ -23,13 +23,13 @@ const bsdtar = Bun.which("bsdtar");
 const signal = () => new AbortController().signal;
 let root: string;
 
-/** A one-page 400×200pt PDF with a filled rectangle. */
-function pdf() {
+/** A one-page 400×200pt PDF with a filled rectangle, showing only `crop` of it when given. */
+function pdf(crop?: string) {
   const content = "0.2 0.4 0.8 rg 20 20 360 160 re f";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Contents 4 0 R >>",
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] ${crop ? `/CropBox [${crop}] ` : ""}/Contents 4 0 R >>`,
     `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
   ];
   let body = "%PDF-1.4\n";
@@ -130,6 +130,16 @@ describe.skipIf(!pdftoppm)("PDF thumbnails (requires pdftoppm)", () => {
       format: "webp",
       width: 256,
       height: 128,
+    });
+  });
+
+  test("draws only the part of the page its crop box shows", async () => {
+    const file = path.join(root, "cropped.pdf");
+    await writeFile(file, pdf("50 20 130 180"));
+    const output = await pdfRenderer(pdftoppm ?? "")(file, signal());
+    expect(await sharp(output).metadata()).toMatchObject({
+      width: 128,
+      height: 256,
     });
   });
 

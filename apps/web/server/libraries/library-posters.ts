@@ -54,8 +54,14 @@ export type PosterWidth = (typeof POSTER_WIDTHS)[number];
 const DEFAULT_WIDTH: PosterWidth = 800;
 const LARGEST: PosterWidth = 1920;
 
-/** Bumped when posters are drawn differently, so cached ones and ETags are replaced. */
-const FORMAT = 1;
+/**
+ * Bumped per source when its posters are drawn differently, so cached ones and ETags are
+ * replaced. PDF 2: the page's crop box.
+ */
+const formats = { video: 1, image: 1, pdf: 2 } as const satisfies Record<
+  PosterSource,
+  number
+>;
 
 /** How long a poster whose render ran out of time answers poster_failed before one more try. */
 const TIMEOUT_RETRY_MS = 10 * 60 * 1000;
@@ -190,11 +196,12 @@ const cacheDirectory = () => path.join(getConfigRoot(), "cache", "thumbnails");
 function cacheName(
   item: LibraryItem,
   file: OpenedDriveFile,
+  source: PosterSource,
   width: PosterWidth,
 ) {
   const hash = createHash("sha256")
     .update(
-      `poster\0${FORMAT}\0${item.id}\0${item.path}\0${FileVersion.of(file.stats)}\0${width}`,
+      `poster\0${formats[source]}\0${item.id}\0${item.path}\0${FileVersion.of(file.stats)}\0${width}`,
     )
     .digest("hex");
   return `poster-${hash}.jpg`;
@@ -384,7 +391,7 @@ async function largest(
   known: PosterRecord | null,
   signal: AbortSignal,
 ): Promise<Largest> {
-  const name = cacheName(item, file, LARGEST);
+  const name = cacheName(item, file, source, LARGEST);
   // Trusted only with its record, which the listing's dimensions come from.
   if (known?.state === "ready" && known.version === version) {
     const cached = await readCached(name);
@@ -510,7 +517,7 @@ const answerFor = Effect.fn("LibraryPosters.answer")(function* (
   const source = drawable(path.posix.basename(item.path));
   if (source === null) return LibraryApiError.response(notAvailable);
   const version = LibraryCatalog.versionOf(ctx.secret, item.path, file.stats);
-  const etag = `"poster-${FORMAT}-${version}-${width}"`;
+  const etag = `"poster-${formats[source]}-${version}-${width}"`;
   const cacheHeaders = {
     ETag: etag,
     "Cache-Control": "private, no-cache",
@@ -532,7 +539,7 @@ const answerFor = Effect.fn("LibraryPosters.answer")(function* (
     matches(request, etag)
   )
     return new Response(null, { status: 304, headers: cacheHeaders });
-  const name = cacheName(item, file, width);
+  const name = cacheName(item, file, source, width);
   const answer = (body: Uint8Array<ArrayBuffer> | null, length: number) =>
     new Response(body, {
       headers: {

@@ -26,8 +26,11 @@ const poppler =
   Bun.which("prlimit") !== null;
 const signal = () => new AbortController().signal;
 
-/** A PDF of 400×200pt pages filled with a colour each; `rotate` turns a page a quarter. */
-function pdf(pages: { fill: string; rotate?: number }[]) {
+/**
+ * A PDF of 400×200pt pages filled with a colour each; `rotate` turns a page a quarter, and
+ * `crop` is the part of it shown.
+ */
+function pdf(pages: { fill: string; rotate?: number; crop?: string }[]) {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Kids [${pages.map((_, index) => `${3 + index * 2} 0 R`).join(" ")}] /Count ${pages.length} >>`,
@@ -35,7 +38,7 @@ function pdf(pages: { fill: string; rotate?: number }[]) {
   for (const [index, page] of pages.entries()) {
     const content = `${page.fill} rg 0 0 400 200 re f`;
     objects.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Rotate ${page.rotate ?? 0} /Contents ${4 + index * 2} 0 R >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] ${page.crop ? `/CropBox [${page.crop}] ` : ""}/Rotate ${page.rotate ?? 0} /Contents ${4 + index * 2} 0 R >>`,
       `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
     );
   }
@@ -165,6 +168,33 @@ describe.skipIf(!poppler)("PdfRender (requires poppler-utils)", () => {
     expect(
       [...data.subarray(0, 3)].map((value) => Math.round(value / 10)),
     ).toEqual([20, 5, 5]);
+  });
+
+  test("draws a cropped page in the shape its size gives, turned or not", async () => {
+    const crop = "50 20 150 180";
+    await writeFile(
+      path.join(drive, "docs/cropped.pdf"),
+      pdf([
+        { fill: "0.2 0.4 0.8", crop },
+        { fill: "0.2 0.4 0.8", crop, rotate: 90 },
+      ]),
+    );
+    const { sizes } = await withOpened("cropped.pdf", (file) =>
+      PdfRender.info(file, signal()),
+    );
+    expect(sizes).toEqual([
+      { width: 100, height: 160 },
+      { width: 160, height: 100 },
+    ]);
+    for (const [index, height] of [768, 300].entries()) {
+      const image = await withOpened("cropped.pdf", (file) =>
+        PdfRender.page(file, index + 1, 480, signal()),
+      );
+      expect(await sharp(image).metadata()).toMatchObject({
+        width: 480,
+        height,
+      });
+    }
   });
 
   test("reports a page past the end and input that is not a PDF as render failures", async () => {
