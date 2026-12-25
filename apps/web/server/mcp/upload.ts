@@ -74,8 +74,8 @@ type BodyFailure =
 /**
  * `body`, read one chunk at a time as staging writes it. It fails once the bytes every upload
  * received since free space was last read pass what was spare then. Free space is read again
- * periodically, as other writers share the disk. It records why it failed, or that the
- * client's body broke off.
+ * periodically, as other writers share the disk, and before failing, as another upload may
+ * have failed and freed its bytes. It records why it failed, or that the client's body broke off.
  */
 function receive(
   total: { bytes: number },
@@ -86,6 +86,11 @@ function receive(
   const state: { failure: BodyFailure } = { failure: { kind: "none" } };
   let received = 0;
   let reading = budget?.reading ?? null;
+  const passesFloor = (incoming: number) =>
+    budget !== null &&
+    reading !== null &&
+    total.bytes - reading.receivedBefore + incoming + budget.reserved >
+      reading.spare;
   const reader = body.getReader();
   let nextCheck = capacityCheckBytes;
   const stream = new ReadableStream<Uint8Array>(
@@ -102,19 +107,15 @@ function receive(
           controller.close();
           return;
         }
-        received += chunk.value.byteLength;
-        if (budget !== null && received >= nextCheck) {
+        const size = chunk.value.byteLength;
+        received += size;
+        if (budget !== null && (received >= nextCheck || passesFloor(size))) {
           nextCheck = received + capacityCheckBytes;
           reading = (await reread()) ?? reading;
         }
         // Counted after the re-read: this chunk is not on the disk yet.
-        total.bytes += chunk.value.byteLength;
-        if (
-          budget !== null &&
-          reading !== null &&
-          total.bytes - reading.receivedBefore + budget.reserved > reading.spare
-        )
-          state.failure = { kind: "floor" };
+        total.bytes += size;
+        if (passesFloor(0)) state.failure = { kind: "floor" };
         if (state.failure.kind === "floor") {
           await reader.cancel().catch(() => undefined);
           throw new Error("The upload would pass the free-space floor.");

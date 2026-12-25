@@ -656,8 +656,50 @@ describe("MCP upload links", () => {
       expect((await response).status).toBe(201);
     }
     // 90 bytes were spare when it started: 40 went to the third file and 60 would go to it.
+    capacity = { totalBytes: 10 * gib, availableBytes: gib + 40 };
     resume.resolve();
     expect((await running).status).toBe(507);
+  });
+
+  it("lets a running upload use the space another one freed by failing", async () => {
+    capacity = { totalBytes: 10 * gib, availableBytes: gib + 100 };
+    const { token } = await link({
+      kind: "file",
+      path: "docs/first.bin",
+      rule: { kind: "refuse" },
+    });
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const chunks = [10, 50];
+    const running = put(
+      token,
+      new ReadableStream<Uint8Array>(
+        {
+          async pull(controller) {
+            const size = chunks.shift();
+            if (size === 50) {
+              started.resolve();
+              await resume.promise;
+            }
+            if (size === undefined) controller.close();
+            else controller.enqueue(new Uint8Array(size));
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+    );
+    await started.promise;
+    capacity = { totalBytes: 10 * gib, availableBytes: gib + 90 };
+    const second = await link({
+      kind: "file",
+      path: "docs/second.bin",
+      rule: { kind: "refuse" },
+    });
+    expect((await put(second.token, streamOf(["x".repeat(95)]))).status).toBe(
+      507,
+    );
+    resume.resolve();
+    expect((await running).status).toBe(201);
   });
 
   it("keeps its single use when saving fails after the file was replaced", async () => {
@@ -798,7 +840,23 @@ describe("MCP upload links", () => {
       path: "docs/stream.bin",
       rule: { kind: "refuse" },
     });
-    const response = await put(streamed.token, streamOf(["1234", "5"]));
+    const chunks = ["1234", "5"];
+    const response = await put(
+      streamed.token,
+      new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            const chunk = chunks.shift();
+            if (chunk === undefined) return controller.close();
+            // The first four bytes are on the disk once the fifth is asked for.
+            if (chunk === "5")
+              capacity = { totalBytes: 10 * gib, availableBytes: gib };
+            controller.enqueue(new TextEncoder().encode(chunk));
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+    );
     expect(response.status).toBe(507);
     await expect(stat(drive.absolute("docs/stream.bin"))).rejects.toThrow();
     expect(await staged()).toEqual([]);
