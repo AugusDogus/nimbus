@@ -19,6 +19,7 @@ import { Homes } from "@nimbus/api/homes";
 import { grants, groupMembers, groups, trash, user } from "../server/db/schema";
 import { ClientIp, clientIpHeader } from "../server/client-ip";
 import type { Database } from "../server/db/connection";
+import { HtmlText } from "../server/html-text";
 import type { MailMessage } from "../server/mail";
 import { createDriveStore } from "../server/drive-store";
 import { revokeUserConnectionsEffect } from "../server/implementation/mcp-connections";
@@ -350,7 +351,7 @@ export function createNimbusAuthEffects({
               to: account.email,
               subject: "Reset your Nimbus password",
               text: `Someone asked to reset the password for your Nimbus account.\n\nOpen this link within one hour to choose a new password:\n${url}\n\nIf you did not ask for this, ignore this email. Your password has not changed.`,
-              html: `<p>Someone asked to reset the password for your Nimbus account.</p><p><a href="${encodeURI(url)}">Choose a new password</a>. The link works for one hour.</p><p>If you did not ask for this, ignore this email. Your password has not changed.</p>`,
+              html: `<p>Someone asked to reset the password for your Nimbus account.</p><p><a href="${HtmlText.escape(url)}">Choose a new password</a>. The link works for one hour.</p><p>If you did not ask for this, ignore this email. Your password has not changed.</p>`,
             }),
           ).catch((error: unknown) =>
             console.error(
