@@ -65,3 +65,27 @@ test("an answer cut off before its outcome says nothing about the handover", asy
   );
   expect(await HandoverStream.read(cut)).toBeNull();
 });
+
+test("a client that leaves before the outcome causes no unhandled rejection", async () => {
+  const rejections: unknown[] = [];
+  const onRejection = (reason: unknown) => void rejections.push(reason);
+  process.on("unhandledRejection", onRejection);
+  try {
+    const outcome = Promise.withResolvers<{
+      ok: true;
+      value: typeof report;
+    }>();
+    const response = HandoverStream.respond("next", outcome.promise, {
+      status,
+      readyTimeoutSeconds: 300,
+    });
+    const reader = response.body?.getReader();
+    expect((await reader?.read())?.done).toBe(false);
+    await reader?.cancel();
+    outcome.resolve({ ok: true, value: report });
+    await Bun.sleep(5);
+    expect(rejections).toEqual([]);
+  } finally {
+    process.off("unhandledRejection", onRejection);
+  }
+});

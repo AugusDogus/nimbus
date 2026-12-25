@@ -117,6 +117,7 @@ export const HandoverStream = {
     const line = (value: HandoverEvent) =>
       encoder.encode(`${JSON.stringify(value)}\n`);
     let timer: ReturnType<typeof setInterval> | undefined;
+    let cancelled = false;
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(
@@ -137,6 +138,7 @@ export const HandoverStream = {
         }, intervalMs);
         void outcome.then((settled) => {
           clearInterval(timer);
+          if (cancelled) return;
           controller.enqueue(
             line(
               settled.ok
@@ -149,6 +151,7 @@ export const HandoverStream = {
       },
       cancel() {
         // Whoever waited went away; the handover itself goes on.
+        cancelled = true;
         clearInterval(timer);
       },
     });
