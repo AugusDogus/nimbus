@@ -44,6 +44,9 @@ export class ArchiveReadFailed extends Error {
   override name = "ArchiveReadFailed";
 }
 
+/** The program refused the archive or found no such entry, and wrote nothing. */
+class ArchiveNothingRead extends ArchiveReadFailed {}
+
 const maxEntries = 20_000;
 /** Entries' names, in UTF-8 bytes, a listing keeps in all before it stops. */
 const maxNameBytes = 4 * 1024 * 1024;
@@ -589,13 +592,16 @@ const extract = Effect.fn("Archive.extract")(function* (
         `${program} did not extract the file within ${entryMs} ms.`,
       ),
     });
-  if (result.outcome === "exited" && result.code !== 0)
+  if (result.outcome === "exited" && result.code !== 0) {
+    const message = `${program} exited with code ${result.code}.`;
     return yield* new DriveFailure({
       operation: "read archive",
-      cause: new ArchiveReadFailed(
-        `${program} exited with code ${result.code}.`,
-      ),
+      cause:
+        size === 0
+          ? new ArchiveNothingRead(message)
+          : new ArchiveReadFailed(message),
     });
+  }
   yield* unchanged(file);
   return { bytes: Buffer.concat(chunks), complete: !more };
 });
@@ -607,6 +613,39 @@ const signatureOf = Effect.fn("Archive.signatureOf")(function* (
     yield* readAt(file, 0, FileSignature.headBytes),
     "",
   ).id;
+});
+
+/** The first entry `pattern` matches, refused when it is a hard link: those hold no bytes. */
+const extractEntry = Effect.fn("Archive.extractEntry")(function* (
+  file: OpenedArchive,
+  pattern: string,
+  signal: AbortSignal,
+  firstBytes: number | null,
+) {
+  const read = yield* extract(
+    file,
+    "bsdtar",
+    (source) => ["-x", "-O", "-q", "-f", source, "--", pattern],
+    signal,
+    firstBytes,
+  );
+  if (read.bytes.length > 0) return read;
+  // The listing cannot tell a hard link from an empty file; `ls -l` lines start with `h`.
+  const line = yield* extract(
+    file,
+    "bsdtar",
+    (source) => ["-t", "-v", "-q", "-f", source, "--", pattern],
+    signal,
+    1,
+  );
+  if (line.bytes.toString() === "h")
+    return yield* new DriveFailure({
+      operation: "read archive",
+      cause: new ArchiveEntryRefused(
+        "This entry is a hard link to another file in the archive, which holds its contents. Open that file, or download the whole archive.",
+      ),
+    });
+  return read;
 });
 
 /**
@@ -626,12 +665,16 @@ const entry = Effect.fn("Archive.entry")(function* (
         "This file is not an archive Nimbus can open entries of.",
       ),
     });
-  return yield* extract(
-    file,
-    "bsdtar",
-    (source) => ["-x", "-O", "-q", "-f", source, "--", literalPattern(entry)],
-    signal,
-    firstBytes,
+  const pattern = literalPattern(entry);
+  const nothingRead = (failure: DriveFailure) =>
+    failure.cause instanceof ArchiveNothingRead;
+  return yield* extractEntry(file, pattern, signal, firstBytes).pipe(
+    Effect.catchIf(nothingRead, (first) =>
+      // The listing leaves out the slash an absolute path is stored with; bsdtar matches it.
+      extractEntry(file, `/${pattern}`, signal, firstBytes).pipe(
+        Effect.catchIf(nothingRead, () => first),
+      ),
+    ),
   );
 });
 

@@ -1,10 +1,22 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { mkdir, mkdtemp, open, rm, utimes, writeFile } from "node:fs/promises";
+import {
+  link,
+  mkdir,
+  mkdtemp,
+  open,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import type { ArchiveListing } from "@/lib/file-inspection";
-import { ArchiveContents, ArchiveEntryRefused } from "./archive-contents";
+import {
+  ArchiveContents,
+  ArchiveEntryRefused,
+  ArchiveReadFailed,
+} from "./archive-contents";
 
 const tools = ["bsdtar", "bsdcat", "prlimit", "gzip", "xz", "zstd", "bzip2"];
 const installed = tools.every((tool) => Bun.which(tool) !== null);
@@ -262,6 +274,50 @@ describe.skipIf(!installed)(
           ArchiveContents.entry(file, "a", signal()),
         ),
       ).rejects.toBeInstanceOf(ArchiveEntryRefused);
+    });
+
+    it("reads out files stored with absolute paths by the names it lists", async () => {
+      await shell(
+        ["bsdtar", "-cPf", at("absolute.tar"), at("source/Photos.bin")],
+        root,
+      );
+      const [name = ""] = names(await listing("absolute.tar", "tar"));
+      expect(name).toEndWith("source/Photos.bin");
+      const read = (entry: string) =>
+        opened("absolute.tar", (file) =>
+          ArchiveContents.entry(file, entry, signal()),
+        );
+      expect(await read(name)).toEqual({
+        bytes: Buffer.alloc(5000, 7),
+        complete: true,
+      });
+      await expect(read("source/Photos.bin")).rejects.toBeInstanceOf(
+        ArchiveReadFailed,
+      );
+    });
+
+    it("refuses a hard link, which holds no bytes, and still reads empty files", async () => {
+      const source = at("linked");
+      await mkdir(source);
+      await writeFile(path.join(source, "a b.txt"), "Budget\n");
+      await link(path.join(source, "a b.txt"), path.join(source, "hard.txt"));
+      await writeFile(path.join(source, "empty.txt"), "");
+      await shell(
+        ["bsdtar", "-cf", at("linked.tar"), "a b.txt", "hard.txt", "empty.txt"],
+        source,
+      );
+      const read = (entry: string) =>
+        opened("linked.tar", (file) =>
+          ArchiveContents.entry(file, entry, signal()),
+        );
+      expect((await read("a b.txt")).bytes.toString()).toBe("Budget\n");
+      expect(await read("empty.txt")).toEqual({
+        bytes: Buffer.alloc(0),
+        complete: true,
+      });
+      await expect(read("hard.txt")).rejects.toBeInstanceOf(
+        ArchiveEntryRefused,
+      );
     });
 
     it("reads out an entry whose name looks like an argument placeholder", async () => {
