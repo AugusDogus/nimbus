@@ -459,8 +459,8 @@ describe("MCP tools", () => {
     const reader = context("reader");
     const link = await value("create_public_link", { path: "docs" }, reader);
     const { token } = await memory.store
-      .shareById(String(link.id))
-      .then((share) => ({ token: share?.token ?? "" }));
+      .shareSnapshot(String(link.id))
+      .then((found) => ({ token: found?.share.token ?? "" }));
     expect(token).not.toBe("");
     await memory.store.removeGrant("reader-admin-0");
     const listed = await value("list_public_links", {}, reader);

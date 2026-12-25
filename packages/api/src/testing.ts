@@ -174,9 +174,6 @@ export function createTestDriveStore() {
       const share = shares.get(token);
       return share ? live(share) : null;
     },
-    async shareById(id) {
-      return liveShares().find((share) => share.id === id) ?? null;
-    },
     async listShares(userId) {
       return liveShares().filter((share) => share.createdBy === userId);
     },
@@ -316,9 +313,6 @@ export function createTestDriveStore() {
     async listHomes() {
       return [...homes.values()];
     },
-    async hasHomeWithin(path) {
-      return [...homes.values()].some((home) => isWithinPath(path, home.path));
-    },
     async createHome(home, grant) {
       if (
         homes.has(home.userId) ||
@@ -337,9 +331,6 @@ export function createTestDriveStore() {
       if (homeContainers.has(path))
         throw new Error(`A home container is already recorded at ${path}.`);
       homeContainers.add(path);
-    },
-    async removeHomeContainer(path) {
-      homeContainers.delete(path);
     },
     async sharingAt(paths) {
       const at = new Set(paths);

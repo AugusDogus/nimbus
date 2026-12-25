@@ -175,9 +175,10 @@ export type DriveStore = {
    */
   createShare(share: Share, accessEpoch?: number): Promise<boolean>;
   getShare(token: string): Promise<Share | null>;
-  /** The live link with this id, whoever made it. */
-  shareById(id: string): Promise<Share | null>;
-  /** The live link with this id, its members and the access epoch, in one snapshot. */
+  /**
+   * The live link with this id, whoever made it, with its members and the access epoch, in
+   * one snapshot.
+   */
   shareSnapshot(id: string): Promise<ShareSnapshot | null>;
   listShares(userId: string): Promise<Share[]>;
   /** Change a link's settings while it is as checked. */
@@ -208,16 +209,12 @@ export type DriveStore = {
   refundDownload(id: string): Promise<void>;
   homeOf(userId: string): Promise<string | null>;
   listHomes(): Promise<Home[]>;
-  /** Whether a home folder is at or under a path. */
-  hasHomeWithin(path: string): Promise<boolean>;
   /** Record a home and its owner's grant together. Fails if the account already has a home. */
   createHome(home: Home, grant: Grant): Promise<void>;
   /** Folders Nimbus created to hold home folders. */
   listHomeContainers(): Promise<string[]>;
   /** Record that Nimbus is creating `path` to hold home folders. */
   addHomeContainer(path: string): Promise<void>;
-  /** Forget a home container record whose folder could not be created. */
-  removeHomeContainer(path: string): Promise<void>;
   /** Every live path with a grant, public link, upload link, or bookmark, by kind. */
   sharedPaths(): Promise<SharedPaths>;
   /**
