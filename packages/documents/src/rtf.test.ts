@@ -21,6 +21,43 @@ describe("Rtf.read", () => {
     ]);
   });
 
+  const paragraphs = (rtf: string) => {
+    const result = Rtf.read(encode(rtf));
+    if (result.type !== "ready") throw new Error(result.type);
+    return result.blocks.map((block) =>
+      block.type === "paragraph" ? block.text : block.type,
+    );
+  };
+
+  it("reads quotes, dashes and bullets written as control words", () => {
+    expect(
+      paragraphs(
+        String.raw`{\rtf1 \bullet  It\rquote s \lquote so\rquote  \ldblquote fine\rdblquote  2019\endash 2020\emdash done{\info \bullet hidden}\par \u8217\rquote t}`,
+      ),
+    ).toEqual(["• It’s ‘so’ “fine” 2019–2020—done", "’t"]);
+  });
+
+  it("ends a paragraph at a backslash before a line break, outside hidden groups", () => {
+    for (const newline of ["\n", "\r\n", "\r"])
+      expect(
+        paragraphs(
+          `{\\rtf1 First\\${newline}Sec{\\info a\\${newline}b}ond\\${newline}Third}`,
+        ),
+      ).toEqual(["First", "Second", "Third"]);
+  });
+
+  it("reads escaped bytes in the document's code page, or Windows-1252 when it is not a single-byte one", () => {
+    expect(
+      paragraphs(String.raw`{\rtf1\ansi\ansicpg1251 \'cf\'f0\'e8\'e2\'e5\'f2}`),
+    ).toEqual(["Привет"]);
+    expect(paragraphs(String.raw`{\rtf1\mac\ansicpg10000 Caf\'8e}`)).toEqual([
+      "Café",
+    ]);
+    expect(paragraphs(String.raw`{\rtf1\ansi\ansicpg932 Caf\'e9}`)).toEqual([
+      "Café",
+    ]);
+  });
+
   it("keeps PNG and JPEG pictures and drops other picture formats", () => {
     const result = Rtf.read(
       encode(

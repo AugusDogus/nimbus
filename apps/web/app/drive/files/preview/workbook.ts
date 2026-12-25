@@ -72,13 +72,14 @@ function read(bytes: Uint8Array): Workbook {
           Math.floor(SHEET_LIMITS.cells / Math.max(1, width)),
         );
         // Only the cells shown are laid out: a sheet whose range claims the whole grid costs
-        // no more than one that fills what the preview draws.
+        // no more than one that fills what the preview draws. They start at A1, as the
+        // preview's row and column labels do, wherever the sheet's own range starts.
         const cells = utils.decode_range(read);
         const shown = {
-          s: cells.s,
+          s: { r: 0, c: 0 },
           e: {
-            r: Math.min(cells.e.r, cells.s.r + rowLimit - 1),
-            c: Math.min(cells.e.c, cells.s.c + SHEET_LIMITS.columns - 1),
+            r: Math.min(cells.e.r, rowLimit - 1),
+            c: Math.min(cells.e.c, SHEET_LIMITS.columns - 1),
           },
         };
         const rows = utils

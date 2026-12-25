@@ -22,7 +22,7 @@ export type ContentFormat =
  * Bumped when a reader improves, so files it read before are read again, gradually, by the
  * next crawl. Failures are retried then too.
  */
-export const EXTRACTOR_VERSION = 1;
+export const EXTRACTOR_VERSION = 2;
 
 /** The most of a text file that is read. */
 export const TEXT_READ_BYTES = 1024 * 1024;

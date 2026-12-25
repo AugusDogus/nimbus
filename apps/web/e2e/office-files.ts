@@ -180,8 +180,8 @@ export async function rtf() {
 }
 
 /**
- * A Word 97 document whose main text is `text`, in one piece: one byte per character when
- * `compressed`, else UTF-16. Its FIB has the usual 14 words, 22 longs and 93 pairs.
+ * A Word 97 document whose main text is `text`, in one piece unless `rest` adds more: one byte
+ * per character when `compressed`, else UTF-16. Its FIB has the usual 14 words, 22 longs and 93 pairs.
  */
 export function doc(
   text: string,
@@ -190,13 +190,26 @@ export function doc(
     encrypted = false,
     /** Property change records (Prc) put before the piece table in the CLX. */
     prc = new Uint8Array(0),
+    /** Pieces after `text`. */
+    rest = [],
+    /** How many of the last characters are endnotes rather than main text. */
+    endnotes = 0,
+  }: {
+    compressed?: boolean;
+    encrypted?: boolean;
+    prc?: Uint8Array;
+    rest?: { text: string; compressed: boolean }[];
+    endnotes?: number;
   } = {},
 ) {
   // Past the FIB, which takes 32 + 2 + 14 * 2 + 2 + 22 * 4 + 2 + 93 * 8 bytes.
   const textAt = 1024;
-  const encoded = compressed
-    ? Uint8Array.from(text, (char) => char.charCodeAt(0))
-    : new Uint8Array(Buffer.from(text, "utf16le"));
+  const pieces = [{ text, compressed }, ...rest];
+  const encodedPieces = pieces.map((piece) =>
+    piece.compressed ? latin1(piece.text) : utf16(piece.text),
+  );
+  const encoded = joined(...encodedPieces);
+  const characters = pieces.reduce((sum, piece) => sum + piece.text.length, 0);
   const document = new Uint8Array(Math.max(4096, textAt + encoded.length));
   const fib = new DataView(document.buffer);
   fib.setUint16(0, 0xa5ec, true);
@@ -205,22 +218,33 @@ export function doc(
   fib.setUint16(32, 14, true);
   const rgLw = 34 + 14 * 2;
   fib.setUint16(rgLw, 22, true);
-  fib.setInt32(rgLw + 2 + 3 * 4, text.length, true);
+  fib.setInt32(rgLw + 2 + 3 * 4, characters - endnotes, true);
+  fib.setInt32(rgLw + 2 + 8 * 4, endnotes, true);
   const rgFcLcb = rgLw + 2 + 22 * 4;
   fib.setUint16(rgFcLcb, 93, true);
   document.set(encoded, textAt);
 
-  // The table stream: a CLX of one Pcdt, whose PlcPcd holds one piece.
-  const table = new Uint8Array(64 + prc.length);
+  // The table stream: a CLX of one Pcdt, whose PlcPcd holds the pieces.
+  const plcSize = 4 * (pieces.length + 1) + 8 * pieces.length;
+  const table = new Uint8Array(64 + prc.length + plcSize);
   table.set(prc);
   const clx = new DataView(table.buffer, prc.length);
   clx.setUint8(0, 0x02);
-  clx.setUint32(1, 4 * 2 + 8, true);
-  clx.setUint32(5, 0, true);
-  clx.setUint32(9, text.length, true);
-  clx.setUint32(13 + 2, compressed ? (textAt * 2) | 0x40000000 : textAt, true);
+  clx.setUint32(1, plcSize, true);
+  let character = 0;
+  let at = textAt;
+  pieces.forEach((piece, index) => {
+    character += piece.text.length;
+    clx.setUint32(5 + (index + 1) * 4, character, true);
+    clx.setUint32(
+      5 + (pieces.length + 1) * 4 + index * 8 + 2,
+      piece.compressed ? (at * 2) | 0x40000000 : at,
+      true,
+    );
+    at += encodedPieces[index]?.length ?? 0;
+  });
   fib.setUint32(rgFcLcb + 2 + 33 * 8, 0, true);
-  fib.setUint32(rgFcLcb + 2 + 33 * 8 + 4, prc.length + 5 + 16, true);
+  fib.setUint32(rgFcLcb + 2 + 33 * 8 + 4, prc.length + 5 + plcSize, true);
   return compoundFile({ WordDocument: document, "1Table": table });
 }
 
