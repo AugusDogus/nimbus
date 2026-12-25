@@ -1,8 +1,7 @@
 import { and, eq } from "drizzle-orm";
-import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { check, driveError } from "@nimbus/api/drive-runtime";
-import { Reading, progress, update, type Book } from "./implementation/reading";
+import { check } from "@nimbus/api/drive-runtime";
+import { Reading, type Book } from "./implementation/reading";
 import type { ReadingUpdate } from "./contracts/reading";
 import type { Database } from "./db";
 import { reading, fileIdentities } from "./db/schema";
@@ -71,18 +70,3 @@ const store = (db: Database) =>
   });
 
 export const readingLayer = (db: Database) => Layer.succeed(Reading, store(db));
-
-export const ReadingStore = {
-  load: (db: Database, item: Book) =>
-    progress(item).pipe(
-      Effect.provideService(Reading, store(db)),
-      Effect.mapError(driveError),
-      Effect.runSync,
-    ),
-  save: (db: Database, item: Book, input: ReadingUpdate) =>
-    update(item, input).pipe(
-      Effect.provideService(Reading, store(db)),
-      Effect.mapError(driveError),
-      Effect.runSync,
-    ),
-} as const;
