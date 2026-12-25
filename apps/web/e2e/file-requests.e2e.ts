@@ -289,3 +289,49 @@ test("the upload list stays when the link's details cannot be refreshed", async 
     await anonymous.close();
   }
 });
+
+test("a file refused because too many were sent at once is sent again on its own", async ({
+  context,
+  browser,
+}) => {
+  const folder = `inbox-busy-${randomUUID()}`;
+  const rpc = await client(context);
+  await rpc.files.createFolder.mutate({ name: folder });
+  const { token } = await rpc.fileRequests.create.mutate({
+    path: folder,
+    note: "",
+    expiresAt: null,
+    maxFileBytes: null,
+    maxFiles: null,
+    maxTotalBytes: null,
+  });
+  const anonymous = await browser.newContext({
+    storageState: { cookies: [], origins: [] },
+  });
+  try {
+    const visitor = await anonymous.newPage();
+    let refused = 0;
+    await visitor.route(
+      (url) => url.pathname === "/api/file-request/upload",
+      async (route) => {
+        if (route.request().method() !== "POST" || refused > 0)
+          return route.continue();
+        refused++;
+        return route.fulfill({
+          status: 429,
+          body: "Too many uploads right now. Try again in 3 seconds.",
+        });
+      },
+    );
+    await visitor.goto(`/r/${token}`);
+    await visitor.getByLabel("Files to upload").setInputFiles({
+      name: "photo.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("photo"),
+    });
+    await expect(visitor.getByRole("img", { name: "Uploaded" })).toHaveCount(1);
+    expect(refused).toBe(1);
+  } finally {
+    await anonymous.close();
+  }
+});

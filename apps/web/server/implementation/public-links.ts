@@ -175,7 +175,7 @@ export const archiveAccess = Effect.fn("PublicLinks.archiveAccess")(function* (
 ) {
   const { share, access, open } = yield* Links.download(token, "allow");
   const unlocked = yield* check("check archive password", () =>
-    isShareUnlocked(share, request),
+    isShareUnlocked(share, request, "admitted"),
   );
   return yield* archiveAccessEffect(share, open, access, unlocked, child);
 });

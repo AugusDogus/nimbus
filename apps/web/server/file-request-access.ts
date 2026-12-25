@@ -3,10 +3,8 @@ import { FileRequest } from "@nimbus/api/file-request";
 import { recordAudit } from "@nimbus/api/audit";
 import { ClientIp } from "./client-ip";
 import { LinkPasswordAttempts } from "./link-password-attempts";
-import { RateLimiter } from "./rate-limit";
-import { UnlockCookie } from "./unlock-cookie";
-
-export { activeFileRequest } from "./link-access";
+import { RateLimiter, type RateLimitDecision } from "./rate-limit";
+import { UnlockCookie, type UnlockStage } from "./unlock-cookie";
 
 const unlockScope = (
   request: FileRequest & { passwordHash: string },
@@ -32,11 +30,19 @@ export function fileRequestCookies(
   ];
 }
 
-export function isFileRequestUnlocked(request: FileRequest, incoming: Request) {
+export function isFileRequestUnlocked(
+  request: FileRequest,
+  incoming: Request,
+  stage: UnlockStage = "arriving",
+) {
   const { passwordHash } = request;
   return (
     passwordHash === null ||
-    UnlockCookie.verify(unlockScope({ ...request, passwordHash }), incoming)
+    UnlockCookie.verify(
+      unlockScope({ ...request, passwordHash }),
+      incoming,
+      stage,
+    )
   );
 }
 
@@ -95,23 +101,38 @@ export const Uploader = {
 
 const minute = 60 * 1000;
 
+const uploadsPerClientAndLink = RateLimiter.shared(
+  "file-request-uploads-client-link",
+  { limit: 20, windowMs: minute },
+);
+const uploadsPerClient = RateLimiter.shared("file-request-uploads-client", {
+  limit: 60,
+  windowMs: minute,
+});
+const uploadsPerLink = RateLimiter.shared("file-request-uploads-link", {
+  limit: 1000,
+  windowMs: 60 * minute,
+});
+
 /**
  * Abuse limits for anonymous uploaders, on top of the password limits above. The
  * client address is derived once per request from the socket and trusted proxies.
  */
 export const FileRequestLimits = {
-  uploadsPerClientAndLink: RateLimiter.shared(
-    "file-request-uploads-client-link",
-    { limit: 20, windowMs: minute },
-  ),
-  uploadsPerClient: RateLimiter.shared("file-request-uploads-client", {
-    limit: 60,
-    windowMs: minute,
-  }),
-  uploadsPerLink: RateLimiter.shared("file-request-uploads-link", {
-    limit: 1000,
-    windowMs: 60 * minute,
-  }),
+  uploadsPerClientAndLink,
+  uploadsPerClient,
+  uploadsPerLink,
+  /**
+   * Counts one new upload. It stops at the first limit reached, so an upload refused for one
+   * visitor, however often it is retried, does not use up what the link accepts from others.
+   */
+  admit(client: string, id: string): RateLimitDecision {
+    const forLink = uploadsPerClientAndLink.consume(`${client} ${id}`);
+    if (!forLink.allowed) return forLink;
+    const forClient = uploadsPerClient.consume(client);
+    if (!forClient.allowed) return forClient;
+    return uploadsPerLink.consume(id);
+  },
   /** Unfinished uploads one link may hold at once. */
   maxActiveUploads: 20,
 } as const;

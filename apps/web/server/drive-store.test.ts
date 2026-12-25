@@ -402,6 +402,36 @@ test("file requests follow their folder through moves, and trash suspends them w
   });
 });
 
+test("a folder whose upload links received thousands of files comes back from trash", async () => {
+  await store.fileRequests.create({
+    ...fileRequest("busy", "busy"),
+    maxFiles: null,
+  });
+  // One statement binding every column of this many rows passes SQLite's 65,535 parameters.
+  const received = 9_400;
+  client.run(
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${received})
+     INSERT INTO nimbus_file_request_upload (id, request_id, uploader_hash, size, created_at, finished_at, name)
+     SELECT 'upload-' || i, 'busy', 'browser', 1, 1, 2, 'busy/' || i FROM n`,
+  );
+  await store.addTrash({
+    id: "trash-busy",
+    path: "busy",
+    deletedBy: "owner",
+    deletedAt: 1,
+    expiresAt: 2,
+  });
+  await store.restoreTrash("trash-busy", "restore");
+  expect((await store.fileRequests.getByToken("request-busy"))?.path).toBe(
+    "busy",
+  );
+  expect(await store.fileRequests.usage("busy", 0)).toEqual({
+    files: received,
+    bytes: received,
+  });
+  expect(await store.getTrash("trash-busy")).toBeNull();
+});
+
 test("file requests are discarded with content merged into another item, and with trash", async () => {
   await store.fileRequests.create(fileRequest("merged", "merged"));
   await store.claimVacant("merged");

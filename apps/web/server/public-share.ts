@@ -2,11 +2,9 @@ import type { Share } from "@nimbus/api/drive-store";
 import { recordAudit } from "@nimbus/api/audit";
 import { LinkTargets } from "@nimbus/api/link-targets";
 import { LinkPasswordAttempts } from "./link-password-attempts";
-import { UnlockCookie } from "./unlock-cookie";
+import { UnlockCookie, type UnlockStage } from "./unlock-cookie";
 
 export { sharedTarget, sharedTargetEffect } from "./shared-target";
-
-export { getPublicShare } from "./link-access";
 
 const unlockScope = (
   share: Share & { passwordHash: string },
@@ -29,11 +27,15 @@ export function shareCookies(share: Share & { passwordHash: string }) {
   ];
 }
 
-export function isShareUnlocked(share: Share, request: Request) {
+export function isShareUnlocked(
+  share: Share,
+  request: Request,
+  stage: UnlockStage = "arriving",
+) {
   const { passwordHash } = share;
   return (
     passwordHash === null ||
-    UnlockCookie.verify(unlockScope({ ...share, passwordHash }), request)
+    UnlockCookie.verify(unlockScope({ ...share, passwordHash }), request, stage)
   );
 }
 

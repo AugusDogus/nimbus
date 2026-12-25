@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { FileRequestStore } from "@nimbus/api/file-request";
 import type { Database } from "./db";
+import { insertChunked } from "./db/insert-chunked";
 import { atOrUnder, relocated } from "./db/path-prefix";
 import { fileRequestUploads, fileRequests } from "./db/schema";
 
@@ -79,7 +80,8 @@ export function createFileRequestStore(database: Database): FileRequestStore {
     },
     async reserve(upload, { activeSince, maxActive, maxPendingBytes }) {
       const u = fileRequestUploads;
-      // Unfinished uploads of every link: their bytes are promised but not yet on disk.
+      // Unfinished uploads of every link, at their full size. Bytes already received have also
+      // left the free space, so this errs towards refusing an upload, never overfilling the disk.
       const pending = sql`(SELECT coalesce(sum(size), 0) FROM ${u} WHERE finished_at IS NULL AND created_at >= ${activeSince})`;
       const fits =
         maxPendingBytes === null
@@ -249,8 +251,8 @@ export const FileRequestRecords = {
     const uploads = detached.uploads.filter((row) =>
       restored.has(row.requestId),
     );
-    if (requests.length) tx.insert(fileRequests).values(requests).run();
-    if (uploads.length) tx.insert(fileRequestUploads).values(uploads).run();
+    insertChunked(tx, fileRequests, requests);
+    insertChunked(tx, fileRequestUploads, uploads);
   },
   /** Rewrite the paths at or under `from` to the same place under `to`. */
   relocate(tx: Transaction, from: string, to: string) {

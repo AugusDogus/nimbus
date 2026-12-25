@@ -21,6 +21,7 @@ import {
   fileRequestQuery,
   type FileRequestResult,
 } from "./file-request-result";
+import { shouldRetryUpload } from "./upload-retry";
 
 /** A placeholder bar, drawn here rather than by `Skeleton` to keep this page's startup code small. */
 const pulse = "animate-pulse bg-accent motion-reduce:animate-none";
@@ -104,6 +105,7 @@ export function FileRequestUpload({ token }: { token: string }) {
         const upload = new tus.Upload(file, {
           endpoint: "/api/file-request/upload",
           retryDelays: [0, 1000, 3000, 5000],
+          onShouldRetry: shouldRetryUpload,
           removeFingerprintOnSuccess: true,
           fingerprint: async () =>
             JSON.stringify([

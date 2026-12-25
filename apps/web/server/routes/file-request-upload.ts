@@ -63,20 +63,14 @@ const limit = Effect.fn("RequestUploads.limit")(function* (
   request: Request,
   id: string,
 ) {
-  const decisions = yield* check("apply upload limits", () => {
-    const client = uploaderAddress(request);
-    return [
-      FileRequestLimits.uploadsPerClientAndLink.consume(`${client} ${id}`),
-      FileRequestLimits.uploadsPerClient.consume(client),
-      FileRequestLimits.uploadsPerLink.consume(id),
-    ];
-  });
-  for (const decision of decisions)
-    if (!decision.allowed)
-      return yield* fail(
-        429,
-        `Too many uploads right now. Try again in ${RateLimiter.seconds(decision.retryAfterSeconds)}.`,
-      );
+  const decision = yield* check("apply upload limits", () =>
+    FileRequestLimits.admit(uploaderAddress(request), id),
+  );
+  if (!decision.allowed)
+    return yield* fail(
+      429,
+      `Too many uploads right now. Try again in ${RateLimiter.seconds(decision.retryAfterSeconds)}.`,
+    );
 });
 const requests = Layer.succeed(Sessions.RequestUploads, {
   read: (id) =>
@@ -85,9 +79,9 @@ const requests = Layer.succeed(Sessions.RequestUploads, {
     ),
   hash: (request) =>
     check("identify upload browser", () => Uploader.hash(request)),
-  unlocked: (link, request) =>
+  unlocked: (link, request, stage) =>
     check("verify upload password cookie", () =>
-      isFileRequestUnlocked(link, request),
+      isFileRequestUnlocked(link, request, stage),
     ),
   limit,
   maxActive: FileRequestLimits.maxActiveUploads,
@@ -102,7 +96,7 @@ const handle = uploadHandler((store) => {
     Effect.fn("RequestUploads.publish")(function* (
       metadata: Finisher.Metadata,
     ) {
-      const link = yield* Sessions.reserved(request, id);
+      const link = yield* Sessions.reserved(request, id, "admitted");
       const filename = yield* check("parse stored upload name", () =>
         fileNameSchema.parse(metadata?.filename),
       );
@@ -113,7 +107,7 @@ const handle = uploadHandler((store) => {
     id: string,
   ) {
     if (request.method === "POST" || request.method === "OPTIONS") return;
-    yield* Sessions.reserved(request, id);
+    yield* Sessions.reserved(request, id, "arriving");
     if (request.method === "HEAD")
       yield* recordPublishedUploadEffect(
         store,
