@@ -76,7 +76,7 @@ export const UpdateOffer = {
     manifest: ReleaseManifest;
     /** The image's repository and channel. */
     identity: ReleaseIdentity;
-    /** The highest sequence any release of that identity this installation ran had. */
+    /** The highest sequence of that identity this installation ran, or reserved to run. */
     highestRun: number;
     image: ImageAbi;
   }): UpdateOffer {

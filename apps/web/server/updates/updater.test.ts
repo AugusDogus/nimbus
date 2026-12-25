@@ -248,6 +248,36 @@ test("a release no longer newer by the time it is installed is not activated, an
   );
 });
 
+test("a build whose handover failed can be installed again, until it has run", async () => {
+  const manifest = release(120);
+  const name = await installTestRelease(releases, manifest, {
+    privateKey,
+    natives: natives(),
+  });
+  await offer(manifest);
+  const run = await updater(async () => ({ ok: true, name }));
+  expect((await run.check()).ok).toBe(true);
+  expect(await run.install()).toEqual({ ok: true, name });
+  expect(await run.markPending(name)).toEqual({ ok: true });
+  expect(await run.clearPending(name)).toEqual({ ok: true });
+
+  // It never ran: the same build installs again, and a new check still offers it.
+  expect(await run.install()).toEqual({ ok: true, name });
+  const again = await run.check();
+  expect(again.ok && again.status.available?.kind).toBe("offer");
+  // Its reservation still keeps older builds out.
+  await offer(release(119));
+  const older = await run.check();
+  expect(older.ok && older.status.available).toBeNull();
+
+  // Once it ran, a rollback does not bring it back.
+  expect(await run.ran(name)).toEqual({ ok: true });
+  expect(await run.ran(null)).toEqual({ ok: true });
+  await offer(manifest);
+  const left = await run.check();
+  expect(left.ok && left.status.available).toBeNull();
+});
+
 test("a state that cannot be written fails the step that needed it, and writes never interleave", async () => {
   const own = await installTestRelease(releases, release(140), {
     privateKey,
