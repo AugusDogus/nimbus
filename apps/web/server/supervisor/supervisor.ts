@@ -360,7 +360,17 @@ export function createSupervisor(deps: {
     void child.started.then((pid) => {
       if (pid !== null) log(`started ${launch.release.name} as pid ${pid}`);
     });
-    void child.exited.then((code) => onExit(worker, code));
+    void child.exited.then(
+      (code) => onExit(worker, code),
+      (error: unknown) => {
+        log(
+          `${launch.release.name} could not be started (${error instanceof Error ? error.message : String(error)})`,
+        );
+        // Nothing of it may outlive a launch that failed part way.
+        child.kill("SIGKILL");
+        onExit(worker, null);
+      },
+    );
     return { ok: true, worker };
   }
 

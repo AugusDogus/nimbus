@@ -22,6 +22,8 @@ type Fake = {
   killed: string[];
   say: (message: WorkerMessage) => void;
   exit: (code: number | null) => void;
+  /** Its launch fails after the spawn returned, as when the system is out of processes. */
+  fail: (cause: Error) => void;
 };
 
 const releases: Record<string, Release> = {
@@ -62,6 +64,7 @@ function harness(
       // IPC messages arrive asynchronously.
       say: (message) => queueMicrotask(() => onMessage(message)),
       exit: (code) => exited.resolve(code),
+      fail: (cause) => exited.reject(cause),
     };
     workers.push(fake);
     return {
@@ -465,6 +468,25 @@ describe("the supervisor", () => {
     expect(h.supervisor.status().active?.pid).toBe(third.pid);
     await Bun.sleep(100);
     expect(h.workers).toHaveLength(3);
+  });
+
+  test("a restarted worker whose launch fails is started again after the restart wait, and does not hold up a stop", async () => {
+    const h = harness({ readyTimeoutMs: 60_000 });
+    const first = await h.serving();
+    first.exit(1);
+    (await h.started(1)).fail(new Error("EAGAIN: out of processes"));
+    const third = await h.started(2);
+    h.ready(third);
+    await Bun.sleep(1);
+    expect(h.supervisor.status()).toMatchObject({
+      phase: "serving",
+      active: { pid: third.pid },
+      draining: [],
+    });
+    expect(h.lines.join("\n")).toContain("EAGAIN: out of processes");
+    const stopping = h.supervisor.stop();
+    third.exit(0);
+    await stopping;
   });
 
   test("a first worker that never gets ready is stopped after the ready time", async () => {
